@@ -156,3 +156,4 @@ CI/CD
 # Ссылки на документацию
 
 [tech-stack.md](docs/architecture/tech-stack.md)
+[backend-architecture.md](docs/architecture/backend-architecture.md)
