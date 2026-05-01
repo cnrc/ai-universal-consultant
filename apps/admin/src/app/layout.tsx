@@ -1,7 +1,10 @@
-import { Header } from "@/features/mainpage/components/header";
+import { Header } from "@/shared/components/header";
 import "./globals.css";
 import { Geist } from "next/font/google";
 import { cn } from "@/lib/utils";
+import QueryProvider from "@/providers/query-provider"; 
+import { SidebarProvider }  from "@/providers/sidebar-provider"; 
+import { Sidebar } from "@/shared/components/sidebar";
 
 const geist = Geist({subsets:['latin'],variable:'--font-sans'});
 
@@ -14,10 +17,13 @@ export default function RootLayout({
   return (
     <html lang="ru" className={cn("font-sans", geist.variable)}>
       <body>
-         <Header />
-        <main>
-          {children}
-        </main>
+         <QueryProvider>
+          <SidebarProvider>
+            <Header/>
+             <Sidebar/>
+            {children}
+          </SidebarProvider>
+        </QueryProvider>
       </body>
     </html>
   );
