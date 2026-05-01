@@ -1,0 +1,43 @@
+name: Technical Task
+description: Техническая задача (рефакторинг, настройка, CI/CD)
+title: "[TECH] "
+labels: ["tech"]
+body:
+  - type: markdown
+    attributes:
+      value: "## Техническая задача"
+  - type: textarea
+    id: context
+    attributes:
+      label: Контекст
+      description: Почему это необходимо?
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: Состав работ
+      description: Конкретные шаги/изменения.
+      placeholder: |
+        1. Установить пакет ...
+        2. Настроить ...
+        3. Проверить ...
+    validations:
+      required: true
+  - type: textarea
+    id: criteria
+    attributes:
+      label: Критерии завершения
+      description: Как проверить, что задача решена?
+    validations:
+      required: true
+  - type: textarea
+    id: impact
+    attributes:
+      label: На что влияет
+      description: Какие сервисы/компоненты затрагиваются, есть ли риски.
+  - type: textarea
+    id: additional
+    attributes:
+      label: Примечания
+      description: Зависимости, ссылки на документацию.
