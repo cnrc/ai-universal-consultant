@@ -57,7 +57,7 @@ source venv/bin/activate
 
 ```bash
 cd apps/api
-pip install -r requirements.txt
+pip install -r app/requirements.txt
 ```
 
 ### 4. Настройка переменных окружения
@@ -89,21 +89,21 @@ LOG_LEVEL="INFO"
 
 ### 5. Запуск приложения
 
-#### Вариант 1: Через Python напрямую
+#### Через Python напрямую
 
 ```bash
 cd apps/api
 python -m app.main
 ```
 
-#### Вариант 2: Через Uvicorn
+#### Через Uvicorn
 
 ```bash
 cd apps/api
 uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 ```
 
-#### Вариант 3: Через Makefile
+#### Через Makefile
 
 ```bash
 cd apps/api
@@ -201,7 +201,7 @@ uvicorn app.main:app --reload
 
 ### Логирование
 
-Логи настраиваются в `app/core/logging.py`. По умолчанию используется структурированное логирование.
+Логи настраиваются в `apps/api/app/core/logging.py`. По умолчанию используется структурированное логирование.
 
 Уровни логирования:
 - `DEBUG` - детальная отладочная информация
@@ -212,10 +212,10 @@ uvicorn app.main:app --reload
 
 ### Добавление нового endpoint
 
-1. **Создайте роутер** в `app/api/v1/routers/`:
+1. **Создайте роутер** в `apps/api/app/api/v1/routers/`:
 
 ```python
-# app/api/v1/routers/example.py
+# apps/api/app/api/v1/routers/example.py
 from fastapi import APIRouter
 
 router = APIRouter(tags=["example"])
@@ -225,14 +225,14 @@ async def get_example():
     return {"message": "Example endpoint"}
 ```
 
-2. **Зарегистрируйте роутер** в `app/api/v1/api.py`:
+2. **Зарегистрируйте роутер** в `apps/api/app/api/v1/api.py`:
 
 ```python
 from app.api.v1.routers import health, example
 
 api_router = APIRouter()
 api_router.include_router(health.router)
-api_router.include_router(example.router, prefix="/example")
+api_router.include_router(example.router)
 ```
 
 3. **Проверьте endpoint**:
