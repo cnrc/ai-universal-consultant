@@ -1,0 +1,50 @@
+name: Bug Report
+description: Сообщить об ошибке
+title: "[BUG] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: "## Опишите проблему, чтобы мы могли её исправить"
+  - type: textarea
+    id: description
+    attributes:
+      label: Описание бага
+      description: Что именно работает неправильно?
+      placeholder: Коротко и ясно опишите ошибку...
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Шаги воспроизведения
+      description: Как вызвать ошибку?
+      placeholder: |
+        1. Открыть '...'
+        2. Нажать на '...'
+        3. Произошла ошибка '...'
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Ожидаемое поведение
+      description: Что должно было произойти?
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Окружение
+      description: |
+        - ОС и версия
+        - Браузер/девайс
+        - Версия приложения
+      placeholder: Linux Ubuntu 26.04 LTS, Firefox 149, v0.0.1
+    validations:
+      required: false
+  - type: textarea
+    id: additional
+    attributes:
+      label: Дополнительная информация
+      description: Скриншоты, логи, ссылки – всё, что поможет диагностировать проблему.

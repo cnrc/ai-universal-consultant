@@ -1,0 +1,34 @@
+name: Feature Task
+description: Описать новую функциональность
+title: "[FEATURE] "
+labels: ["feature"]
+body:
+  - type: markdown
+    attributes:
+      value: "## Новая возможность"
+  - type: textarea
+    id: problem
+    attributes:
+      label: Какую проблему решаем?
+      description: Зачем нужна эта фича?
+    validations:
+      required: true
+  - type: textarea
+    id: solution
+    attributes:
+      label: Предлагаемое решение
+      description: Что мы хотим реализовать? Опишите пользовательский сценарий.
+    validations:
+      required: true
+  - type: textarea
+    id: criteria
+    attributes:
+      label: Критерии приёмки
+      description: Как понять, что задача выполнена?
+    validations:
+      required: true
+  - type: textarea
+    id: additional
+    attributes:
+      label: Дополнительно
+      description: Любые ограничения, зависимости, примечания.
