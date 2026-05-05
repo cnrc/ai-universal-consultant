@@ -4,7 +4,6 @@
 Инициализирует приложение, настраивает middleware, регистрирует роутеры.
 Точка входа для всего backend приложения.
 """
-import logging
 from contextlib import asynccontextmanager
 from typing import AsyncGenerator
 
@@ -15,11 +14,11 @@ from fastapi.responses import JSONResponse
 
 from app.api.v1.api import api_router
 from app.core.config import settings
-from app.core.logging import setup_logging
+from app.core.logging import setup_logging, get_logger
 
 # Настраиваем логирование при импорте модуля
 setup_logging()
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 # Lifecycle Events (startup/shutdown)
@@ -40,10 +39,13 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     """
     # STARTUP
     logger.info("=" * 60)
-    logger.info(f"Starting {settings.APP_NAME} v{settings.APP_VERSION}")
-    logger.info(f"Environment: {settings.ENVIRONMENT}")
-    logger.info(f"Debug mode: {settings.DEBUG}")
-    logger.info(f"Log level: {settings.LOG_LEVEL}")
+    logger.info("starting_application", 
+                app_name=settings.APP_NAME, 
+                version=settings.APP_VERSION)
+    logger.info("environment_config",
+                environment=settings.ENVIRONMENT,
+                debug=settings.DEBUG,
+                log_level=settings.LOG_LEVEL)
     logger.info("=" * 60)
     
     # Здесь будет инициализация:
@@ -52,19 +54,19 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     # - Инициализация внешних сервисов
     # - Загрузка ML моделей и т.д.
     
-    logger.info("Application startup complete")
+    logger.info("application_startup_complete")
     
     yield  # Приложение работает
     
     # SHUTDOWN
-    logger.info("Shutting down application...")
+    logger.info("shutting_down_application")
     
     # Здесь будет закрытие подключений:
     # - Закрытие пула БД
     # - Закрытие Redis соединений
     # - Очистка ресурсов
     
-    logger.info("Application shutdown complete")
+    logger.info("application_shutdown_complete")
 
 
 # Создание FastAPI приложения
@@ -102,7 +104,10 @@ async def global_exception_handler(request, exc: Exception):
     Ловит все необработанные исключения и возвращает единообразный ответ.
     В production скрывает детали ошибок для безопасности.
     """
-    logger.error(f"Unhandled exception: {exc}", exc_info=True)
+    logger.error("unhandled_exception", 
+                 exception=str(exc), 
+                 exception_type=type(exc).__name__,
+                 exc_info=True)
     
     # В development показываем детали ошибки
     if settings.is_development:
@@ -151,7 +156,7 @@ app.include_router(
     prefix=settings.API_V1_PREFIX,
 )
 
-logger.info(f"API v1 registered at {settings.API_V1_PREFIX}")
+logger.info("api_v1_registered", prefix=settings.API_V1_PREFIX)
 
 
 # Точка входа для локального запуска

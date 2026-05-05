@@ -36,3 +36,8 @@ Thumbs.db
 
 # Redis
 dump.rdb
+
+# Coverage
+.coverage
+htmlcov/
+.coverage.*

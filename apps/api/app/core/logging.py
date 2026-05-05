@@ -1,104 +1,88 @@
 """
-Модуль настройки логирования приложения.
+Модуль настройки структурированного логирования приложения.
 
-Настраивает структурированное логирование для всего приложения.
+Использует structlog для структурированных JSON-логов в production
+и читаемых цветных логов в development.
 """
 import logging
 import sys
-from typing import Any
+
+import structlog
 
 from app.core.config import settings
 
 
 def setup_logging() -> None:
     """
-    Настраивает логирование для приложения.
+    Настраивает структурированное логирование для приложения.
     
     Конфигурирует:
+    - structlog с JSON-форматом для production
+    - Цветной консольный вывод для development
     - Уровень логирования из настроек
-    - Формат вывода логов
-    - Обработчики (console)
+    - Интеграцию со стандартным logging
     """
-    # Получаем корневой логгер
-    root_logger = logging.getLogger()
-    
-    # Устанавливаем уровень логирования из конфигурации
+    # Устанавливаем уровень логирования
     log_level = getattr(logging, settings.LOG_LEVEL.upper(), logging.INFO)
-    root_logger.setLevel(log_level)
-    
-    # Удаляем существующие обработчики
-    for handler in root_logger.handlers[:]:
-        root_logger.removeHandler(handler)
-    
-    # Создаем обработчик для вывода в консоль
-    console_handler = logging.StreamHandler(sys.stdout)
-    console_handler.setLevel(log_level)
-    
-    # Настраиваем формат логов
-    if settings.is_development:
-        # В development - подробный формат с цветами
-        formatter = ColoredFormatter(
-            fmt="%(asctime)s | %(levelname)-8s | %(name)s:%(lineno)d | %(message)s",
-            datefmt="%Y-%m-%d %H:%M:%S"
-        )
-    else:
-        # В production - структурированный формат (JSON-like)
-        formatter = logging.Formatter(
-            fmt="%(asctime)s | %(levelname)-8s | %(name)s | %(message)s",
-            datefmt="%Y-%m-%d %H:%M:%S"
-        )
-    
-    console_handler.setFormatter(formatter)
-    root_logger.addHandler(console_handler)
+    logging.basicConfig(
+        format="%(message)s",
+        stream=sys.stdout,
+        level=log_level,
+    )
     
     # Настраиваем уровни для сторонних библиотек
     logging.getLogger("uvicorn").setLevel(logging.INFO)
     logging.getLogger("uvicorn.access").setLevel(logging.WARNING)
     logging.getLogger("fastapi").setLevel(logging.INFO)
+    
+    # Общие процессоры для всех окружений
+    shared_processors = [
+        structlog.contextvars.merge_contextvars,
+        structlog.stdlib.add_log_level,
+        structlog.stdlib.add_logger_name,
+        structlog.processors.TimeStamper(fmt="iso"),
+        structlog.processors.StackInfoRenderer(),
+    ]
+    
+    if settings.is_development:
+        # Development: цветной консольный вывод с читаемым форматом
+        processors = shared_processors + [
+            structlog.processors.ExceptionRenderer(),
+            structlog.dev.ConsoleRenderer(
+                colors=True,
+                exception_formatter=structlog.dev.plain_traceback,
+            ),
+        ]
+    else:
+        # Production/Staging: JSON-логи для парсинга системами мониторинга
+        processors = shared_processors + [
+            structlog.processors.format_exc_info,
+            structlog.processors.UnicodeDecoder(),
+            structlog.processors.JSONRenderer(),
+        ]
+    
+    # Конфигурируем structlog
+    structlog.configure(
+        processors=processors,
+        wrapper_class=structlog.stdlib.BoundLogger,
+        context_class=dict,
+        logger_factory=structlog.stdlib.LoggerFactory(),
+        cache_logger_on_first_use=True,
+    )
 
 
-class ColoredFormatter(logging.Formatter):
+def get_logger(name: str) -> structlog.stdlib.BoundLogger:
     """
-    Форматтер с цветным выводом для консоли.
+    Получить структурированный логгер.
     
-    Добавляет цвета к уровням логирования для лучшей читаемости в development.
+    Args:
+        name: Имя логгера (обычно __name__ модуля)
+        
+    Returns:
+        Настроенный structlog логгер
+        
+    Example:
+        >>> logger = get_logger(__name__)
+        >>> logger.info("user_login", user_id=123, ip="192.168.1.1")
     """
-    
-    # ANSI escape коды для цветов
-    COLORS = {
-        "DEBUG": "\033[36m",      # Cyan
-        "INFO": "\033[32m",       # Green
-        "WARNING": "\033[33m",    # Yellow
-        "ERROR": "\033[31m",      # Red
-        "CRITICAL": "\033[35m",   # Magenta
-    }
-    RESET = "\033[0m"
-    
-    def format(self, record: logging.LogRecord) -> str:
-        """
-        Форматирует запись лога с добавлением цвета.
-        
-        Args:
-            record: Запись лога
-            
-        Returns:
-            Отформатированная строка с цветами
-        """
-        # Сохраняем оригинальный levelname
-        original_levelname = record.levelname
-        
-        # Добавляем цвет к levelname
-        if record.levelname in self.COLORS:
-            record.levelname = (
-                f"{self.COLORS[record.levelname]}"
-                f"{record.levelname}"
-                f"{self.RESET}"
-            )
-        
-        # Форматируем запись
-        result = super().format(record)
-        
-        # Восстанавливаем оригинальный levelname
-        record.levelname = original_levelname
-        
-        return result
+    return structlog.get_logger(name)

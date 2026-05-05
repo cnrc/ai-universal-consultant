@@ -55,9 +55,18 @@ source venv/bin/activate
 
 ### 3. Установка зависимостей
 
+#### Для production
+
 ```bash
 cd apps/api
-pip install -r app/requirements.txt
+pip install -r requirements.txt
+```
+
+#### Для разработки
+
+```bash
+cd apps/api
+pip install -r requirements-dev.txt
 ```
 
 ### 4. Настройка переменных окружения
@@ -110,7 +119,23 @@ cd apps/api
 make run
 ```
 
-### 6. Проверка работоспособности
+### 6. Тесты
+
+#### Тесты с подробным выводом
+
+```bash
+cd apps/api
+make test
+```
+
+#### Тесты с измерением покрытия
+
+```bash
+cd apps/api
+make test-cov
+```
+
+### 7. Проверка работоспособности
 
 После запуска приложение будет доступно по адресу: `http://localhost:8000`
 
@@ -182,9 +207,7 @@ apps/api/
 ├── alembic/                      # Миграции БД
 ├── tests/                        # Тесты
 ├── .env.example                  # Пример конфигурации
-├── requirements.txt              # Production зависимости
-├── requirements-dev.txt          # Dev зависимости
-├── pyproject.toml                # Конфигурация проекта
+├── requirements.txt              # Зависимости
 └── Makefile                      # Команды для разработки
 ```
 
