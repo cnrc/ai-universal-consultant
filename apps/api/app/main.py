@@ -47,13 +47,18 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
                 debug=settings.DEBUG,
                 log_level=settings.LOG_LEVEL)
     logger.info("=" * 60)
-    
-    # Здесь будет инициализация:
-    # - Подключение к БД
-    # - Подключение к Redis
-    # - Инициализация внешних сервисов
-    # - Загрузка ML моделей и т.д.
-    
+
+    # Подключение к БД — проверка соединения (SELECT 1)
+    from app.db import engine
+    from sqlalchemy import text
+    try:
+        async with engine.connect() as conn:
+            await conn.execute(text("SELECT 1"))
+        logger.info("db_connected")
+    except Exception as exc:
+        logger.error("db_connection_failed", error=str(exc), exc_info=True)
+        raise
+
     logger.info("application_startup_complete")
     
     yield  # Приложение работает
@@ -61,10 +66,9 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     # SHUTDOWN
     logger.info("shutting_down_application")
     
-    # Здесь будет закрытие подключений:
-    # - Закрытие пула БД
-    # - Закрытие Redis соединений
-    # - Очистка ресурсов
+    # Закрытие пула БД
+    await engine.dispose()
+    logger.info("db_disconnected")
     
     logger.info("application_shutdown_complete")
 
