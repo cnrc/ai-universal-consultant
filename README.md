@@ -153,7 +153,42 @@ CI/CD
 
 # Локальный запуск
 
+## Backend (FastAPI)
+
+### Быстрый старт
+
+```bash
+# 1. Перейдите в директорию API
+cd apps/api
+
+# 2. Установите зависимости
+pip install -r requirements.txt
+
+# 3. Запустите сервер
+uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
+```
+
+### Проверка работы
+
+После запуска:
+- **API**: http://localhost:8000
+- **Health check**: http://localhost:8000/health
+- **API v1 Health**: http://localhost:8000/api/v1/health
+- **Swagger UI**: http://localhost:8000/docs
+- **ReDoc**: http://localhost:8000/redoc
+
+### Подробная инструкция
+
+См. [Backend Bootstrap Guide](docs/setup/backend-bootstrap.md)
+
 # Ссылки на документацию
 
-[tech-stack.md](docs/architecture/tech-stack.md)
-[backend-architecture.md](docs/architecture/backend-architecture.md)
+## Архитектура
+- [Tech Stack](docs/architecture/tech-stack.md) - Технологический стек проекта
+- [High Level Architecture](docs/architecture/high-level-architecture.md) - Высокоуровневая архитектура
+- [Backend Architecture](docs/architecture/backend-architecture.md) - Архитектура backend
+- [Domain Model](docs/architecture/domain-model.md) - Доменная модель
+- [Tenant Isolation](docs/architecture/tenant-isolation.md) - Изоляция данных заказчиков
+
+## Настройка и запуск
+- [Backend Bootstrap](docs/setup/backend-bootstrap.md) - Инструкция по запуску backend
