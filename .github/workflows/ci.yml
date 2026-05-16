@@ -165,4 +165,81 @@ jobs:
       - name: Run build
         run: npm run build
 
+  quality-gates:
+    name: Quality gates
+    needs: [backend-checks, backend-tests, frontend-checks]
+    runs-on: ubuntu-latest
+    if: always()
+    steps:
+      - name: Check results
+        run: |
+          echo "========================================="
+          echo "          QUALITY GATES REPORT"
+          echo "========================================="
+          echo ""
 
+          BACKEND_CHECKS="${{ needs.backend-checks.results }}"
+          BACKEND_TESTS="${{ needs.backend-tests.results }}"
+          FRONTEND_CHECKS="${{ needs.frontend-checks.results }}"
+
+          echo "Backend - API checks: $BACKEND_CHECKS"
+          echo "Backend - API tests: $BACKEND_TESTS"
+          echo "Frontend - All apps: $FRONTEND_CHECKS"
+          echo ""
+
+          FAILED=0
+
+          if [[ "$BACKEND_CHECKS" != "success" ]]; then
+            echo "✖ Backend API checks failed! (ruff, black, mypy)"
+            FAILED=1
+          else
+            echo "✔ Backend API checks passed"
+          fi
+
+          if [[ "$BACKEND_TESTS" != "success" ]]; then
+            echo "✖ Backend API tests failed! (pytest)"
+            FAILED=1
+          else
+            echo "✔ Backend API tests passed"
+          fi
+
+          if [[ "$FRONTEND_CHECKS" != "success" ]]; then
+            echo "✖ Frontend checks failed! (lint, typecheck, build for widget & admin)"
+            FAILED=1
+          else
+            echo "✔ Frontend checks passed"
+          fi
+
+          echo ""
+          echo "========================================="
+
+          if [[ $FAILED -eq 1 ]]; then
+            echo "✖ QUALITY GATES NOT PASSED"
+            echo "Please fix the issues above before merging."
+            echo "========================================="
+            exit 1
+          fi
+
+          echo "✔ ALL QUALITY GATES PASSED"
+          echo "PR is ready to merge!"
+          echo "========================================="
+
+      - name: Set PR status
+        if: github.event_name == 'pull_request'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const status = '${{ job.status }}';
+            const state = status === 'success' ? 'success' : 'failure';
+            const description = status === 'success'
+              ? '✔ All quality gates passed'
+              : '✖ Quality gates failed';
+
+            await github.rest.repos.createCommitStatus({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              sha: context.sha,
+              state: state,
+              description: description,
+              context: 'Quality Gates'
+            });
