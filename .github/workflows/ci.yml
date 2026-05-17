@@ -107,6 +107,12 @@ jobs:
           pip install -r requirements.txt
           pip install -r requirements-dev.txt
 
+      - name: Run migrations
+        env:
+          DATABASE_URL: postgresql+asyncpg://test:test@localhost:5432/test
+          ENVIRONMENT: development
+        run: alembic upgrade head
+
       - name: Run pytest
         env:
           DATABASE_URL: postgresql+asyncpg://test:test@localhost:5432/test
