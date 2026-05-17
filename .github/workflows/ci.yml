@@ -109,7 +109,7 @@ jobs:
 
       - name: Run pytest
         env:
-          DATABASE_URL: postgresql://test/test@localhost:5432/test
+          DATABASE_URL: postgresql+asyncpg://test/test@localhost:5432/test
           REDIS_URL: redis://localhost:6379/0
           ENVIRONMENT: development
         run: pytest --cov=. --cov-report=xml --cov-report=term-missing
