@@ -12,7 +12,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  PYTHON_VERISON: '3.12'
+  PYTHON_VERSION: '3.12'
   NODE_VERSION: '18'
 
 jobs:
@@ -28,7 +28,7 @@ jobs:
       - name: Setup python
         uses: actions/setup-python@v5
         with:
-          python-version: ${{ env.PYTHON_VERISON }}
+          python-version: ${{ env.PYTHON_VERSION }}
 
       - name: Cache pip dependencies
         uses: actions/cache@v4
@@ -90,7 +90,7 @@ jobs:
       - name: Setup python
         uses: actions/setup-python@v5
         with:
-          python-version: ${{ env.PYTHON_VERISON }}
+          python-version: ${{ env.PYTHON_VERSION }}
 
       - name: Cache pip dependencies
         uses: actions/cache@v4
@@ -178,9 +178,9 @@ jobs:
           echo "========================================="
           echo ""
 
-          BACKEND_CHECKS="${{ needs.backend-checks.results }}"
-          BACKEND_TESTS="${{ needs.backend-tests.results }}"
-          FRONTEND_CHECKS="${{ needs.frontend-checks.results }}"
+          BACKEND_CHECKS="${{ needs.backend-checks.result }}"
+          BACKEND_TESTS="${{ needs.backend-tests.result }}"
+          FRONTEND_CHECKS="${{ needs.frontend-checks.result }}"
 
           echo "Backend - API checks: $BACKEND_CHECKS"
           echo "Backend - API tests: $BACKEND_TESTS"
