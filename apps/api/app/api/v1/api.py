@@ -2,6 +2,7 @@
 Главный роутер API v1.
 Объединяет все роутеры версии v1.
 """
+
 from fastapi import APIRouter
 
 from app.api.v1.routers import health

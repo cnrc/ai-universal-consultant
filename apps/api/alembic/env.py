@@ -3,6 +3,7 @@
 
 Использует паттерн run_async_migrations с AsyncEngine.
 """
+
 import asyncio
 import sys
 from logging.config import fileConfig

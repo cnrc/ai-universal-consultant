@@ -1,4 +1,5 @@
 """Фабрика сессий и FastAPI-зависимость get_db."""
+
 from collections.abc import AsyncGenerator
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker

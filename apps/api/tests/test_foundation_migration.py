@@ -4,9 +4,6 @@
 Требует запущенный PostgreSQL с pgvector.
 Запуск: pytest -m integration tests/test_foundation_migration.py
 """
-import subprocess
-import sys
-from pathlib import Path
 
 import pytest
 from sqlalchemy import text
@@ -19,7 +16,7 @@ from app.db import engine
 async def test_migration_creates_foundation_check_table():
     """
     Проверяет, что таблица foundation_check существует.
-    
+
     Примечание: Миграцию нужно применить вручную перед запуском теста:
     cd apps/api && alembic upgrade head
     """
@@ -32,9 +29,11 @@ async def test_migration_creates_foundation_check_table():
             )
         )
         row = result.fetchone()
-        assert row is not None, "Таблица foundation_check не создана. Примените миграцию: alembic upgrade head"
+        assert (
+            row is not None
+        ), "Таблица foundation_check не создана. Примените миграцию: alembic upgrade head"
         assert row[0] == "foundation_check"
-    
+
     # Закрываем engine после теста
     await engine.dispose()
 
@@ -52,7 +51,7 @@ async def test_pgvector_extension_enabled():
         row = result.fetchone()
         assert row is not None, "Расширение pgvector не установлено"
         assert row[0] == "vector"
-    
+
     await engine.dispose()
 
 
@@ -72,5 +71,5 @@ async def test_foundation_check_has_vector_column():
         row = result.fetchone()
         assert row is not None, "Колонка sample_embedding не найдена"
         assert row[0] == "sample_embedding"
-    
+
     await engine.dispose()
