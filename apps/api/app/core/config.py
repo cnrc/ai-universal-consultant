@@ -102,6 +102,43 @@ class Settings(BaseSettings):
             )
         return v
 
+    # Объектное хранилище (MinIO / S3-совместимое)
+
+    STORAGE_ENDPOINT: str = Field(
+        default="http://localhost:9000",
+        description="URL S3-совместимого API (MinIO)",
+    )
+
+    STORAGE_ACCESS_KEY: str = Field(
+        default="minioadmin",
+        description="Access key для object storage",
+    )
+
+    STORAGE_SECRET_KEY: str = Field(
+        default="minioadmin",
+        description="Secret key для object storage",
+    )
+
+    STORAGE_BUCKET: str = Field(
+        default="ai-platform",
+        description="Имя bucket для файлов тенантов",
+    )
+
+    STORAGE_REGION: str = Field(
+        default="us-east-1",
+        description="Регион AWS, требуемый клиентом boto3 S3",
+    )
+
+    STORAGE_USE_SSL: bool = Field(
+        default=False,
+        description="Использовать HTTPS при подключении к хранилищу",
+    )
+
+    STORAGE_FORCE_PATH_STYLE: bool = Field(
+        default=True,
+        description="Path-style addressing (обязательно для MinIO)",
+    )
+
     # Логирование
 
     LOG_LEVEL: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = Field(
@@ -132,6 +169,16 @@ class Settings(BaseSettings):
     def is_production(self) -> bool:
         """Проверка, что приложение запущено в production."""
         return self.ENVIRONMENT == "production"
+
+    @property
+    def storage_enabled(self) -> bool:
+        """Проверка, что настройки object storage заполнены."""
+        return bool(
+            self.STORAGE_ENDPOINT
+            and self.STORAGE_ACCESS_KEY
+            and self.STORAGE_SECRET_KEY
+            and self.STORAGE_BUCKET
+        )
 
     @property
     def fastapi_kwargs(self) -> dict:
