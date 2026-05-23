@@ -79,7 +79,7 @@ class Boto3S3StorageClient:
     def get_bytes(self, key: str) -> bytes:
         try:
             response = self._client.get_object(Bucket=self._bucket, Key=key)
-            body = response["Body"].read()
+            body: bytes = response["Body"].read()
             return body
         except ClientError as exc:
             error_code = exc.response.get("Error", {}).get("Code", "")
@@ -87,9 +87,10 @@ class Boto3S3StorageClient:
                 raise ObjectNotFoundError(f"Объект не найден: {key!r}") from exc
             raise StorageError(f"Не удалось скачать объект {key!r}: {exc}") from exc
 
-    def head_object(self, key: str) -> dict:
+    def head_object(self, key: str) -> dict[str, Any]:
         try:
-            return self._client.head_object(Bucket=self._bucket, Key=key)
+            result: dict[str, Any] = self._client.head_object(Bucket=self._bucket, Key=key)
+            return result
         except ClientError as exc:
             error_code = exc.response.get("Error", {}).get("Code", "")
             if error_code in ("NoSuchKey", "404", "NotFound"):

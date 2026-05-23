@@ -1,6 +1,6 @@
 """Протокол клиента объектного хранилища (S3-совместимые бэкенды)."""
 
-from typing import Protocol
+from typing import Any, Protocol
 
 
 class StorageClient(Protocol):
@@ -25,7 +25,7 @@ class StorageClient(Protocol):
     def get_bytes(self, key: str) -> bytes:
         """Скачивает содержимое объекта."""
 
-    def head_object(self, key: str) -> dict:
+    def head_object(self, key: str) -> dict[str, Any]:
         """Возвращает метаданные объекта."""
 
     def delete_object(self, key: str) -> None:

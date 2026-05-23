@@ -5,7 +5,11 @@ from uuid import UUID
 import pytest
 
 from app.integrations.storage.exceptions import InvalidObjectKeyError
-from app.integrations.storage.paths import StorageCategory, build_object_key, customer_prefix
+from app.integrations.storage.paths import (
+    StorageCategory,
+    build_object_key,
+    customer_prefix,
+)
 
 CUSTOMER_ID = UUID("11111111-1111-1111-1111-111111111111")
 DOCUMENT_ID = UUID("22222222-2222-2222-2222-222222222222")
@@ -18,9 +22,7 @@ def test_build_prices_key() -> None:
         StorageCategory.PRICES,
         "price-list.xlsx",
     )
-    assert key == (
-        f"customers/{CUSTOMER_ID}/prices/price-list.xlsx"
-    )
+    assert key == (f"customers/{CUSTOMER_ID}/prices/price-list.xlsx")
 
 
 def test_build_knowledge_key() -> None:
@@ -31,9 +33,7 @@ def test_build_knowledge_key() -> None:
         "manual.pdf",
         document_id=DOCUMENT_ID,
     )
-    assert key == (
-        f"customers/{CUSTOMER_ID}/knowledge/{DOCUMENT_ID}/manual.pdf"
-    )
+    assert key == (f"customers/{CUSTOMER_ID}/knowledge/{DOCUMENT_ID}/manual.pdf")
 
 
 def test_build_exports_key() -> None:
@@ -43,9 +43,7 @@ def test_build_exports_key() -> None:
         StorageCategory.EXPORTS,
         "report.csv",
     )
-    assert key == (
-        f"customers/{CUSTOMER_ID}/exports/report.csv"
-    )
+    assert key == (f"customers/{CUSTOMER_ID}/exports/report.csv")
 
 
 def test_customer_prefix() -> None:

@@ -32,9 +32,7 @@ def _validate_file_name(file_name: str) -> str:
             )
 
     if any(ord(ch) < 32 for ch in normalized):
-        raise InvalidObjectKeyError(
-            "Имя файла не должно содержать управляющие символы"
-        )
+        raise InvalidObjectKeyError("Имя файла не должно содержать управляющие символы")
 
     return normalized
 
