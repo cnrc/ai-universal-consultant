@@ -89,7 +89,9 @@ class Boto3S3StorageClient:
 
     def head_object(self, key: str) -> dict[str, Any]:
         try:
-            result: dict[str, Any] = self._client.head_object(Bucket=self._bucket, Key=key)
+            result: dict[str, Any] = self._client.head_object(
+                Bucket=self._bucket, Key=key
+            )
             return result
         except ClientError as exc:
             error_code = exc.response.get("Error", {}).get("Code", "")

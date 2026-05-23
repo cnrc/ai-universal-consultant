@@ -9,9 +9,13 @@ app = Celery(
     "app_worker",
     broker=settings.REDIS_URL,
     backend=settings.REDIS_URL,
-    include=["app.tasks.indexer", "app.tasks.notifications",
-              "app.tasks.prices", "app.tasks.analytics",
-                "app.tasks.retry"]
+    include=[
+        "app.tasks.indexer",
+        "app.tasks.notifications",
+        "app.tasks.prices",
+        "app.tasks.analytics",
+        "app.tasks.retry",
+    ],
 )
 
 app.conf.update(
@@ -22,5 +26,4 @@ app.conf.update(
     enable_utc=True,
     task_acks_late=True,
     task_reject_on_worker_lost=True,
-    
 )
