@@ -1,6 +1,7 @@
 """
 Health check endpoints для мониторинга состояния приложения.
 """
+
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, status
@@ -31,7 +32,7 @@ class HealthResponse(BaseModel):
 async def health_check() -> HealthResponse:
     """
     Базовый health check endpoint.
-    
+
     Returns:
         HealthResponse: Информация о состоянии приложения
     """

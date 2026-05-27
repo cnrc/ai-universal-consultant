@@ -4,6 +4,7 @@
 Инициализирует приложение, настраивает middleware, регистрирует роутеры.
 Точка входа для всего backend приложения.
 """
+
 from contextlib import asynccontextmanager
 from typing import AsyncGenerator
 
@@ -23,34 +24,38 @@ logger = get_logger(__name__)
 
 # Lifecycle Events (startup/shutdown)
 
+
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     """
     Управление жизненным циклом приложения.
-    
+
     Выполняется при старте и остановке приложения.
     Здесь инициализируются и закрываются подключения к БД, Redis и т.д.
-    
+
     Args:
         app: Экземпляр FastAPI приложения
-        
+
     Yields:
         None: Приложение работает между yield
     """
     # STARTUP
     logger.info("=" * 60)
-    logger.info("starting_application", 
-                app_name=settings.APP_NAME, 
-                version=settings.APP_VERSION)
-    logger.info("environment_config",
-                environment=settings.ENVIRONMENT,
-                debug=settings.DEBUG,
-                log_level=settings.LOG_LEVEL)
+    logger.info(
+        "starting_application", app_name=settings.APP_NAME, version=settings.APP_VERSION
+    )
+    logger.info(
+        "environment_config",
+        environment=settings.ENVIRONMENT,
+        debug=settings.DEBUG,
+        log_level=settings.LOG_LEVEL,
+    )
     logger.info("=" * 60)
 
     # Подключение к БД — проверка соединения (SELECT 1)
     from app.db import engine
     from sqlalchemy import text
+
     try:
         async with engine.connect() as conn:
             await conn.execute(text("SELECT 1"))
@@ -60,16 +65,16 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         raise
 
     logger.info("application_startup_complete")
-    
+
     yield  # Приложение работает
-    
+
     # SHUTDOWN
     logger.info("shutting_down_application")
-    
+
     # Закрытие пула БД
     await engine.dispose()
     logger.info("db_disconnected")
-    
+
     logger.info("application_shutdown_complete")
 
 
@@ -100,19 +105,22 @@ app.add_middleware(
 
 # Exception Handlers
 
+
 @app.exception_handler(Exception)
 async def global_exception_handler(request, exc: Exception):
     """
     Глобальный обработчик исключений.
-    
+
     Ловит все необработанные исключения и возвращает единообразный ответ.
     В production скрывает детали ошибок для безопасности.
     """
-    logger.error("unhandled_exception", 
-                 exception=str(exc), 
-                 exception_type=type(exc).__name__,
-                 exc_info=True)
-    
+    logger.error(
+        "unhandled_exception",
+        exception=str(exc),
+        exception_type=type(exc).__name__,
+        exc_info=True,
+    )
+
     # В development показываем детали ошибки
     if settings.is_development:
         return JSONResponse(
@@ -121,17 +129,15 @@ async def global_exception_handler(request, exc: Exception):
                 "detail": "Internal server error",
                 "error": str(exc),
                 "type": type(exc).__name__,
-            }
+            },
         )
-    
+
     # В production скрываем детали
-    return JSONResponse(
-        status_code=500,
-        content={"detail": "Internal server error"}
-    )
+    return JSONResponse(status_code=500, content={"detail": "Internal server error"})
 
 
 # Регистрация роутеров
+
 
 # Корневой health endpoint (без префикса)
 @app.get(
@@ -143,7 +149,7 @@ async def global_exception_handler(request, exc: Exception):
 async def root_health():
     """
     Корневой health endpoint.
-    
+
     Используется для быстрой проверки доступности API
     (например, load balancer health checks).
     """
@@ -167,7 +173,7 @@ logger.info("api_v1_registered", prefix=settings.API_V1_PREFIX)
 
 if __name__ == "__main__":
     """
-    Запуск приложения для локальной разработки.  
+    Запуск приложения для локальной разработки.
     """
     uvicorn.run(
         "app.main:app",

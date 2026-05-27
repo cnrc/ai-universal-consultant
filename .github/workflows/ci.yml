@@ -1,0 +1,252 @@
+name: CI Pipeline
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+    types: [opened, reopened]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHON_VERSION: '3.12'
+  NODE_VERSION: '18'
+
+jobs:
+  backend-checks:
+    name: Backend - API checks
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/api
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Cache pip dependencies
+        if: ${{ !env.ACT }}
+        uses: actions/cache@v4
+        id: cache-pip
+        with:
+          path: ~/.cache/pip
+          key: ${{ runner.os }}-pip-${{ hashFiles('apps/api/requirements.txt', 'apps/api/requirements-dev.txt') }}
+          restore-keys: |
+            ${{ runner.os }}-pip-
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install -r requirements-dev.txt
+
+      - name: Run ruff
+        run: ruff check .
+
+      - name: Run black
+        run: black --check .
+
+      - name: Run mypy
+        run: mypy .
+
+  backend-tests:
+    name: Backend - API tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/api
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: test
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: test
+        ports:
+          - 5432:5432
+        options:
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options:
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Cache pip dependencies
+        uses: actions/cache@v4
+        id: cache-pip
+        with:
+          path: ~/.cache/pip
+          key: ${{ runner.os }}-pip-${{ hashFiles('apps/api/requirements.txt', 'apps/api/requirements-dev.txt') }}
+          restore-keys: |
+            ${{ runner.os }}-pip-
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install -r requirements-dev.txt
+
+      - name: Run migrations
+        env:
+          DATABASE_URL: postgresql+asyncpg://test:test@localhost:5432/test
+          ENVIRONMENT: development
+        run: alembic upgrade head
+
+      - name: Run pytest
+        env:
+          DATABASE_URL: postgresql+asyncpg://test:test@localhost:5432/test
+          REDIS_URL: redis://localhost:6379/0
+          ENVIRONMENT: development
+        run: pytest --cov=. --cov-report=xml --cov-report=term-missing
+
+      - name: Upload coverage to artifacts
+        if: always() && !env.ACT
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-api
+          path: apps/api/coverage.xml
+          retention-days: 7
+
+  frontend-checks:
+    name: Frontend - ${{ matrix.app }}
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        app: [widget, admin]
+    defaults:
+      run:
+        working-directory: apps/${{ matrix.app }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+          cache-dependency-path: apps/${{ matrix.app }}/package-lock.json
+
+      - name: Cache node_modules
+        uses: actions/cache@v4
+        id: cache-npm
+        with:
+          path: |
+            apps/${{ matrix.app }}/node_modules
+            ~/.npm
+          key: ${{ runner.os }}-node-${{ matrix.app }}-${{ hashFiles(format('apps/{0}/package-lock.json', matrix.app)) }}
+          restore-keys: |
+            ${{ runner.os }}-node-${{ matrix.app }}-
+
+      - name: Install dependencies
+        if: steps.cache-npm.outputs.cache-hit != 'true'
+        run: npm ci
+
+      - name: Run lint
+        run: npm run lint
+
+      - name: Run typecheck
+        run: npm run typecheck
+
+      - name: Run build
+        run: npm run build
+
+  quality-gates:
+    name: Quality gates
+    needs: [backend-checks, backend-tests, frontend-checks]
+    runs-on: ubuntu-latest
+    if: always()
+    steps:
+      - name: Check results
+        run: |
+          echo "========================================="
+          echo "          QUALITY GATES REPORT"
+          echo "========================================="
+          echo ""
+
+          BACKEND_CHECKS="${{ needs.backend-checks.result }}"
+          BACKEND_TESTS="${{ needs.backend-tests.result }}"
+          FRONTEND_CHECKS="${{ needs.frontend-checks.result }}"
+
+          echo "Backend - API checks: $BACKEND_CHECKS"
+          echo "Backend - API tests: $BACKEND_TESTS"
+          echo "Frontend - All apps: $FRONTEND_CHECKS"
+          echo ""
+
+          FAILED=0
+
+          if [[ "$BACKEND_CHECKS" != "success" ]]; then
+            echo "✖ Backend API checks failed! (ruff, black, mypy)"
+            FAILED=1
+          else
+            echo "✔ Backend API checks passed"
+          fi
+
+          if [[ "$BACKEND_TESTS" != "success" ]]; then
+            echo "✖ Backend API tests failed! (pytest)"
+            FAILED=1
+          else
+            echo "✔ Backend API tests passed"
+          fi
+
+          if [[ "$FRONTEND_CHECKS" != "success" ]]; then
+            echo "✖ Frontend checks failed! (lint, typecheck, build for widget & admin)"
+            FAILED=1
+          else
+            echo "✔ Frontend checks passed"
+          fi
+
+          echo ""
+          echo "========================================="
+
+          if [[ $FAILED -eq 1 ]]; then
+            echo "✖ QUALITY GATES NOT PASSED"
+            echo "Please fix the issues above before merging."
+            echo "========================================="
+            exit 1
+          fi
+
+          echo "✔ ALL QUALITY GATES PASSED"
+          echo "PR is ready to merge!"
+          echo "========================================="
+
+      - name: Set PR status
+        if: github.event_name == 'pull_request'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const status = '${{ job.status }}';
+            const state = status === 'success' ? 'success' : 'failure';
+            const description = status === 'success'
+              ? '✔ All quality gates passed'
+              : '✖ Quality gates failed';
+
+            await github.rest.repos.createCommitStatus({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              sha: context.sha,
+              state: state,
+              description: description,
+              context: 'Quality Gates'
+            });

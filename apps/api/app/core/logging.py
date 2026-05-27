@@ -4,10 +4,13 @@
 Использует structlog для структурированных JSON-логов в production
 и читаемых цветных логов в development.
 """
+
 import logging
 import sys
+from typing import cast
 
 import structlog
+from structlog.typing import Processor
 
 from app.core.config import settings
 
@@ -15,7 +18,7 @@ from app.core.config import settings
 def setup_logging() -> None:
     """
     Настраивает структурированное логирование для приложения.
-    
+
     Конфигурирует:
     - structlog с JSON-форматом для production
     - Цветной консольный вывод для development
@@ -29,24 +32,24 @@ def setup_logging() -> None:
         stream=sys.stdout,
         level=log_level,
     )
-    
+
     # Настраиваем уровни для сторонних библиотек
     logging.getLogger("uvicorn").setLevel(logging.INFO)
     logging.getLogger("uvicorn.access").setLevel(logging.WARNING)
     logging.getLogger("fastapi").setLevel(logging.INFO)
-    
+
     # Общие процессоры для всех окружений
-    shared_processors = [
+    shared_processors: list[Processor] = [
         structlog.contextvars.merge_contextvars,
         structlog.stdlib.add_log_level,
         structlog.stdlib.add_logger_name,
         structlog.processors.TimeStamper(fmt="iso"),
         structlog.processors.StackInfoRenderer(),
     ]
-    
+
     if settings.is_development:
         # Development: цветной консольный вывод с читаемым форматом
-        processors = shared_processors + [
+        processors: list[Processor] = shared_processors + [
             structlog.processors.ExceptionRenderer(),
             structlog.dev.ConsoleRenderer(
                 colors=True,
@@ -60,7 +63,7 @@ def setup_logging() -> None:
             structlog.processors.UnicodeDecoder(),
             structlog.processors.JSONRenderer(),
         ]
-    
+
     # Конфигурируем structlog
     structlog.configure(
         processors=processors,
@@ -74,15 +77,15 @@ def setup_logging() -> None:
 def get_logger(name: str) -> structlog.stdlib.BoundLogger:
     """
     Получить структурированный логгер.
-    
+
     Args:
         name: Имя логгера (обычно __name__ модуля)
-        
+
     Returns:
         Настроенный structlog логгер
-        
+
     Example:
         >>> logger = get_logger(__name__)
         >>> logger.info("user_login", user_id=123, ip="192.168.1.1")
     """
-    return structlog.get_logger(name)
+    return cast(structlog.stdlib.BoundLogger, structlog.get_logger(name))
