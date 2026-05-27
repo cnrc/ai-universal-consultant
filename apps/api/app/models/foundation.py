@@ -4,6 +4,7 @@
 Используется для тестирования подключения к БД, миграций и pgvector.
 Не использовать в production-логике.
 """
+
 from typing import Optional
 
 from pgvector.sqlalchemy import Vector
@@ -19,4 +20,6 @@ class FoundationCheck(BaseModel):
     __tablename__ = "foundation_check"
 
     label: Mapped[str] = mapped_column(String(255), nullable=False)
-    sample_embedding: Mapped[Optional[Vector]] = mapped_column(Vector(1536), nullable=True)
+    sample_embedding: Mapped[Optional[Vector]] = mapped_column(
+        Vector(1536), nullable=True
+    )

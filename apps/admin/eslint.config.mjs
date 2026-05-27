@@ -1,18 +1,48 @@
-import { defineConfig, globalIgnores } from "eslint/config";
-import nextVitals from "eslint-config-next/core-web-vitals";
-import nextTs from "eslint-config-next/typescript";
+import { dirname } from "path";
+import { fileURLToPath } from "url";
+import nextPlugin from "@next/eslint-plugin-next";
+import tsPlugin from "@typescript-eslint/eslint-plugin";
+import tsParser from "@typescript-eslint/parser";
 
-const eslintConfig = defineConfig([
-  ...nextVitals,
-  ...nextTs,
-  // Override default ignores of eslint-config-next.
-  globalIgnores([
-    // Default ignores of eslint-config-next:
-    ".next/**",
-    "out/**",
-    "build/**",
-    "next-env.d.ts",
-  ]),
-]);
+const __dirname = dirname(fileURLToPath(import.meta.url));
+
+const eslintConfig = [
+  {
+    ignores: [".next/**", "node_modules/**", "next-env.d.ts"],
+  },
+  {
+    files: ["**/*.ts", "**/*.tsx"],
+    languageOptions: {
+      parser: tsParser,
+    },
+    plugins: {
+      "@typescript-eslint": tsPlugin,
+      "@next/next": nextPlugin,
+    },
+    rules: {
+      ...tsPlugin.configs.recommended.rules,
+      ...nextPlugin.flatConfig.coreWebVitals.rules,
+    },
+    settings: {
+      next: {
+        rootDir: __dirname,
+      },
+    },
+  },
+  {
+    files: ["**/*.js", "**/*.jsx", "**/*.mjs"],
+    plugins: {
+      "@next/next": nextPlugin,
+    },
+    rules: {
+      ...nextPlugin.flatConfig.coreWebVitals.rules,
+    },
+    settings: {
+      next: {
+        rootDir: __dirname,
+      },
+    },
+  },
+];
 
 export default eslintConfig;

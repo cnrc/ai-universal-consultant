@@ -1,4 +1,5 @@
 """Декларативная база и абстрактный миксин BaseModel."""
+
 import uuid
 from datetime import datetime
 
@@ -9,6 +10,7 @@ from sqlalchemy.sql import func
 
 class Base(DeclarativeBase):
     """Декларативная база SQLAlchemy — импортируется всеми ORM-моделями."""
+
     pass
 
 
@@ -21,6 +23,7 @@ class BaseModel(Base):
     - created_at: timestamp с таймзоной, устанавливается при INSERT
     - updated_at: timestamp с таймзоной, обновляется при каждом UPDATE
     """
+
     __abstract__ = True
 
     id: Mapped[uuid.UUID] = mapped_column(
