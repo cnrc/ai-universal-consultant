@@ -1,7 +1,7 @@
 import { Header } from "@/shared/components/header";
 import "./globals.css";
 import { Geist } from "next/font/google";
-import { cn } from "@/lib/utils";
+import { cn } from "@/shared/lib/utils";
 import QueryProvider from "@/providers/query-provider"; 
 import { SidebarProvider }  from "@/providers/sidebar-provider"; 
 import { Sidebar } from "@/shared/components/sidebar";
