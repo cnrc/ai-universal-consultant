@@ -76,13 +76,58 @@ from subprocess import PIPE
 - Использовать Swagger UI (`/docs`) и ReDoc (`/redoc`)
 
 
-# Pydantic schema conventions;
+# Pydantic schema conventions
 
+В проекте используется два типа Pydantic-схем: настройки приложения и схемы запросов/ответов API.
 
-# SQLAlchemy model conventions;
+## Настройки (BaseSettings)
+Один класс `Settings` в `app/core/config.py`, наследующий `BaseSettings` автоматически загружает переменные из `.env` и окружения, валидирует типы.
 
+## Схемы запросов и ответов (BaseModel)
+Определяются рядом с роутером (в его файле) или выносятся в `app/schemas/` при переиспользовании.
 
-# Alembic migration rules;
+- Все поля явно типизированы, `Any` запрещён.
+- Для необязательных полей: `Optional[тип] = Field(default=None)`.
+- Для полей, которые всегда обязательны: `Field(...)` (без default).
+
+- **Валидация**: `@field_validator(mode="after")` для кастомных проверок (пример: проверка `SECRET_KEY` в production).
+- **Вычисляемые поля**: `@property` для read-only значений, которые не хранятся, а вычисляются из других полей (пример: `cors_origins_list`).
+
+# SQLAlchemy model conventions
+
+Все модели лежат в `app/models/`. Каждая модель это Python-класс, который описывает таблицу в БД.
+
+## app/db/base.py
+- **Base**: `DeclarativeBase` - корень всех моделей. Все модели наследуются от него (прямо или через BaseModel).
+- **BaseModel**: абстрактный класс, который добавляет каждой таблице три обязательных колонки: `id`, `created_at`, `udated_at`.
+- **Импорт моделей**: внизу `app/db/base.py` импортируются все модели из `app/models/`, чтобы Alembic видел модели для автогенерации миграций.
+
+## Как писать новую модель
+
+- `__tablename__` обязателен.
+- `Mapped[тип]` - аннотация типа колонки (str, int, datetime, uuid.UUID и т.д.).
+- `mapped_column(...)` - настройки колонки: тип, nullable, unique, default, index.
+- Для pgvector: `sample_embedding: Mapped[Optional[Vector]] = mapped_column(Vector(1536), nullable=True)`.
+
+# Alembic migration rules
+
+## Когда нужна миграция
+- Добавлена новая модель (таблица)
+- Добавлена/удалена колонка в существующей модели
+- Изменен тип колонки
+- Добавлен unique/index/foreign key
+
+## Как создать и применить
+```bash
+cd apps/api
+alembic revision --autogenerate -m "add user table" # автосоздание
+alembic upgrade head # применить всё
+alembic downgrade -1 # откатить последнюю
+```
+
+## Имена файлов
+Миграции автоматически создаются в `alembic/versions/`. Формат: `YYYYMMDD_N_описание.py`.
+Пример: `20260505_0001_initial_foundation.py`.
 
 
 # TypeScript/Next.js conventions;
@@ -138,9 +183,13 @@ from subprocess import PIPE
 - Строго запрещено выводить в консоль сервера токены авторизации, персональные данные пользователей
 - Разрешено логировать исключительно успешные действия пользователя, важные для продуктовой аналитики (например: успешная авторизация, отправка формы, открытие виджета).
 
-# Error handling conventions;
+# Error handling conventions
 ## Backend
-
+- **HTTPException** для ошибок, которые нужно показать клиенту (404, 403, 400), FastAPI сам превратит их в JSON-ответ.
+- **Необработанные ошибки** ловит глобальный `@app.exception_handler(Exception)` в `main.py`. В dev возвращает детали, в production только `{"detail": "Internal server error"}`.
+- **Свои типы ошибок**: создаётся класс-исключение в файле `exceptions.py` внутри своего модуля (пример: `integrations/storage/exceptions.py`).
+- **Ошибки БД**: в `get_db()` при сбое делается rollback, исключение пробрасывается выше.
+- **Логирование**: каждый перехват ошибки логировать через `logger.error(..., exc_info=True)`.
 
 ## Frontend
 Валидационные ошибки форм: Запрещено выводить такие ошибки через toast. Они должны отображаться в виде красного текста-подсказки непосредственно под соответствующим инпутом. Форма не должна отправлять запрос на бэкенд, пока Zod-схема не станет валидной.
