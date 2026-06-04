@@ -1,7 +1,9 @@
 version: '3.8'
 
 x-api-base: &api-base
-  build: .
+  build:
+    context: ./
+    dockerfile: Dockerfile.backend
   restart: unless-stopped
   environment:
     DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgresql:5432/${POSTGRES_DB}
@@ -17,6 +19,15 @@ x-api-base: &api-base
     - backend_venv:/app/.venv
   networks:
     - services-network
+
+x-frontend-base: &frontend-base
+  restart: unless-stopped
+  command: npm run dev
+  depends_on:
+    - backend
+  networks:
+    - services-network
+
 
 services:
   postgresql:
@@ -105,6 +116,30 @@ services:
     command: celery -A app.tasks.celery_app worker --loglevel=info
     depends_on:
       - backend
+
+  admin:
+    <<: *frontend-base
+    build:
+      context: ./
+      dockerfile: Dockerfile.admin
+    container_name: admin
+    ports:
+      - "${ADMIN_PORT:-3000}:3000"
+    volumes:
+      - ./apps/admin:/app
+      - /app/node_modules
+
+  widget:
+    <<: *frontend-base
+    build:
+      context: ./
+      dockerfile: Dockerfile.widget
+    container_name: widget
+    ports:
+      - "${WIDGET_PORT:-3001}:3000"
+    volumes:
+      - ./apps/widget:/app
+      - /app/node_modules
 
 volumes:
   postgres_data:
