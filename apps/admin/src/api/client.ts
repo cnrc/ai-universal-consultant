@@ -16,9 +16,20 @@ export async function apiClient<T>(
   });
 
   if (!response.ok) {
-    const errorData = await response.json().catch(() => ({}));
-    throw new Error(errorData.detail || `HTTP error! status: ${response.status}`);
+    const body = await response.text().catch(() => "");
+    let detail: string | undefined;
+
+    try {
+      detail = body ? (JSON.parse(body) as { detail?: string }).detail : undefined;
+    } catch {
+      // ignore non-JSON bodies
+    }
+
+    throw new Error(detail || body || `HTTP error! status: ${response.status}`);
+  }
+
+  if (response.status === 204) {
+    return undefined as T;
   }
 
   return response.json();
-}
