@@ -13,6 +13,11 @@ docker-compose up -d --build
 docker-compose ps
 ```
 
+> При дальнейшей проверка стоит загрузить в оболочку премеменные из .env
+> ```bash
+> set -a && source .env && set +a
+> ```
+
 ## Применение миграции
 
 > При запуске контейнеров, миграция происходит автоматически
@@ -28,7 +33,7 @@ docker-compose exec backend alembic current
 ## Проверка /health
 
 ```bash
-curl http://localhost:<backend port>/health
+curl http://localhost:${BACKEND_PORT}/health
 ```
 
 ## Проверка Redis
@@ -40,13 +45,13 @@ docker-compose exec redis redis-cli -a ${REDIS_PASSWORD} ping
 ## Проверка MinIO
 
 ```bash
-curl http://localhost:<minio api port>/minio/health/live
+curl http://localhost:${MINIO_API_PORT}/minio/health/live
 ```
 
 ## Проверка Celery worker
 
 ```bash
-docker-compose exec celery-worker celery -A tasks inspect ping
+docker-compose exec celery-worker celery -A app.tasks.celery_app inspect ping
 ```
 
 ## Запуск admin и widget рядом с compose-окружением
