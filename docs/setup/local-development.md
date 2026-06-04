@@ -51,18 +51,4 @@ docker-compose exec celery-worker celery -A tasks inspect ping
 
 ## Запуск admin и widget рядом с compose-окружением
 
-Поднятие admin
-
-```bash
-cd apps/admin
-npm i
-npm run
-```
-
-Поднятие widget
-
-```bash
-cd apps/widget
-npm i
-npm run
-```
+> admin и widget запускаются в docker-compose
