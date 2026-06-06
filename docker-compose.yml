@@ -1,0 +1,169 @@
+version: '3.8'
+
+x-api-base: &api-base
+  build:
+    context: ./
+    dockerfile: Dockerfile.backend
+  restart: unless-stopped
+  environment:
+    DATABASE_URL: ${DATABASE_URL}
+    REDIS_URL: ${REDIS_URL}
+    
+    STORAGE_ENDPOINT: ${STORAGE_ENDPOINT}
+    STORAGE_ACCESS_KEY: ${STORAGE_ACCESS_KEY}
+    STORAGE_SECRET_KEY: ${STORAGE_SECRET_KEY}
+    STORAGE_BUCKET: ${STORAGE_BUCKET}
+    STORAGE_REGION: ${STORAGE_REGION}
+    STORAGE_USE_SSL: ${STORAGE_USE_SSL}
+    STORAGE_FORCE_PATH_STYLE: ${STORAGE_FORCE_PATH_STYLE}
+    
+    CELERY_BROKER_URL: ${REDIS_URL}
+    CELERY_RESULT_BACKEND: ${REDIS_URL}
+
+    APP_NAME: ${APP_NAME}
+    APP_VERSION: ${APP_VERSION}
+    ENVIRONMENT: ${ENVIRONMENT}
+    DEBUG: ${DEBUG}
+
+    API_V1_PREFIX: ${API_V1_PREFIX}
+    CORS_ORIGINS: ${CORS_ORIGINS}
+    SECRET_KEY: ${SECRET_KEY}
+    LOG_LEVEL: ${LOG_LEVEL}
+  volumes:
+    - ./apps/api:/app
+  networks:
+    - services-network
+
+x-frontend-base: &frontend-base
+  restart: unless-stopped
+  command: npm run dev
+  depends_on:
+    - backend
+  networks:
+    - services-network
+
+
+services:
+  postgresql:
+    image: pgvector/pgvector:pg16
+    container_name: postgresql
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    networks:
+      - services-network
+
+  redis:
+    image: redis:7-alpine
+    container_name: celery_broker_redis
+    restart: unless-stopped
+    command: redis-server --appendonly yes --requirepass ${REDIS_PASSWORD}
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD}", "--raw", "incr", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    networks:
+      - services-network
+
+  minio:
+    image: minio/minio:latest
+    container_name: ai_platform_minio
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+    ports:
+      - "${MINIO_API_PORT:-9000}:9000"
+      - "${MINIO_CONSOLE_PORT:-9001}:9001"
+    volumes:
+      - minio_data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 30s
+      timeout: 20s
+      retries: 3
+    networks:
+      - services-network
+
+  backend:
+    <<: *api-base
+    container_name: backend
+    command: python -m app.main
+    ports:
+      - "${BACKEND_PORT:-8000}:8000"
+    depends_on:
+      postgresql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+
+  celery-worker:
+    <<: *api-base
+    container_name: celery-worker
+    entrypoint: []
+    command: celery -A app.tasks.celery_app worker --loglevel=info
+    depends_on:
+      - backend
+
+  admin:
+    <<: *frontend-base
+    build:
+      context: ./
+      dockerfile: Dockerfile.admin
+    container_name: admin
+    ports:
+      - "${ADMIN_PORT:-3000}:3000"
+    volumes:
+      - ./apps/admin:/app
+      - /app/node_modules
+
+  widget:
+    <<: *frontend-base
+    build:
+      context: ./
+      dockerfile: Dockerfile.widget
+    container_name: widget
+    ports:
+      - "${WIDGET_PORT:-3001}:3000"
+    volumes:
+      - ./apps/widget:/app
+      - /app/node_modules
+
+volumes:
+  postgres_data:
+  redis_data:
+  minio_data:
+
+networks:
+  services-network:
+    driver: bridge
+    name: services-network
+
+
