@@ -1,7 +1,7 @@
 FROM python:3.12-alpine
 
 WORKDIR /app
-RUN adduser -D -h /app app
+RUN adduser -D -h /app app && apk update && apk add curl
 
 ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
