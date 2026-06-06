@@ -1,6 +1,6 @@
 import "./globals.css";
 import { Geist } from "next/font/google";
-import { cn } from "@/lib/utils";
+import { cn } from "@/shared/lib/utils";
 import QueryProvider from "@/providers/query-provider";
 
 const geist = Geist({subsets:['latin'],variable:'--font-sans'});
