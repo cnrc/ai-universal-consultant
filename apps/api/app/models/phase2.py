@@ -1,0 +1,219 @@
+"""
+Модели фазы 2: организации, пользователи, агенты,
+промпты, LLM-конфиги, API-ключи и домены.
+"""
+
+from datetime import datetime
+from typing import Optional
+from uuid import UUID
+
+from sqlalchemy import Boolean, ForeignKey, Index, String, Text, UniqueConstraint, text
+from sqlalchemy.dialects.postgresql import BYTEA, JSONB
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from app.db.base import BaseModel, BaseModelNoUpdate
+
+
+class CustomerAccount(BaseModelNoUpdate):
+    """Организация-заказчик (тенант)."""
+
+    __tablename__ = "customer_account"
+
+    name: Mapped[str] = mapped_column(String(255), unique=True, nullable=False)
+    description: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    status: Mapped[str] = mapped_column(
+        String(50), nullable=False, default="active", server_default=text("'active'")
+    )
+
+    users: Mapped[list["User"]] = relationship(
+        back_populates="customer_account",
+    )
+    agents: Mapped[list["Agent"]] = relationship(
+        back_populates="customer_account",
+    )
+    prompt_templates: Mapped[list["PromptTemplate"]] = relationship(
+        back_populates="customer_account",
+    )
+    llm_provider_configs: Mapped[list["LlmProviderConfig"]] = relationship(
+        back_populates="customer_account",
+    )
+    api_keys: Mapped[list["ApiKey"]] = relationship(
+        back_populates="customer_account",
+    )
+    api_key_domains: Mapped[list["ApiKeyDomain"]] = relationship(
+        back_populates="customer_account",
+    )
+
+
+class User(BaseModel):
+    """Учётная запись сотрудника заказчика для входа в админ-панель."""
+
+    __tablename__ = "user"
+
+    customer_id: Mapped[UUID] = mapped_column(
+        ForeignKey("customer_account.id"), nullable=False, index=True
+    )
+    email: Mapped[str] = mapped_column(String(255), nullable=False)
+    password_hash: Mapped[str] = mapped_column(Text, nullable=False)
+    role: Mapped[str] = mapped_column(String(50), nullable=False)
+    last_login: Mapped[Optional[datetime]] = mapped_column(nullable=True)
+
+    __table_args__ = (
+        UniqueConstraint("customer_id", "email", name="uq_user_customer_email"),
+    )
+
+    customer_account: Mapped["CustomerAccount"] = relationship(
+        back_populates="users",
+    )
+
+
+class LlmProviderConfig(BaseModel):
+    """Настройки подключения к LLM-провайдеру (OpenAI, GigaChat и т.д.)."""
+
+    __tablename__ = "llm_provider_config"
+
+    customer_id: Mapped[UUID] = mapped_column(
+        ForeignKey("customer_account.id"), nullable=False, index=True
+    )
+    provider_type: Mapped[str] = mapped_column(String(50), nullable=False)
+    model_name: Mapped[str] = mapped_column(String(100), nullable=False)
+    api_key_encrypted: Mapped[bytes] = mapped_column(BYTEA, nullable=False)
+    settings: Mapped[Optional[dict]] = mapped_column(JSONB, nullable=True)
+
+    __table_args__ = (
+        UniqueConstraint(
+            "customer_id",
+            "provider_type",
+            "model_name",
+            name="uq_llm_provider_config_customer_provider_model",
+        ),
+    )
+
+    customer_account: Mapped["CustomerAccount"] = relationship(
+        back_populates="llm_provider_configs",
+    )
+    agents: Mapped[list["Agent"]] = relationship(
+        back_populates="provider_config",
+    )
+
+
+class PromptTemplate(BaseModel):
+    """Шаблон системной инструкции для агента."""
+
+    __tablename__ = "prompt_template"
+
+    customer_id: Mapped[UUID] = mapped_column(
+        ForeignKey("customer_account.id"), nullable=False, index=True
+    )
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    template_text: Mapped[str] = mapped_column(Text, nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint(
+            "customer_id",
+            "name",
+            name="uq_prompt_template_customer_name",
+        ),
+    )
+
+    customer_account: Mapped["CustomerAccount"] = relationship(
+        back_populates="prompt_templates",
+    )
+    agents: Mapped[list["Agent"]] = relationship(
+        back_populates="prompt_template",
+    )
+
+
+class Agent(BaseModel):
+    """Основная конфигурация ИИ-агента-консультанта."""
+
+    __tablename__ = "agent"
+
+    customer_id: Mapped[UUID] = mapped_column(
+        ForeignKey("customer_account.id"), nullable=False, index=True
+    )
+    provider_config_id: Mapped[Optional[UUID]] = mapped_column(
+        ForeignKey("llm_provider_config.id"), nullable=True
+    )
+    prompt_template_id: Mapped[Optional[UUID]] = mapped_column(
+        ForeignKey("prompt_template.id"), nullable=True
+    )
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    is_active: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=text("true")
+    )
+    tone_of_voice: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+
+    __table_args__ = (
+        UniqueConstraint("customer_id", "name", name="uq_agent_customer_name"),
+        Index("ix_agent_customer_provider_config", "customer_id", "provider_config_id"),
+        Index("ix_agent_customer_prompt_template", "customer_id", "prompt_template_id"),
+    )
+
+    customer_account: Mapped["CustomerAccount"] = relationship(
+        back_populates="agents",
+    )
+    provider_config: Mapped[Optional["LlmProviderConfig"]] = relationship(
+        back_populates="agents",
+    )
+    prompt_template: Mapped[Optional["PromptTemplate"]] = relationship(
+        back_populates="agents",
+    )
+    api_keys: Mapped[list["ApiKey"]] = relationship(
+        back_populates="agent",
+    )
+
+
+class ApiKey(BaseModelNoUpdate):
+    """API-ключ для доступа к виджету на сайте."""
+
+    __tablename__ = "api_key"
+
+    customer_id: Mapped[UUID] = mapped_column(
+        ForeignKey("customer_account.id"), nullable=False, index=True
+    )
+    agent_id: Mapped[UUID] = mapped_column(
+        ForeignKey("agent.id"), nullable=False, index=True
+    )
+    key_hash: Mapped[str] = mapped_column(Text, nullable=False)
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
+
+    customer_account: Mapped["CustomerAccount"] = relationship(
+        back_populates="api_keys",
+    )
+    agent: Mapped["Agent"] = relationship(
+        back_populates="api_keys",
+    )
+    domains: Mapped[list["ApiKeyDomain"]] = relationship(
+        back_populates="api_key",
+    )
+
+
+class ApiKeyDomain(BaseModelNoUpdate):
+    """Белый список разрешённых доменов для API-ключа."""
+
+    __tablename__ = "api_key_domain"
+
+    customer_id: Mapped[UUID] = mapped_column(
+        ForeignKey("customer_account.id"), nullable=False, index=True
+    )
+    api_key_id: Mapped[UUID] = mapped_column(
+        ForeignKey("api_key.id"), nullable=False, index=True
+    )
+    domain_name: Mapped[str] = mapped_column(String(255), nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint(
+            "customer_id",
+            "api_key_id",
+            "domain_name",
+            name="uq_api_key_domain_customer_key_domain",
+        ),
+    )
+
+    customer_account: Mapped["CustomerAccount"] = relationship(
+        back_populates="api_key_domains",
+    )
+    api_key: Mapped["ApiKey"] = relationship(
+        back_populates="domains",
+    )
