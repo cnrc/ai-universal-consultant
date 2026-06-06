@@ -16,7 +16,6 @@ x-api-base: &api-base
     CELERY_RESULT_BACKEND: redis://:${REDIS_PASSWORD}@redis:6379/0
   volumes:
     - ./apps/api:/app
-    - backend_venv:/app/.venv
   networks:
     - services-network
 
@@ -146,7 +145,6 @@ volumes:
   postgres_data:
   redis_data:
   minio_data:
-  backend_venv:
 
 networks:
   services-network:
