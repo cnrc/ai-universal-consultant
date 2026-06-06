@@ -1,4 +1,4 @@
-# Локалная разработка
+# Локальная разработка
 
 ## Поднятие локального окружения
 
@@ -13,7 +13,7 @@ docker-compose up -d --build
 docker-compose ps
 ```
 
-> При дальнейшей проверке стоит загрузить в оболочку премеменные из .env
+> При дальнейшей проверке стоит загрузить в оболочку перемеменные из .env
 > ```bash
 > set -a && source .env && set +a
 > ```
@@ -54,6 +54,6 @@ curl http://localhost:${MINIO_API_PORT}/minio/health/live
 docker-compose exec celery-worker celery -A app.tasks.celery_app inspect ping
 ```
 
-## Запуск admin и widget рядом с compose-окружением
+## Запуск admin и widget через docker-compose
 
 > admin и widget запускаются в docker-compose
