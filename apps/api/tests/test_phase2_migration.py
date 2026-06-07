@@ -94,25 +94,28 @@ async def test_unique_constraints_exist():
             )
             row = result.fetchone()
 
-            # Fallback: проверяем комбинацию, если constraint не найден по имени
-            if row is None:
-                result = await conn.execute(
-                    text("""
-                        SELECT con.conname
-                        FROM pg_constraint con
-                        JOIN pg_class cls ON con.conrelid = cls.oid
-                        WHERE cls.relname = :table
-                          AND con.contype = 'u'
-                        """),
-                    {"table": table},
-                )
-                all_uk_names = [r[0] for r in result.fetchall()]
-            else:
-                all_uk_names = [constraint_name]
-
-            assert constraint_name in all_uk_names, (
-                f"Уникальное ограничение {constraint_name} не найдено "
-                f"на таблице {table} для колонок {columns}"
+            result = await conn.execute(
+                text(
+                    """
+                    SELECT array_agg(att.attname ORDER BY ck.ord) AS cols
+                    FROM pg_constraint con
+                    JOIN pg_namespace ns ON con.connamespace = ns.oid
+                    JOIN pg_class cls ON con.conrelid = cls.oid
+                    JOIN unnest(con.conkey) WITH ORDINALITY AS ck(attnum, ord) ON TRUE
+                    JOIN pg_attribute att ON att.attrelid = cls.oid AND att.attnum = ck.attnum
+                    WHERE ns.nspname = 'public'
+                      AND cls.relname = :table
+                      AND con.conname = :name
+                      AND con.contype = 'u'
+                    GROUP BY con.conname
+                    """
+                ),
+                {"table": table, "name": constraint_name},
+            )
+            actual_columns = result.scalar_one_or_none()
+            assert actual_columns == columns, (
+                f"Уникальное ограничение {constraint_name} найдено, но колонки отличаются: "
+                f"ожидалось {columns}, фактически {actual_columns}"
             )
     await engine.dispose()
 
