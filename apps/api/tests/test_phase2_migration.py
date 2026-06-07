@@ -85,18 +85,7 @@ async def test_unique_constraints_exist():
     async with engine.connect() as conn:
         for constraint_name, (table, columns) in expected_constraints.items():
             result = await conn.execute(
-                text(
-                    "SELECT conname FROM pg_constraint "
-                    "WHERE conname = :name "
-                    "AND connamespace = (SELECT oid FROM pg_namespace WHERE nspname = 'public')"
-                ),
-                {"name": constraint_name},
-            )
-            row = result.fetchone()
-
-            result = await conn.execute(
-                text(
-                    """
+                text("""
                     SELECT array_agg(att.attname ORDER BY ck.ord) AS cols
                     FROM pg_constraint con
                     JOIN pg_namespace ns ON con.connamespace = ns.oid
@@ -108,8 +97,7 @@ async def test_unique_constraints_exist():
                       AND con.conname = :name
                       AND con.contype = 'u'
                     GROUP BY con.conname
-                    """
-                ),
+                    """),
                 {"table": table, "name": constraint_name},
             )
             actual_columns = result.scalar_one_or_none()

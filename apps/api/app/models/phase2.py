@@ -26,6 +26,7 @@ class CustomerAccount(BaseModelNoUpdate):
     )
 
     __table_args__ = (UniqueConstraint("name", name="uq_customer_account_name"),)
+
     users: Mapped[list["User"]] = relationship(
         back_populates="customer_account",
     )
