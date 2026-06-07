@@ -19,12 +19,13 @@ class CustomerAccount(BaseModelNoUpdate):
 
     __tablename__ = "customer_account"
 
-    name: Mapped[str] = mapped_column(String(255), unique=True, nullable=False)
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
     description: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     status: Mapped[str] = mapped_column(
         String(50), nullable=False, default="active", server_default=text("'active'")
     )
 
+    __table_args__ = (UniqueConstraint("name", name="uq_customer_account_name"),)
     users: Mapped[list["User"]] = relationship(
         back_populates="customer_account",
     )
