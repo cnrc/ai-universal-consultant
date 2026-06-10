@@ -1,0 +1,58 @@
+"""Фикстуры для интеграционных тестов — engine без pool_pre_ping."""
+
+from collections.abc import AsyncGenerator
+
+import pytest
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import (
+    AsyncEngine,
+    AsyncSession,
+    async_sessionmaker,
+    create_async_engine,
+)
+from sqlalchemy.pool import NullPool
+
+from app.core.config import settings
+
+
+@pytest.fixture(scope="session")
+def integration_engine() -> AsyncEngine:
+    """Тестовый engine с NullPool."""
+    return create_async_engine(
+        settings.DATABASE_URL,
+        pool_pre_ping=False,
+        poolclass=NullPool,
+    )
+
+
+@pytest.fixture
+def integration_session_factory(
+    integration_engine: AsyncEngine,
+) -> async_sessionmaker[AsyncSession]:
+    """Фабрика сессий, привязанная к тестовому engine."""
+    return async_sessionmaker(
+        bind=integration_engine,
+        class_=AsyncSession,
+        expire_on_commit=False,
+    )
+
+
+@pytest.fixture(autouse=True)
+async def _integration_cleanup(
+    integration_session_factory: async_sessionmaker[AsyncSession],
+) -> AsyncGenerator[None]:
+    """Очистка всех тестовых таблиц перед каждым тестом."""
+    async with integration_session_factory() as session:
+        tables = (
+            "api_key_domain",
+            "api_key",
+            "agent",
+            "prompt_template",
+            "llm_provider_config",
+            "user",
+            "customer_account",
+        )
+        for table in tables:
+            await session.execute(text(f'DELETE FROM "{table}"'))
+        await session.commit()
+    yield
