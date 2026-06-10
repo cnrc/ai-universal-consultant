@@ -26,6 +26,12 @@ def integration_engine() -> AsyncEngine:
 
 
 @pytest.fixture
+def session_factory(integration_session_factory):
+    """Фабрика сессий — тест сам управляет lifecycle через async with."""
+    return integration_session_factory
+
+
+@pytest.fixture
 def integration_session_factory(
     integration_engine: AsyncEngine,
 ) -> async_sessionmaker[AsyncSession]:
