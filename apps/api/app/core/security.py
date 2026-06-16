@@ -5,6 +5,7 @@
 а также генерации зашифрованных JWT (JSON Web Tokens) access токенов.
 """
 
+from typing import Optional 
 from datetime import datetime, timedelta, timezone
 
 import jwt, bcrypt
@@ -30,12 +31,18 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
         hashed_password.encode('utf-8')
     )
 
-def create_access_token(data: dict) -> str:
+def create_access_token(data: dict, expires_delta: Optional[timedelta] = None) -> str:
     """
     Генерирует зашифрованный JWT-токен.
-    Время жизни берется из настроек, подпись идет через SECRET_KEY.
+    Время жизни берется из аргумента или настроек, подпись идет через SECRET_KEY.
     """
     to_encode = data.copy()
-    expire = datetime.now(timezone.utc) + timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
+    
+    if expires_delta:
+        expire = datetime.now(timezone.utc) + expires_delta
+    else:
+        expire = datetime.now(timezone.utc) + timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
+        
     to_encode.update({"exp": expire})
     return jwt.encode(to_encode, settings.SECRET_KEY, algorithm=settings.ALGORITHM)
+
