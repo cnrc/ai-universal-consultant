@@ -5,20 +5,33 @@
 для проверки JWT токенов, авторизации ролей и работы со слоем данных.
 """
 
+from typing import AsyncGenerator
+from uuid import UUID
 import jwt
 from fastapi import Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordBearer
 from jwt.exceptions import InvalidTokenError
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import select
 
 from app.core.config import settings
+from app.db.session import SessionLocal
+from app.models.phase2 import User
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login")
 
 
-async def get_current_user(token: str = Depends(oauth2_scheme)) -> dict:
-    """
-    Декодирует и валидирует JWT токен. Возвращает payload текущего пользователя.
-    """
+async def get_db() -> AsyncGenerator[AsyncSession, None]:
+    """Фабрика сессий базы данных."""
+    async with SessionLocal() as session:
+        yield session
+
+
+async def get_current_user(
+    db: AsyncSession = Depends(get_db),
+    token: str = Depends(oauth2_scheme)
+) -> User:
+    """Извлекает и валидирует токен, возвращая объект User."""
     credentials_exception = HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
         detail="Could not validate credentials",
@@ -26,32 +39,33 @@ async def get_current_user(token: str = Depends(oauth2_scheme)) -> dict:
     )
     try:
         payload = jwt.decode(token, settings.SECRET_KEY, algorithms=[settings.ALGORITHM])
-        
-        user_id: str = payload.get("sub")
-        role: str = payload.get("role")
-        customer_id: int = payload.get("customer_id")
-        
-        if user_id is None or role is None or customer_id is None:
+        user_id: str = payload.get("sub") 
+        if user_id is None:
             raise credentials_exception
-            
-        return {"id": user_id, "role": role, "customer_id": customer_id}
-        
     except InvalidTokenError:
         raise credentials_exception
 
+    try:
+        db_user_id = UUID(user_id)
+    except ValueError:
+        raise credentials_exception
 
-async def get_current_customer_id(current_user: dict = Depends(get_current_user)) -> int:
-    """
-    Извлекает customer_id из валидированного токена.
-    """
-    return current_user["customer_id"]
+    result = await db.execute(select(User).where(User.id == db_user_id))
+    user = result.scalars().first()
+    if user is None:
+        raise credentials_exception
+    return user
 
 
-async def require_admin(current_user: dict = Depends(get_current_user)) -> dict:
-    """
-    Проверяет наличие роли 'admin' у текущего пользователя.
-    """
-    if current_user["role"] != "admin":
+async def get_current_customer_id(
+    current_user: User = Depends(get_current_user)
+) -> UUID:
+    return current_user.customer_id
+
+
+async def require_admin(current_user: User = Depends(get_current_user)) -> User:
+    """Защита: только для роли admin."""
+    if current_user.role != "admin":
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Not enough permissions. Admin role required."
@@ -59,11 +73,9 @@ async def require_admin(current_user: dict = Depends(get_current_user)) -> dict:
     return current_user
 
 
-async def require_manager_or_admin(current_user: dict = Depends(get_current_user)) -> dict:
-    """
-    Проверяет наличие роли 'admin' или 'manager' у текущего пользователя.
-    """
-    if current_user["role"] not in ["admin", "manager"]:
+async def require_manager_or_admin(current_user: User = Depends(get_current_user)) -> User:
+    """Защита: для ролей admin и manager."""
+    if current_user.role not in ["admin", "manager"]:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Access denied. Manager or Admin role required."
