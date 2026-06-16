@@ -1,76 +1,61 @@
-import pytest
 from uuid import uuid4
-from httpx import AsyncClient
-from fastapi import status
-from sqlalchemy.ext.asyncio import AsyncSession  
+import pytest
+from fastapi.testclient import TestClient
+from fastapi import status, Depends
+from unittest.mock import MagicMock, patch
 
 from app.core.security import hash_password, create_access_token
-from app.models.phase2 import User, CustomerAccount
+from app.models.phase2 import User
+from app.api.dependencies import require_admin  
+from app.main import app
+
+@app.get("/api/v1/test-admin-only-route")
+async def admin_only_route(_ = Depends(require_admin)):
+    return {"status": "ok"}
+
+TEST_USER_ID = uuid4()
+TEST_CUSTOMER_ID = uuid4()
+TEST_EMAIL = "manager@test.com"
+TEST_PASSWORD = "manager_password"
+TEST_HASH = hash_password(TEST_PASSWORD)
+
+MOCK_USER = User(
+    id=TEST_USER_ID,
+    customer_id=TEST_CUSTOMER_ID,
+    email=TEST_EMAIL,
+    password_hash=TEST_HASH,
+    role="manager"
+)
 
 
 @pytest.fixture
-async def db_tenant(db_session: AsyncSession) -> CustomerAccount:
-    """Создает тестовую организацию в базе данных."""
-    tenant = CustomerAccount(
-        id=uuid4(),
-        name=f"Test Corp {uuid4().hex[:4]}",
-        description="Тестовый тенант"
-    )
-    db_session.add(tenant)
-    await db_session.commit()
-    await db_session.refresh(tenant)
-    return tenant
-
-
-@pytest.fixture
-async def db_manager_user(db_session: AsyncSession, db_tenant: CustomerAccount) -> dict:
-    """Создает пользователя с ролью manager."""
-    user_id = uuid4()
-    raw_password = "manager_password"
-    
-    manager = User(
-        id=user_id,
-        customer_id=db_tenant.id,
-        email="manager@test.com",
-        password_hash=hash_password(raw_password),  
-        role="manager"
-    )
-    db_session.add(manager)
-    await db_session.commit()
-    
-    return {
-        "id": user_id,
-        "email": "manager@test.com",
-        "password": raw_password,
-        "customer_id": db_tenant.id,
-        "role": "manager"
-    }
-
-
-@pytest.fixture
-def manager_token_headers(db_manager_user: dict) -> dict:
+def manager_token_headers() -> dict:
     """Формирует заголовок авторизации JWT для менеджера."""
     token = create_access_token(
         data={
-            "sub": str(db_manager_user["id"]),
-            "customer_id": str(db_manager_user["customer_id"]),
-            "role": db_manager_user["role"]
+            "sub": str(TEST_USER_ID),
+            "customer_id": str(TEST_CUSTOMER_ID),
+            "role": "manager"
         }
     )
     return {"Authorization": f"Bearer {token}"}
 
 
 
-@pytest.mark.asyncio
 class TestAuthFlow:
 
-    async def test_login_success(self, client: AsyncClient, db_manager_user: dict):
+    @patch("sqlalchemy.ext.asyncio.AsyncSession.execute")
+    def test_login_success(self, mock_execute, client: TestClient):
         """Пользователь может залогиниться по email/password -> Возвращается JWT."""
-        response = await client.post(
+        mock_result = MagicMock()
+        mock_result.scalars.return_value.first.return_value = MOCK_USER
+        mock_execute.return_value = mock_result
+
+        response = client.post(
             "/api/v1/auth/login",
             data={
-                "username": db_manager_user["email"],
-                "password": db_manager_user["password"]
+                "username": TEST_EMAIL,
+                "password": TEST_PASSWORD
             }
         )
         assert response.status_code == status.HTTP_200_OK
@@ -79,32 +64,57 @@ class TestAuthFlow:
         assert data["token_type"] == "bearer"
 
 
-    async def test_login_wrong_password(self, client: AsyncClient, db_manager_user: dict):
+    @patch("sqlalchemy.ext.asyncio.AsyncSession.execute")
+    def test_login_wrong_password(self, mock_execute, client: TestClient):
         """Система возвращает 401 при неверном пароле."""
-        response = await client.post(
+        mock_result = MagicMock()
+        mock_result.scalars.return_value.first.return_value = MOCK_USER
+        mock_execute.return_value = mock_result
+
+        response = client.post(
             "/api/v1/auth/login",
             data={
-                "username": db_manager_user["email"],
-                "password": "incorrect_password"
+                "username": TEST_EMAIL,
+                "password": "wrong_password_here"
             }
         )
         assert response.status_code == status.HTTP_401_UNAUTHORIZED
 
 
-    async def test_get_me_success(self, client: AsyncClient, db_manager_user: dict, manager_token_headers: dict):
+    @patch("sqlalchemy.ext.asyncio.AsyncSession.execute")
+    def test_get_me_success(self, mock_execute, client: TestClient, manager_token_headers: dict):
         """/auth/me возвращает текущего пользователя без password_hash."""
-        response = await client.get(
+        mock_result = MagicMock()
+        mock_result.scalars.return_value.first.return_value = MOCK_USER
+        mock_execute.return_value = mock_result
+
+        response = client.get(
             "/api/v1/auth/me",
             headers=manager_token_headers
         )
         assert response.status_code == status.HTTP_200_OK
         data = response.json()
-        assert data["email"] == db_manager_user["email"]
-        assert data["role"] == db_manager_user["role"]
+        assert data["email"] == TEST_EMAIL
+        assert data["role"] == "manager"
         assert "password_hash" not in data
 
 
-    async def test_get_me_missing_token(self, client: AsyncClient):
+    def test_get_me_missing_token(self, client: TestClient):
         """Запрос без токена отклоняется (401)."""
-        response = await client.get("/api/v1/auth/me")
+        response = client.get("/api/v1/auth/me")
         assert response.status_code == status.HTTP_401_UNAUTHORIZED
+
+
+    @patch("sqlalchemy.ext.asyncio.AsyncSession.execute")
+    def test_manager_cannot_execute_admin_endpoints(self, mock_execute, client: TestClient, manager_token_headers: dict):
+        """Роль manager не может выполнять admin-only операции (403)."""
+        mock_result = MagicMock()
+        mock_result.scalars.return_value.first.return_value = MOCK_USER
+        mock_execute.return_value = mock_result
+
+
+        response = client.get(
+            "/api/v1/test-admin-only-route", 
+            headers=manager_token_headers
+        )
+        assert response.status_code == status.HTTP_403_FORBIDDEN
