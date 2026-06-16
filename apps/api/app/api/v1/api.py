@@ -7,7 +7,7 @@ from fastapi import APIRouter
 
 from app.api.v1.routers import health
 from app.api.v1.routers.auth import login
-from apps.api.app.api.v1.routers.auth import me
+from app.api.v1.routers.auth import me
 
 # Создаем главный роутер для v1
 api_router = APIRouter()
