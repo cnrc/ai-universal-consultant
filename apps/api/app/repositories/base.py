@@ -33,32 +33,27 @@ class BaseRepository(Generic[ModelT]):
     async def create(self, data: dict[str, Any]) -> ModelT:
         instance = self._model(**data)
         self._session.add(instance)
-        await self._session.commit()
+        await self._session.flush()
         await self._session.refresh(instance)
         return instance
 
     async def update(self, id: UUID, data: dict[str, Any]) -> ModelT | None:
-        stmt = select(self._model).where(
-            self._model.id == id  # type: ignore[attr-defined]
-        )
+        stmt = select(self._model).where(self._model.id == id)  # type: ignore[attr-defined]
         result = await self._session.execute(stmt)
         instance = result.scalar_one_or_none()
         if instance is None:
             return None
         for key, value in data.items():
             setattr(instance, key, value)
-        await self._session.commit()
+        await self._session.flush()
         await self._session.refresh(instance)
         return instance
 
     async def delete(self, id: UUID) -> bool:
-        stmt = select(self._model).where(
-            self._model.id == id  # type: ignore[attr-defined]
-        )
+        stmt = select(self._model).where(self._model.id == id)  # type: ignore[attr-defined]
         result = await self._session.execute(stmt)
         instance = result.scalar_one_or_none()
         if instance is None:
             return False
         await self._session.delete(instance)
-        await self._session.commit()
         return True
