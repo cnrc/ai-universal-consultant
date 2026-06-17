@@ -101,15 +101,13 @@ class Settings(BaseSettings):
                 "Generate a secure random key."
             )
         return v
-    
+
     ACCESS_TOKEN_EXPIRE_MINUTES: int = Field(
-        default=30,
-        description="Время жизни JWT access токена в минутах"
+        default=30, description="Время жизни JWT access токена в минутах"
     )
 
     ALGORITHM: str = Field(
-        default="HS256",
-        description="Алгоритм шифрования JWT токенов"
+        default="HS256", description="Алгоритм шифрования JWT токенов"
     )
 
     # Объектное хранилище (MinIO / S3-совместимое)

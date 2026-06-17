@@ -28,8 +28,7 @@ async def get_db() -> AsyncGenerator[AsyncSession, None]:
 
 
 async def get_current_user(
-    db: AsyncSession = Depends(get_db),
-    token: str = Depends(oauth2_scheme)
+    db: AsyncSession = Depends(get_db), token: str = Depends(oauth2_scheme)
 ) -> User:
     """Извлекает и валидирует токен, возвращая объект User."""
     credentials_exception = HTTPException(
@@ -38,8 +37,10 @@ async def get_current_user(
         headers={"WWW-Authenticate": "Bearer"},
     )
     try:
-        payload = jwt.decode(token, settings.SECRET_KEY, algorithms=[settings.ALGORITHM])
-        user_id: str = payload.get("sub") 
+        payload = jwt.decode(
+            token, settings.SECRET_KEY, algorithms=[settings.ALGORITHM]
+        )
+        user_id: str = payload.get("sub")
         if user_id is None:
             raise credentials_exception
     except InvalidTokenError:
@@ -58,7 +59,7 @@ async def get_current_user(
 
 
 async def get_current_customer_id(
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_current_user),
 ) -> UUID:
     return current_user.customer_id
 
@@ -68,16 +69,18 @@ async def require_admin(current_user: User = Depends(get_current_user)) -> User:
     if current_user.role != "admin":
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Not enough permissions. Admin role required."
+            detail="Not enough permissions. Admin role required.",
         )
     return current_user
 
 
-async def require_manager_or_admin(current_user: User = Depends(get_current_user)) -> User:
+async def require_manager_or_admin(
+    current_user: User = Depends(get_current_user),
+) -> User:
     """Защита: для ролей admin и manager."""
     if current_user.role not in ["admin", "manager"]:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Access denied. Manager or Admin role required."
+            detail="Access denied. Manager or Admin role required.",
         )
     return current_user
