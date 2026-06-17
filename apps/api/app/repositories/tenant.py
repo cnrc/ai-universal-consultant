@@ -43,6 +43,8 @@ class BaseTenantRepository(BaseRepository[ModelT]):
         return await super().create(data)
 
     async def update(self, id: UUID, data: dict[str, Any]) -> ModelT | None:
+        if "customer_id" in data:
+            raise ValueError("customer_id cannot be updated")
         stmt = self._apply_tenant_filter(
             select(self._model).where(self._model.id == id)  # type: ignore[attr-defined]
         )
@@ -52,7 +54,7 @@ class BaseTenantRepository(BaseRepository[ModelT]):
             return None
         for key, value in data.items():
             setattr(instance, key, value)
-        await self._session.commit()
+        await self._session.flush()
         await self._session.refresh(instance)
         return instance  # type: ignore[no-any-return]
 
@@ -65,5 +67,4 @@ class BaseTenantRepository(BaseRepository[ModelT]):
         if instance is None:
             return False
         await self._session.delete(instance)
-        await self._session.commit()
         return True

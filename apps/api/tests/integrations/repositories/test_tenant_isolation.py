@@ -154,6 +154,59 @@ class TestTenantCreate:
             assert user.customer_id != fake_id
 
 
+class TestUpdateCustomerIdProtection:
+    async def test_update_raises_error_when_customer_id_provided(self, session_factory):
+        async with session_factory() as session:
+            tenant_a_id = await _create_tenant(session, TENANT_A_NAME)
+            user_a_id = await _create_user(session, tenant_a_id, USER_EMAIL_A)
+
+            repo_a = BaseTenantRepository(session, tenant_a_id, User)
+
+            with pytest.raises(ValueError, match="customer_id cannot be updated"):
+                await repo_a.update(
+                    user_a_id, {"customer_id": uuid.uuid4(), "role": "manager"}
+                )
+
+    async def test_update_does_not_change_customer_id_on_own_tenant(
+        self, session_factory
+    ):
+        async with session_factory() as session:
+            tenant_a_id = await _create_tenant(session, TENANT_A_NAME)
+            user_a_id = await _create_user(session, tenant_a_id, USER_EMAIL_A)
+
+            repo_a = BaseTenantRepository(session, tenant_a_id, User)
+            updated = await repo_a.update(user_a_id, {"role": "manager"})
+
+            assert updated is not None
+            assert updated.customer_id == tenant_a_id
+
+    async def test_update_other_tenant_raises_error_even_with_customer_id(
+        self, session_factory
+    ):
+        async with session_factory() as session:
+            tenant_a_id = await _create_tenant(session, TENANT_A_NAME)
+            tenant_b_id = await _create_tenant(session, TENANT_B_NAME)
+            user_a_id = await _create_user(session, tenant_a_id, USER_EMAIL_A)
+
+            repo_b = BaseTenantRepository(session, tenant_b_id, User)
+
+            with pytest.raises(ValueError, match="customer_id cannot be updated"):
+                await repo_b.update(user_a_id, {"customer_id": tenant_b_id})
+
+    async def test_update_other_tenant_returns_none_without_customer_id(
+        self, session_factory
+    ):
+        async with session_factory() as session:
+            tenant_a_id = await _create_tenant(session, TENANT_A_NAME)
+            tenant_b_id = await _create_tenant(session, TENANT_B_NAME)
+            user_a_id = await _create_user(session, tenant_a_id, USER_EMAIL_A)
+
+            repo_b = BaseTenantRepository(session, tenant_b_id, User)
+            result = await repo_b.update(user_a_id, {"role": "editor"})
+
+            assert result is None
+
+
 class TestTenantList:
     async def test_list_only_returns_own_tenant_users(self, session_factory):
         async with session_factory() as session:

@@ -87,7 +87,7 @@ class TestBaseRepository:
         executed_stmt = mock_session.execute.call_args[0][0]
         assert "name" in str(executed_stmt)
 
-    async def test_create_adds_and_commits(self, mock_session):
+    async def test_create_adds_and_refreshes(self, mock_session):
         mock_session.execute.return_value = MagicMock(
             scalar_one_or_none=MagicMock(return_value=None)
         )
@@ -96,7 +96,6 @@ class TestBaseRepository:
         instance = await repo.create({"name": "new"})
 
         assert mock_session.add.called
-        assert mock_session.commit.called
         assert mock_session.refresh.called
         assert instance.name == "new"
 
@@ -108,7 +107,7 @@ class TestBaseRepository:
         result = await repo.update(uuid4(), {"name": "updated"})
         assert result is None
 
-    async def test_update_modifies_and_commits(self, mock_session):
+    async def test_update_modifies_and_refreshes(self, mock_session):
         instance = _Model(id=uuid4(), name="old")
         mock_session.execute.return_value = MagicMock(
             scalar_one_or_none=MagicMock(return_value=instance)
@@ -119,7 +118,6 @@ class TestBaseRepository:
 
         assert result is not None
         assert result.name == "updated"
-        assert mock_session.commit.called
         assert mock_session.refresh.called
 
     async def test_delete_returns_false_when_not_found(self, mock_session):
@@ -130,7 +128,7 @@ class TestBaseRepository:
         result = await repo.delete(uuid4())
         assert result is False
 
-    async def test_delete_removes_and_commits(self, mock_session):
+    async def test_delete_removes(self, mock_session):
         instance = _Model(id=uuid4(), name="delete-me")
         mock_session.execute.return_value = MagicMock(
             scalar_one_or_none=MagicMock(return_value=instance)
@@ -141,7 +139,6 @@ class TestBaseRepository:
 
         assert result is True
         assert mock_session.delete.called
-        assert mock_session.commit.called
 
 
 class TestBaseTenantRepository:
@@ -221,6 +218,12 @@ class TestBaseTenantRepository:
         repo_b = BaseTenantRepository(mock_session, uuid4(), _TenantModel)
         result = await repo_b.update(uuid4(), {"name": "x"})
         assert result is None
+
+    async def test_update_raises_error_when_customer_id_provided(self, mock_session):
+        cid = uuid4()
+        repo = BaseTenantRepository(mock_session, cid, _TenantModel)
+        with pytest.raises(ValueError, match="customer_id cannot be updated"):
+            await repo.update(uuid4(), {"customer_id": uuid4(), "name": "test"})
 
     async def test_delete_filters_by_customer_id(self, mock_session):
         mock_session.execute.return_value = MagicMock(
