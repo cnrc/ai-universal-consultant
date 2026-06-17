@@ -18,8 +18,10 @@ from app.core.config import settings
 @pytest.fixture(scope="session")
 def integration_engine() -> AsyncEngine:
     """Тестовый engine с NullPool."""
+    if "test" not in settings.TEST_DATABASE_URL:
+        pytest.fail("Integration tests must run only against test database. ")
     return create_async_engine(
-        settings.DATABASE_URL,
+        settings.TEST_DATABASE_URL,
         pool_pre_ping=False,
         poolclass=NullPool,
     )

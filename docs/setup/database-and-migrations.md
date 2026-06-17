@@ -268,3 +268,23 @@ class MyTenantModel(BaseModel):
 cd apps/api
 pytest -m integration tests/test_foundation_migration.py -v
 ```
+
+### Тестовая БД
+
+Интеграционные тесты используют `TEST_DATABASE_URL` из `.env`.
+
+**Создать БД и применить миграции:**
+
+```bash
+createdb -U postgres ai_agents_test
+cd apps/api
+alembic -x test=true upgrade head
+```
+
+**Запуск:**
+
+```bash
+pytest -m unit        # без БД
+pytest -m integration # нужна тестовая БД
+pytest                # все тесты
+```
