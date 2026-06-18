@@ -40,7 +40,11 @@ def do_run_migrations(connection):
 
 async def run_async_migrations() -> None:
     """Создаёт async engine и применяет миграции."""
-    connectable = create_async_engine(settings.DATABASE_URL, echo=False)
+    use_test_db = (
+        context.get_x_argument(as_dictionary=True).get("test", "").lower() == "true"
+    )
+    db_url = settings.TEST_DATABASE_URL if use_test_db else settings.DATABASE_URL
+    connectable = create_async_engine(db_url, echo=False)
     async with connectable.connect() as connection:
         await connection.run_sync(do_run_migrations)
     await connectable.dispose()

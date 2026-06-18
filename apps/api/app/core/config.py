@@ -74,6 +74,11 @@ class Settings(BaseSettings):
         description="URL подключения к PostgreSQL (asyncpg драйвер для async)",
     )
 
+    TEST_DATABASE_URL: str = Field(
+        default="postgresql+asyncpg://user:password@localhost:5432/ai_agents_test",
+        description="URL тестовой БД для интеграционных тестов",
+    )
+
     # Redis
 
     REDIS_URL: str = Field(
