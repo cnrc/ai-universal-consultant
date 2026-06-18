@@ -61,7 +61,7 @@ class User(BaseModel):
     last_login: Mapped[Optional[datetime]] = mapped_column(nullable=True)
 
     __table_args__ = (
-        UniqueConstraint("customer_id", "email", name="uq_user_customer_email"),
+        UniqueConstraint("email", name="uq_user_email"),
     )
 
     customer_account: Mapped["CustomerAccount"] = relationship(
