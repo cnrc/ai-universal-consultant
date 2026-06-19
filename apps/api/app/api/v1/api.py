@@ -6,11 +6,16 @@
 from fastapi import APIRouter
 
 from app.api.v1.routers import health
+from app.api.v1.routers.auth import login
+from app.api.v1.routers.auth import me
 
 # Создаем главный роутер для v1
 api_router = APIRouter()
 
 # Регистрируем роутеры
 api_router.include_router(health.router)
+
+api_router.include_router(login.router, prefix="/auth")
+api_router.include_router(me.router, prefix="/auth")
 
 # Здесь будут подключаться другие роутеры
