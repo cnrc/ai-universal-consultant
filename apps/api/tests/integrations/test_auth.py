@@ -1,15 +1,13 @@
-from uuid import uuid4, UUID
+from uuid import uuid4
 import pytest
 from fastapi.testclient import TestClient
-from fastapi import status, Depends, FastAPI, HTTPException
+from fastapi import status, Depends, FastAPI
 from unittest.mock import MagicMock, patch
-from sqlalchemy.exc import IntegrityError
 
 from app.core.security import hash_password, create_access_token
 from app.models.phase2 import User
-from app.api.dependencies import require_admin, get_current_customer_id
-from app.main import app as real_app 
-
+from app.api.dependencies import require_admin
+from app.main import app as real_app
 
 TEST_MANAGER_CUSTOMER_ID = uuid4()
 TEST_USER_ID = uuid4()
@@ -68,11 +66,11 @@ def test_app() -> FastAPI:
     """Создает изолированное приложение FastAPI для тестов авторизации."""
     local_app = FastAPI()
     local_app.include_router(real_app.router)
-    
+
     @local_app.get("/api/v1/test-admin-only-route")
     async def admin_only_route(_=Depends(require_admin)):
         return {"status": "ok"}
-        
+
     return local_app
 
 
@@ -165,12 +163,14 @@ class TestAuthFlow:
 
     def test_user_email_must_be_globally_unique(self):
         """Проверяет наличие UniqueConstraint на email в структуре модели User БД."""
-        from sqlalchemy import UniqueConstraint
+        from sqlalchemy import Table, UniqueConstraint
 
-        constraints = [c for c in User.__table__.constraints if isinstance(c, UniqueConstraint)]
+        table = User.__table__
+        assert isinstance(table, Table), "User.__table__ не является объектом Table"
+
+        constraints = [c for c in table.constraints if isinstance(c, UniqueConstraint)]
         email_constraint_exists = any("email" in c.columns for c in constraints)
-        
-      
+
         assert email_constraint_exists, "На поле email отсутствует UniqueConstraint"
 
     @patch("sqlalchemy.ext.asyncio.AsyncSession.execute")
@@ -184,11 +184,11 @@ class TestAuthFlow:
 
         alien_id = str(uuid4())
         response = client.get(
-            f"/api/v1/auth/me?customer_id={alien_id}&id={alien_id}", 
-            headers=manager_token_headers
+            f"/api/v1/auth/me?customer_id={alien_id}&id={alien_id}",
+            headers=manager_token_headers,
         )
 
         assert response.status_code == status.HTTP_200_OK
         data = response.json()
-        
+
         assert data["customer_id"] == str(TEST_MANAGER_CUSTOMER_ID)
