@@ -107,6 +107,11 @@ class Settings(BaseSettings):
             )
         return v
 
+    APP_ENCRYPTION_KEY: str = Field(
+        default="your-api-encryption-key-change-in-production",
+        description="Мастер-ключ для AES-256-GCM шифрования API-ключей LLM",
+    )
+
     ACCESS_TOKEN_EXPIRE_MINUTES: int = Field(
         default=30, description="Время жизни JWT access токена в минутах"
     )
