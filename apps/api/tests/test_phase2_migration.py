@@ -66,7 +66,7 @@ async def test_tenant_tables_have_customer_id():
 async def test_unique_constraints_exist():
     """Проверяет уникальные ограничения на tenant-aware таблицах."""
     expected_constraints = {
-        "uq_user_customer_email": ("user", ["customer_id", "email"]),
+        "uq_user_email": ("user", ["email"]),
         "uq_agent_customer_name": ("agent", ["customer_id", "name"]),
         "uq_prompt_template_customer_name": (
             "prompt_template",
