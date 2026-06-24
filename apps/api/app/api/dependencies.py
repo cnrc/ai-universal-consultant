@@ -17,6 +17,8 @@ from sqlalchemy import select
 from app.core.config import settings
 from app.db.session import SessionLocal
 from app.models.phase2 import User
+from app.integrations.storage.factory import get_storage_client
+from app.services.knowledge import KnowledgeService
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login")
 
@@ -84,3 +86,10 @@ async def require_manager_or_admin(
             detail="Access denied. Manager or Admin role required.",
         )
     return current_user
+
+def get_knowledge_service(
+    db: AsyncSession = Depends(get_db),
+    storage_client = Depends(get_storage_client)
+) -> KnowledgeService:
+    """Фабрика для автоматической сборки и внедрения KnowledgeService."""
+    return KnowledgeService(db_session=db, storage_client=storage_client)
