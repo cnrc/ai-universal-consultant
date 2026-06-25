@@ -107,12 +107,26 @@ class TestKnowledgeBaseFlow:
         mock_execute.side_effect = [mock_user_res, mock_dup_res]
 
         files = {"file": (TEST_FILE_NAME, io.BytesIO(b"fake pdf binary data stream content"), "application/pdf")}
-        
-        response = client.post(
-            "/api/v1/knowledge/documents",
-            files=files,
-            headers=tenant_a_headers,
-        )
+
+        with patch("sqlalchemy.ext.asyncio.AsyncSession.refresh") as mock_refresh:
+            async def fake_refresh(*args, **kwargs):
+                if len(args) > 1:
+                    instance = args[1]
+                elif len(args) == 1:
+                    instance = args[0]
+                else:
+                    instance = kwargs.get("instance")
+                instance.created_at = datetime.now()
+                instance.updated_at = datetime.now()
+                return None
+
+            mock_refresh.side_effect = fake_refresh
+
+            response = client.post(
+                "/api/v1/knowledge/documents",
+                files=files,
+                headers=tenant_a_headers,
+            )
 
         assert response.status_code == status.HTTP_201_CREATED
         data = response.json()

@@ -24,7 +24,7 @@ class KnowledgeService:
 
     async def upload_document(self, customer_id: UUID, file: UploadFile) -> KnowledgeDocument:
         filename = file.filename or "unnamed_file"
-        ext = os.path.splitext(filename).lower()
+        ext = os.path.splitext(filename)[1].lower()
 
         if ext not in ALLOWED_EXTENSIONS:
             raise HTTPException(
