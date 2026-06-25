@@ -4,6 +4,7 @@ import pytest
 from fastapi.testclient import TestClient
 from fastapi import status, FastAPI
 from unittest.mock import MagicMock, patch
+import io
 
 from app.core.security import hash_password, create_access_token
 from app.models.phase2 import User, KnowledgeDocument
@@ -105,7 +106,7 @@ class TestKnowledgeBaseFlow:
         
         mock_execute.side_effect = [mock_user_res, mock_dup_res]
 
-        files = {"file": (TEST_FILE_NAME, b"fake pdf binary data stream content", "application/pdf")}
+        files = {"file": (TEST_FILE_NAME, io.BytesIO(b"fake pdf binary data stream content"), "application/pdf")}
         
         response = client.post(
             "/api/v1/knowledge/documents",
@@ -127,7 +128,7 @@ class TestKnowledgeBaseFlow:
         mock_user_res.scalars.return_value.first.return_value = MOCK_USER_TENANT_A
         mock_execute.return_value = mock_user_res
 
-        files = {"file": ("malicious_script.sh", b"echo 'hack'", "text/x-shellscript")}
+        files = {"file": ("malicious_script.sh", io.BytesIO(b"echo 'hack'"), "text/x-shellscript")}
         
         response = client.post(
             "/api/v1/knowledge/documents",
