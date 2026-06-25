@@ -87,9 +87,9 @@ async def require_manager_or_admin(
         )
     return current_user
 
+
 def get_knowledge_service(
-    db: AsyncSession = Depends(get_db),
-    storage_client = Depends(get_storage_client)
+    db: AsyncSession = Depends(get_db), storage_client=Depends(get_storage_client)
 ) -> KnowledgeService:
     """Фабрика для автоматической сборки и внедрения KnowledgeService."""
     return KnowledgeService(db_session=db, storage_client=storage_client)

@@ -6,19 +6,18 @@ from fastapi import APIRouter, Depends, File, UploadFile, status
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.api.dependencies import (
-    get_knowledge_service, 
-    get_current_customer_id, 
-    require_manager_or_admin
+    get_knowledge_service,
+    get_current_customer_id,
+    require_manager_or_admin,
 )
 from app.services.knowledge.documents import KnowledgeService
 
 router = APIRouter(prefix="/knowledge/documents", tags=["Knowledge Base"])
 
 
-
 class KnowledgeDocumentResponse(BaseModel):
     """Схема ответа, возвращающая метаданные документа пользователю."""
-    
+
     id: UUID = Field(...)
     customer_id: UUID = Field(...)
     file_name: str = Field(...)
@@ -45,60 +44,61 @@ class KnowledgeDocumentResponse(BaseModel):
         return self.status == "ready"
 
 
-
 @router.post(
-    "", 
+    "",
     summary="Загрузить документ базы знаний",
     description="Принимает файл от администратора/менеджера, проверяет валидность и передает в сервис.",
-    response_model=KnowledgeDocumentResponse, 
-    status_code=status.HTTP_201_CREATED
+    response_model=KnowledgeDocumentResponse,
+    status_code=status.HTTP_201_CREATED,
 )
 async def upload_document(
     file: UploadFile = File(...),
-    current_user = Depends(require_manager_or_admin),
-    service: KnowledgeService = Depends(get_knowledge_service)
+    current_user=Depends(require_manager_or_admin),
+    service: KnowledgeService = Depends(get_knowledge_service),
 ):
-    return await service.upload_document(customer_id=current_user.customer_id, file=file)
+    return await service.upload_document(
+        customer_id=current_user.customer_id, file=file
+    )
 
 
 @router.get(
-    "", 
+    "",
     summary="Получить список документов",
     description="Возвращает реестр всех файлов текущего тенанта.",
     response_model=List[KnowledgeDocumentResponse],
-    status_code=status.HTTP_200_OK
+    status_code=status.HTTP_200_OK,
 )
 async def list_documents(
     customer_id: UUID = Depends(get_current_customer_id),
-    service: KnowledgeService = Depends(get_knowledge_service)
+    service: KnowledgeService = Depends(get_knowledge_service),
 ):
     return await service.get_documents(customer_id=customer_id)
 
 
 @router.get(
-    "/{id}", 
+    "/{id}",
     summary="Получить метаданные документа",
     description="Возвращает информацию о файле с проверкой Tenant Isolation.",
     response_model=KnowledgeDocumentResponse,
-    status_code=status.HTTP_200_OK
+    status_code=status.HTTP_200_OK,
 )
 async def get_document(
     id: UUID,
     customer_id: UUID = Depends(get_current_customer_id),
-    service: KnowledgeService = Depends(get_knowledge_service)
+    service: KnowledgeService = Depends(get_knowledge_service),
 ):
     return await service.get_document_by_id(customer_id=customer_id, document_id=id)
 
 
 @router.delete(
-    "/{id}", 
+    "/{id}",
     summary="Удалить документ базы знаний",
     description="Удаляет файл из MinIO и запись из БД.",
-    status_code=status.HTTP_204_NO_CONTENT
+    status_code=status.HTTP_204_NO_CONTENT,
 )
 async def delete_document(
     id: UUID,
-    current_user = Depends(require_manager_or_admin),
-    service: KnowledgeService = Depends(get_knowledge_service)
+    current_user=Depends(require_manager_or_admin),
+    service: KnowledgeService = Depends(get_knowledge_service),
 ):
     await service.delete_document(customer_id=current_user.customer_id, document_id=id)

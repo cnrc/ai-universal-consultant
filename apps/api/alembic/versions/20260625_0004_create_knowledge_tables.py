@@ -122,7 +122,9 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     op.drop_index("idx_knowledge_chunk_embedding_hnsw", table_name="knowledge_chunk")
-    op.drop_index("ix_knowledge_chunk_customer_document_id", table_name="knowledge_chunk")
+    op.drop_index(
+        "ix_knowledge_chunk_customer_document_id", table_name="knowledge_chunk"
+    )
     op.drop_index("uq_knowledge_chunk_customer_doc_chunk", table_name="knowledge_chunk")
     op.drop_index("ix_knowledge_chunk_customer_id", table_name="knowledge_chunk")
     op.drop_table("knowledge_chunk")

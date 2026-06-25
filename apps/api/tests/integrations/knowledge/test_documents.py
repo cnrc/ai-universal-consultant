@@ -10,7 +10,6 @@ from app.core.security import hash_password, create_access_token
 from app.models.phase2 import User, KnowledgeDocument
 from app.main import app as real_app
 
-
 TENANT_A_CUSTOMER_ID = uuid4()
 TENANT_A_USER_ID = uuid4()
 TENANT_A_EMAIL = "manager_a@test.com"
@@ -38,7 +37,9 @@ MOCK_USER_TENANT_B = User(
 
 TEST_DOC_ID = uuid4()
 TEST_FILE_NAME = "manual.pdf"
-TEST_FILE_PATH = f"customers/{TENANT_A_CUSTOMER_ID}/knowledge/{TEST_DOC_ID}/{TEST_FILE_NAME}"
+TEST_FILE_PATH = (
+    f"customers/{TENANT_A_CUSTOMER_ID}/knowledge/{TEST_DOC_ID}/{TEST_FILE_NAME}"
+)
 
 MOCK_DOCUMENT = KnowledgeDocument(
     id=TEST_DOC_ID,
@@ -47,7 +48,7 @@ MOCK_DOCUMENT = KnowledgeDocument(
     file_path=TEST_FILE_PATH,
     status="pending",
     created_at=datetime.now(),
-    updated_at=datetime.now()
+    updated_at=datetime.now(),
 )
 
 
@@ -96,19 +97,33 @@ class TestKnowledgeBaseFlow:
     @patch("sqlalchemy.ext.asyncio.AsyncSession.commit")
     @patch("sqlalchemy.ext.asyncio.AsyncSession.execute")
     @patch("app.integrations.storage.s3_client.Boto3S3StorageClient.put_bytes")
-    def test_upload_document_success(self, mock_put, mock_execute, mock_commit, client: TestClient, tenant_a_headers: dict):
+    def test_upload_document_success(
+        self,
+        mock_put,
+        mock_execute,
+        mock_commit,
+        client: TestClient,
+        tenant_a_headers: dict,
+    ):
         """Проверка критерия: Можно загрузить PDF/TXT/DOCX -> S3 пулл потоков отработал, в БД запись со статусом pending."""
         mock_user_res = MagicMock()
         mock_user_res.scalars.return_value.first.return_value = MOCK_USER_TENANT_A
-        
+
         mock_dup_res = MagicMock()
         mock_dup_res.scalar_one_or_none.return_value = None
-        
+
         mock_execute.side_effect = [mock_user_res, mock_dup_res]
 
-        files = {"file": (TEST_FILE_NAME, io.BytesIO(b"fake pdf binary data stream content"), "application/pdf")}
+        files = {
+            "file": (
+                TEST_FILE_NAME,
+                io.BytesIO(b"fake pdf binary data stream content"),
+                "application/pdf",
+            )
+        }
 
         with patch("sqlalchemy.ext.asyncio.AsyncSession.refresh") as mock_refresh:
+
             async def fake_refresh(*args, **kwargs):
                 if len(args) > 1:
                     instance = args[1]
@@ -136,14 +151,22 @@ class TestKnowledgeBaseFlow:
         assert mock_put.called, "Метод put_bytes не был вызван для сохранения в S3"
 
     @patch("sqlalchemy.ext.asyncio.AsyncSession.execute")
-    def test_upload_document_invalid_extension(self, mock_execute, client: TestClient, tenant_a_headers: dict):
+    def test_upload_document_invalid_extension(
+        self, mock_execute, client: TestClient, tenant_a_headers: dict
+    ):
         """Проверка критерия: Система возвращает 400 при попытке загрузить запрещенный формат."""
         mock_user_res = MagicMock()
         mock_user_res.scalars.return_value.first.return_value = MOCK_USER_TENANT_A
         mock_execute.return_value = mock_user_res
 
-        files = {"file": ("malicious_script.sh", io.BytesIO(b"echo 'hack'"), "text/x-shellscript")}
-        
+        files = {
+            "file": (
+                "malicious_script.sh",
+                io.BytesIO(b"echo 'hack'"),
+                "text/x-shellscript",
+            )
+        }
+
         response = client.post(
             "/api/v1/knowledge/documents",
             files=files,
@@ -153,14 +176,16 @@ class TestKnowledgeBaseFlow:
         assert "Недопустимый формат файла" in response.json()["detail"]
 
     @patch("sqlalchemy.ext.asyncio.AsyncSession.execute")
-    def test_list_documents_tenant_scoped(self, mock_execute, client: TestClient, tenant_a_headers: dict):
+    def test_list_documents_tenant_scoped(
+        self, mock_execute, client: TestClient, tenant_a_headers: dict
+    ):
         """Проверка критерия: Запрос реестра возвращает документы только текущего тенанта."""
         mock_user_res = MagicMock()
         mock_user_res.scalars.return_value.first.return_value = MOCK_USER_TENANT_A
-        
+
         mock_db_res = MagicMock()
         mock_db_res.scalars.return_value.all.return_value = [MOCK_DOCUMENT]
-        
+
         mock_execute.side_effect = [mock_user_res, mock_db_res]
 
         response = client.get("/api/v1/knowledge/documents", headers=tenant_a_headers)
@@ -171,32 +196,43 @@ class TestKnowledgeBaseFlow:
         assert data[0]["customer_id"] == str(TENANT_A_CUSTOMER_ID)
 
     @patch("sqlalchemy.ext.asyncio.AsyncSession.execute")
-    def test_tenant_isolation_get_by_id_denied(self, mock_execute, client: TestClient, tenant_b_headers: dict):
+    def test_tenant_isolation_get_by_id_denied(
+        self, mock_execute, client: TestClient, tenant_b_headers: dict
+    ):
         """Проверка критерия (Tenant Isolation): Чужой тенант получает 404 при попытке запросить чужой документ."""
         mock_user_res = MagicMock()
         mock_user_res.scalars.return_value.first.return_value = MOCK_USER_TENANT_B
-        
+
         mock_db_res = MagicMock()
         mock_db_res.scalar_one_or_none.return_value = None
-        
+
         mock_execute.side_effect = [mock_user_res, mock_db_res]
 
-        response = client.get(f"/api/v1/knowledge/documents/{TEST_DOC_ID}", headers=tenant_b_headers)
+        response = client.get(
+            f"/api/v1/knowledge/documents/{TEST_DOC_ID}", headers=tenant_b_headers
+        )
         assert response.status_code == status.HTTP_404_NOT_FOUND
-        assert "Документ не найден или у вас нет к нему доступа" in response.json()["detail"]
+        assert (
+            "Документ не найден или у вас нет к нему доступа"
+            in response.json()["detail"]
+        )
 
     @patch("sqlalchemy.ext.asyncio.AsyncSession.execute")
-    def test_tenant_isolation_delete_denied(self, mock_execute, client: TestClient, tenant_b_headers: dict):
+    def test_tenant_isolation_delete_denied(
+        self, mock_execute, client: TestClient, tenant_b_headers: dict
+    ):
         """Проверка критерия (Tenant Isolation): Чужой тенант не может инициировать удаление чужого файла."""
         mock_user_res = MagicMock()
         mock_user_res.scalars.return_value.first.return_value = MOCK_USER_TENANT_B
-        
+
         mock_db_res = MagicMock()
         mock_db_res.scalar_one_or_none.return_value = None
-        
+
         mock_execute.side_effect = [mock_user_res, mock_db_res]
 
-        response = client.delete(f"/api/v1/knowledge/documents/{TEST_DOC_ID}", headers=tenant_b_headers)
+        response = client.delete(
+            f"/api/v1/knowledge/documents/{TEST_DOC_ID}", headers=tenant_b_headers
+        )
         assert response.status_code == status.HTTP_404_NOT_FOUND
 
     def test_model_constraints_exist_in_database_schema(self):
@@ -207,9 +243,13 @@ class TestKnowledgeBaseFlow:
         assert isinstance(table, Table)
 
         constraints = [c for c in table.constraints if isinstance(c, UniqueConstraint)]
-        
-        uk_file_name_exists = any("file_name" in c.columns and "customer_id" in c.columns for c in constraints)
-        uk_file_path_exists = any("file_path" in c.columns and "customer_id" in c.columns for c in constraints)
+
+        uk_file_name_exists = any(
+            "file_name" in c.columns and "customer_id" in c.columns for c in constraints
+        )
+        uk_file_path_exists = any(
+            "file_path" in c.columns and "customer_id" in c.columns for c in constraints
+        )
 
         assert uk_file_name_exists, "В таблице отсутствует UK1 (customer_id, file_name)"
         assert uk_file_path_exists, "В таблице отсутствует UK2 (customer_id, file_path)"
