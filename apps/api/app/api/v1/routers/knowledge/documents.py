@@ -3,7 +3,7 @@ from typing import List, Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, UploadFile, status
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, computed_field
 
 from app.api.dependencies import (
     get_knowledge_service,
@@ -38,6 +38,7 @@ class KnowledgeDocumentResponse(BaseModel):
             raise ValueError(f"Недопустимый статус документа: {value}")
         return value
 
+    @computed_field
     @property
     def is_processed(self) -> bool:
         """Вычисляемое read-only поле для проверки готовности документа к RAG-поиску."""
