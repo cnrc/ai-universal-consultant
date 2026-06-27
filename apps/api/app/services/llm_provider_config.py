@@ -13,6 +13,8 @@ from app.models.phase2 import LlmProviderConfig
 
 
 class LlmProviderConfigService:
+    """CRUD для конфигураций LLM с шифрованием API-ключей текущим master key."""
+
     def __init__(self, session: AsyncSession, customer_id: UUID) -> None:
         self._repo = LlmProviderConfigRepository(session, customer_id)
         self._session = session
