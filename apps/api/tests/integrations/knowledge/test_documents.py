@@ -6,6 +6,7 @@ from fastapi import status, FastAPI
 from unittest.mock import MagicMock, patch
 import io
 
+from app.api import dependencies as api_dependencies
 from app.core.security import hash_password, create_access_token
 from app.models.phase2 import User, KnowledgeDocument
 from app.main import app as real_app
@@ -256,19 +257,26 @@ class TestKnowledgeBaseFlow:
         assert uk_file_path_exists, "В таблице отсутствует UK2 (customer_id, file_path)"
     
     @patch("sqlalchemy.ext.asyncio.AsyncSession.execute")
-    @patch("app.services.knowledge.documents.settings")
+    @patch("app.integrations.storage.s3_client.Boto3S3StorageClient.put_bytes")
     def test_upload_document_file_too_large_fails(
-        self, mock_settings, mock_execute, client: TestClient, tenant_a_headers: dict
+        self,
+        mock_put,
+        mock_execute,
+        client: TestClient,
+        tenant_a_headers: dict,
+        monkeypatch: pytest.MonkeyPatch,
     ):
         """Проверка критерия: Система возвращает 413, если размер файла превышает лимит."""
         mock_user_res = MagicMock()
         mock_user_res.scalars.return_value.first.return_value = MOCK_USER_TENANT_A
         mock_execute.return_value = mock_user_res
 
-        mock_settings.KNOWLEDGE_MAX_FILE_SIZE = 15
-        mock_settings.KNOWLEDGE_ALLOWED_EXTENSIONS = {".pdf"}
+        monkeypatch.setattr(api_dependencies.settings, "KNOWLEDGE_MAX_FILE_SIZE", 15)
+        monkeypatch.setattr(
+            api_dependencies.settings, "KNOWLEDGE_ALLOWED_EXTENSIONS", {".pdf"}
+        )
 
-        too_large_data = b"%PDF-1.5 too long" 
+        too_large_data = b"%PDF-1.5 too long"
         files = {
             "file": (
                 TEST_FILE_NAME,
@@ -284,19 +292,29 @@ class TestKnowledgeBaseFlow:
         )
         assert response.status_code == status.HTTP_413_REQUEST_ENTITY_TOO_LARGE
         assert "Файл слишком большой" in response.json()["detail"]
+        mock_put.assert_not_called()
 
     @patch("sqlalchemy.ext.asyncio.AsyncSession.execute")
-    @patch("app.services.knowledge.documents.settings")
+    @patch("app.integrations.storage.s3_client.Boto3S3StorageClient.put_bytes")
     def test_upload_document_spoofed_magic_bytes_fails(
-        self, mock_settings, mock_execute, client: TestClient, tenant_a_headers: dict
+        self,
+        mock_put,
+        mock_execute,
+        client: TestClient,
+        tenant_a_headers: dict,
+        monkeypatch: pytest.MonkeyPatch,
     ):
         """Проверка критерия: Система возвращает 400, если расширение .pdf не соответствует содержимому."""
         mock_user_res = MagicMock()
         mock_user_res.scalars.return_value.first.return_value = MOCK_USER_TENANT_A
         mock_execute.return_value = mock_user_res
 
-        mock_settings.KNOWLEDGE_MAX_FILE_SIZE = 10 * 1024 * 1024
-        mock_settings.KNOWLEDGE_ALLOWED_EXTENSIONS = {".pdf"}
+        monkeypatch.setattr(
+            api_dependencies.settings, "KNOWLEDGE_MAX_FILE_SIZE", 10 * 1024 * 1024
+        )
+        monkeypatch.setattr(
+            api_dependencies.settings, "KNOWLEDGE_ALLOWED_EXTENSIONS", {".pdf"}
+        )
 
         files = {
             "file": (
@@ -313,6 +331,7 @@ class TestKnowledgeBaseFlow:
         )
         assert response.status_code == status.HTTP_400_BAD_REQUEST
         assert "не соответствует реальному содержимому" in response.json()["detail"]
+        mock_put.assert_not_called()
 
 
 
