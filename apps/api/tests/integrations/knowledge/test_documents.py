@@ -117,7 +117,7 @@ class TestKnowledgeBaseFlow:
         files = {
             "file": (
                 TEST_FILE_NAME,
-                io.BytesIO(b"fake pdf binary data stream content"),
+                io.BytesIO(b"%PDF-1.5 standard document data stream content"),
                 "application/pdf",
             )
         }
@@ -147,6 +147,7 @@ class TestKnowledgeBaseFlow:
         data = response.json()
         assert data["file_name"] == TEST_FILE_NAME
         assert data["status"] == "pending"
+        assert data["is_processed"] is False
         assert "knowledge/" in data["file_path"]
         assert mock_put.called, "Метод put_bytes не был вызван для сохранения в S3"
 
@@ -253,3 +254,65 @@ class TestKnowledgeBaseFlow:
 
         assert uk_file_name_exists, "В таблице отсутствует UK1 (customer_id, file_name)"
         assert uk_file_path_exists, "В таблице отсутствует UK2 (customer_id, file_path)"
+    
+    @patch("sqlalchemy.ext.asyncio.AsyncSession.execute")
+    @patch("app.services.knowledge.documents.settings")
+    def test_upload_document_file_too_large_fails(
+        self, mock_settings, mock_execute, client: TestClient, tenant_a_headers: dict
+    ):
+        """Проверка критерия: Система возвращает 413, если размер файла превышает лимит."""
+        mock_user_res = MagicMock()
+        mock_user_res.scalars.return_value.first.return_value = MOCK_USER_TENANT_A
+        mock_execute.return_value = mock_user_res
+
+        mock_settings.KNOWLEDGE_MAX_FILE_SIZE = 15
+        mock_settings.KNOWLEDGE_ALLOWED_EXTENSIONS = {".pdf"}
+
+        too_large_data = b"%PDF-1.5 too long" 
+        files = {
+            "file": (
+                TEST_FILE_NAME,
+                io.BytesIO(too_large_data),
+                "application/pdf",
+            )
+        }
+
+        response = client.post(
+            "/api/v1/knowledge/documents",
+            files=files,
+            headers=tenant_a_headers,
+        )
+        assert response.status_code == status.HTTP_413_REQUEST_ENTITY_TOO_LARGE
+        assert "Файл слишком большой" in response.json()["detail"]
+
+    @patch("sqlalchemy.ext.asyncio.AsyncSession.execute")
+    @patch("app.services.knowledge.documents.settings")
+    def test_upload_document_spoofed_magic_bytes_fails(
+        self, mock_settings, mock_execute, client: TestClient, tenant_a_headers: dict
+    ):
+        """Проверка критерия: Система возвращает 400, если расширение .pdf не соответствует содержимому."""
+        mock_user_res = MagicMock()
+        mock_user_res.scalars.return_value.first.return_value = MOCK_USER_TENANT_A
+        mock_execute.return_value = mock_user_res
+
+        mock_settings.KNOWLEDGE_MAX_FILE_SIZE = 10 * 1024 * 1024
+        mock_settings.KNOWLEDGE_ALLOWED_EXTENSIONS = {".pdf"}
+
+        files = {
+            "file": (
+                TEST_FILE_NAME,
+                io.BytesIO(b"echo 'malicious activity inside code script'"),
+                "application/pdf",
+            )
+        }
+
+        response = client.post(
+            "/api/v1/knowledge/documents",
+            files=files,
+            headers=tenant_a_headers,
+        )
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "не соответствует реальному содержимому" in response.json()["detail"]
+
+
+
