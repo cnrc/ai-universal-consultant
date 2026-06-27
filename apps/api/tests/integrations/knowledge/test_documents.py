@@ -255,7 +255,7 @@ class TestKnowledgeBaseFlow:
 
         assert uk_file_name_exists, "В таблице отсутствует UK1 (customer_id, file_name)"
         assert uk_file_path_exists, "В таблице отсутствует UK2 (customer_id, file_path)"
-    
+
     @patch("sqlalchemy.ext.asyncio.AsyncSession.execute")
     @patch("app.integrations.storage.s3_client.Boto3S3StorageClient.put_bytes")
     def test_upload_document_file_too_large_fails(
@@ -332,6 +332,3 @@ class TestKnowledgeBaseFlow:
         assert response.status_code == status.HTTP_400_BAD_REQUEST
         assert "не соответствует реальному содержимому" in response.json()["detail"]
         mock_put.assert_not_called()
-
-
-

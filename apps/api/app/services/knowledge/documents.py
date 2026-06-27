@@ -19,11 +19,11 @@ class KnowledgeService:
     """Центральный оркестратор бизнес-процессов базы знаний (RAG)."""
 
     def __init__(
-        self, 
-        db_session: AsyncSession, 
-        storage_client, 
-        max_file_size: int, 
-        allowed_extensions: set[str]
+        self,
+        db_session: AsyncSession,
+        storage_client,
+        max_file_size: int,
+        allowed_extensions: set[str],
     ) -> None:
         self.db = db_session
         self.storage_client = storage_client
@@ -41,7 +41,7 @@ class KnowledgeService:
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=f"Недопустимый формат файла. Разрешены: {', '.join(self.allowed_extensions)}",
             )
-        
+
         file_data = bytearray()
         while chunk := await file.read(1024 * 1024):
             file_data.extend(chunk)
@@ -50,7 +50,7 @@ class KnowledgeService:
                     status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
                     detail="Файл слишком большой. Максимальный размер: 10 МБ.",
                 )
-            
+
         if ext == ".pdf" and not file_data.startswith(b"%PDF"):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -101,21 +101,27 @@ class KnowledgeService:
             status="pending",
         )
         self.db.add(doc)
-        
+
         try:
             await self.db.commit()
             await self.db.refresh(doc)
         except Exception as db_exc:
             await self.db.rollback()
-            logger.error(f"БД упала при сохранении метаданных документа. Запускаем compensating cleanup для S3: {db_exc}")
+            logger.error(
+                f"БД упала при сохранении метаданных документа. Запускаем compensating cleanup для S3: {db_exc}"
+            )
             try:
-                await run_in_threadpool(self.storage_client.delete_object, key=object_key)
+                await run_in_threadpool(
+                    self.storage_client.delete_object, key=object_key
+                )
             except StorageError as s3_exc:
-                logger.critical(f"Критическая ошибка: не удалось удалить orphan-файл {object_key} из S3: {s3_exc}")
-            
+                logger.critical(
+                    f"Критическая ошибка: не удалось удалить orphan-файл {object_key} из S3: {s3_exc}"
+                )
+
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail="Внутренняя ошибка сервера при регистрации документа."
+                detail="Внутренняя ошибка сервера при регистрации документа.",
             )
 
         return doc
@@ -146,16 +152,17 @@ class KnowledgeService:
     async def delete_document(self, customer_id: UUID, document_id: UUID) -> None:
         doc = await self.get_document_by_id(customer_id, document_id)
 
-       
         try:
             await run_in_threadpool(
                 self.storage_client.delete_object, key=doc.file_path
             )
         except StorageError as exc:
-            logger.error(f"Не удалось удалить объект из S3 для документа {document_id}: {exc}")
+            logger.error(
+                f"Не удалось удалить объект из S3 для документа {document_id}: {exc}"
+            )
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail="Не удалось удалить физический файл из хранилища. Запись в БД сохранена."
+                detail="Не удалось удалить физический файл из хранилища. Запись в БД сохранена.",
             )
 
         await self.db.delete(doc)
