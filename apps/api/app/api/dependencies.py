@@ -92,4 +92,9 @@ def get_knowledge_service(
     db: AsyncSession = Depends(get_db), storage_client=Depends(get_storage_client)
 ) -> KnowledgeService:
     """Фабрика для автоматической сборки и внедрения KnowledgeService."""
-    return KnowledgeService(db_session=db, storage_client=storage_client)
+    return KnowledgeService(
+        db_session=db,
+        storage_client=storage_client,
+        max_file_size=settings.KNOWLEDGE_MAX_FILE_SIZE,
+        allowed_extensions=settings.KNOWLEDGE_ALLOWED_EXTENSIONS,
+    )
