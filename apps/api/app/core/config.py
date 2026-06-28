@@ -236,6 +236,16 @@ class Settings(BaseSettings):
         description="Path-style addressing (обязательно для MinIO)",
     )
 
+    KNOWLEDGE_MAX_FILE_SIZE: int = Field(
+        default=10 * 1024 * 1024,
+        description="Максимальный размер файла для базы знаний в байтах (по умолчанию 10 МБ)",
+    )
+
+    KNOWLEDGE_ALLOWED_EXTENSIONS: set[str] = Field(
+        default={".txt", ".pdf", ".docx"},
+        description="Список разрешенных расширений файлов для базы знаний (в нижнем регистре)",
+    )
+
     # Логирование
 
     LOG_LEVEL: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = Field(

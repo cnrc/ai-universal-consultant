@@ -7,9 +7,20 @@ from datetime import datetime
 from typing import Optional
 from uuid import UUID
 
-from sqlalchemy import Boolean, ForeignKey, Index, String, Text, UniqueConstraint, text
+from sqlalchemy import (
+    Boolean,
+    ForeignKey,
+    Index,
+    String,
+    Text,
+    UniqueConstraint,
+    text,
+    ForeignKeyConstraint,
+    Integer,
+)
 from sqlalchemy.dialects.postgresql import BYTEA, JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
+from pgvector.sqlalchemy import Vector
 
 from app.db.base import BaseModel, BaseModelNoUpdate
 
@@ -216,4 +227,81 @@ class ApiKeyDomain(BaseModelNoUpdate):
     )
     api_key: Mapped["ApiKey"] = relationship(
         back_populates="domains",
+    )
+
+
+class KnowledgeDocument(BaseModel):
+    """Реестр загруженных файлов и веб-ссылок базы знаний (Tenant-Aware)."""
+
+    __tablename__ = "knowledge_document"
+
+    customer_id: Mapped[UUID] = mapped_column(
+        ForeignKey("customer_account.id"), nullable=False, index=True
+    )
+    file_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    file_path: Mapped[str] = mapped_column(Text, nullable=False)
+    source_url: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    status: Mapped[str] = mapped_column(
+        String(50), nullable=False, default="pending", server_default=text("'pending'")
+    )
+
+    __table_args__ = (
+        UniqueConstraint(
+            "customer_id", "file_name", name="uk_knowledge_document_customer_file_name"
+        ),
+        UniqueConstraint(
+            "customer_id", "file_path", name="uk_knowledge_document_customer_file_path"
+        ),
+        UniqueConstraint(
+            "customer_id", "id", name="uk_knowledge_document_customer_identity"
+        ),
+    )
+
+    chunks: Mapped[list["KnowledgeChunk"]] = relationship(
+        back_populates="document",
+        cascade="all, delete-orphan",
+        primaryjoin="and_(KnowledgeDocument.customer_id == KnowledgeChunk.customer_id, "
+        "KnowledgeDocument.id == KnowledgeChunk.document_id)",
+        foreign_keys="[KnowledgeChunk.customer_id, KnowledgeChunk.document_id]",
+    )
+
+
+class KnowledgeChunk(BaseModel):
+    """Хранение нарезанных фрагментов текста и векторных эмбеддингов для RAG."""
+
+    __tablename__ = "knowledge_chunk"
+
+    customer_id: Mapped[UUID] = mapped_column(nullable=False, index=True)
+    document_id: Mapped[UUID] = mapped_column(nullable=False)
+
+    chunk_index: Mapped[int] = mapped_column(Integer, nullable=False)
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    embedding: Mapped[Optional[Vector]] = mapped_column(Vector(1536), nullable=True)
+
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["customer_id", "document_id"],
+            ["knowledge_document.customer_id", "knowledge_document.id"],
+            name="fk_knowledge_chunk_customer_document",
+            ondelete="CASCADE",
+        ),
+        Index(
+            "uq_knowledge_chunk_customer_doc_chunk",
+            "customer_id",
+            "document_id",
+            "chunk_index",
+            unique=True,
+        ),
+        Index("ix_knowledge_chunk_customer_document_id", "customer_id", "document_id"),
+        Index(
+            "idx_knowledge_chunk_embedding_hnsw",
+            "embedding",
+            postgresql_using="hnsw",
+            postgresql_ops={"embedding": "vector_cosine_ops"},
+        ),
+    )
+
+    document: Mapped["KnowledgeDocument"] = relationship(
+        back_populates="chunks",
+        foreign_keys="[KnowledgeChunk.customer_id, KnowledgeChunk.document_id]",
     )
