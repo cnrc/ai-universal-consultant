@@ -1,6 +1,6 @@
 from uuid import UUID
 from fastapi import APIRouter, Depends, status
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
 from app.api.dependencies import get_current_user
 from app.models.phase2 import User
@@ -19,8 +19,7 @@ class UserResponse(BaseModel):
         ..., description="Роль пользователя в системе (admin или manager)"
     )
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 router = APIRouter()

@@ -8,6 +8,10 @@ from fastapi import APIRouter
 from app.api.v1.routers import health
 from app.api.v1.routers.auth import login
 from app.api.v1.routers.auth import me
+from app.api.v1.routers import customer_account
+from app.api.v1.routers import agent
+from app.api.v1.routers import prompt_template
+from app.api.v1.routers import llm_provider_config
 from app.api.v1.routers.knowledge import documents
 
 # Создаем главный роутер для v1
@@ -20,4 +24,7 @@ api_router.include_router(login.router, prefix="/auth")
 api_router.include_router(me.router, prefix="/auth")
 api_router.include_router(documents.router)
 
-# Здесь будут подключаться другие роутеры
+api_router.include_router(customer_account.router)
+api_router.include_router(agent.router)
+api_router.include_router(prompt_template.router)
+api_router.include_router(llm_provider_config.router)
