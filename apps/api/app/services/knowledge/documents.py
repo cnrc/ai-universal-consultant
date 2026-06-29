@@ -124,7 +124,17 @@ class KnowledgeService:
                 detail="Внутренняя ошибка сервера при регистрации документа.",
             )
 
+        self._trigger_indexing(doc)
+
         return doc
+
+    def _trigger_indexing(self, doc: KnowledgeDocument) -> None:
+        from app.tasks.indexer import index_knowledge_document
+
+        index_knowledge_document.delay(
+            document_id=str(doc.id),
+            customer_id=str(doc.customer_id),
+        )
 
     async def get_documents(self, customer_id: UUID) -> Sequence[KnowledgeDocument]:
         stmt = select(KnowledgeDocument).where(
