@@ -246,6 +246,38 @@ class Settings(BaseSettings):
         description="Список разрешенных расширений файлов для базы знаний (в нижнем регистре)",
     )
 
+    KNOWLEDGE_CHUNK_SIZE: int = Field(
+        default=1000,
+        description="Максимальное количество символов в одном чанке",
+    )
+
+    KNOWLEDGE_CHUNK_OVERLAP: int = Field(
+        default=200,
+        description="Перекрытие между соседними чанками в символах",
+    )
+
+    # Embeddings
+
+    EMBEDDING_PROVIDER: str = Field(
+        default="hash",
+        description="Провайдер эмбеддингов: hash (для dev), openai, и т.д.",
+    )
+
+    EMBEDDING_MODEL: str = Field(
+        default="text-embedding-ada-002",
+        description="Модель эмбеддингов",
+    )
+
+    EMBEDDING_API_URL: str | None = Field(
+        default=None,
+        description="URL API для эмбеддингов (если отличается от стандартного)",
+    )
+
+    EMBEDDING_API_KEY: str | None = Field(
+        default=None,
+        description="API-ключ для сервиса эмбеддингов",
+    )
+
     # Логирование
 
     LOG_LEVEL: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = Field(
