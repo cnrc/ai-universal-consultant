@@ -38,8 +38,8 @@ class KnowledgeDocumentResponse(BaseModel):
             raise ValueError(f"Недопустимый статус документа: {value}")
         return value
 
-    @property
     @computed_field
+    @property
     def is_processed(self) -> bool:
         """Вычисляемое read-only поле для проверки готовности документа к RAG-поиску."""
         return self.status == "ready"

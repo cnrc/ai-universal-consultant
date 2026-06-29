@@ -1,12 +1,14 @@
 from uuid import uuid4
+from datetime import datetime
 import pytest
 from fastapi.testclient import TestClient
 from fastapi import status, Depends, FastAPI
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.security import hash_password, create_access_token, hash_widget_api_key
 from app.models.phase2 import User, ApiKey, ApiKeyDomain
-from app.api.dependencies import get_widget_context
+from app.api.dependencies import get_widget_context, get_db
 from app.main import app as real_app
 
 TEST_MANAGER_CUSTOMER_ID = uuid4()
@@ -84,14 +86,23 @@ def client(test_app: FastAPI) -> TestClient:
 
 class TestWidgetAuthFlow:
 
+    @patch("sqlalchemy.ext.asyncio.AsyncSession.refresh")
     @patch("sqlalchemy.ext.asyncio.AsyncSession.commit")
     @patch("sqlalchemy.ext.asyncio.AsyncSession.execute")
-    def test_create_api_key_success(self, mock_execute, mock_commit, client: TestClient, manager_token_headers: dict):
+    def test_create_api_key_success(self, mock_execute, mock_commit, mock_refresh, client: TestClient, manager_token_headers: dict):
         """Менеджер организации может успешно выпустить API-ключ для агента."""
         mock_user_res = MagicMock()
         mock_user_res.scalars.return_value.first.return_value = MOCK_USER
         
         mock_execute.return_value = mock_user_res
+
+        async def fake_refresh(instance, *args, **kwargs):
+            if instance.id is None:
+                instance.id = uuid4()
+            instance.created_at = datetime.now()
+            return None
+
+        mock_refresh.side_effect = fake_refresh
 
         response = client.post(
             "/api/v1/widget-access/keys",
@@ -105,17 +116,30 @@ class TestWidgetAuthFlow:
         assert data["customer_id"] == str(TEST_MANAGER_CUSTOMER_ID)
         assert data["agent_id"] == str(TEST_AGENT_ID)
 
+    @patch("sqlalchemy.ext.asyncio.AsyncSession.refresh")
     @patch("sqlalchemy.ext.asyncio.AsyncSession.commit")
     @patch("sqlalchemy.ext.asyncio.AsyncSession.execute")
-    def test_rotate_api_key_success(self, mock_execute, mock_commit, client: TestClient, manager_token_headers: dict):
+    def test_rotate_api_key_success(self, mock_execute, mock_commit, mock_refresh, client: TestClient, manager_token_headers: dict):
         """Менеджер организации может успешно выполнить ротацию существующего ключа."""
         mock_user_res = MagicMock()
         mock_user_res.scalars.return_value.first.return_value = MOCK_USER
         
+        mock_api_key_copy = ApiKey(
+            id=TEST_KEY_ID,
+            customer_id=TEST_MANAGER_CUSTOMER_ID,
+            agent_id=TEST_AGENT_ID,
+            key_hash=TEST_ARGON_HASH,
+            name="Основной сайт",
+        )
         mock_key_res = MagicMock()
-        mock_key_res.scalar_one_or_none.return_value = MOCK_API_KEY
+        mock_key_res.scalar_one_or_none.return_value = mock_api_key_copy
         
         mock_execute.side_effect = [mock_user_res, mock_key_res]
+
+        async def fake_refresh(instance, *args, **kwargs):
+            return None
+
+        mock_refresh.side_effect = fake_refresh
 
         response = client.post(
             f"/api/v1/widget-access/keys/{TEST_KEY_ID}/rotate",
@@ -126,21 +150,37 @@ class TestWidgetAuthFlow:
         assert "api_key" in data
         assert data["api_key"] != TEST_RAW_API_KEY
 
-    @patch("sqlalchemy.ext.asyncio.AsyncSession.execute")
-    def test_widget_auth_valid_key_and_domain(self, mock_execute, client: TestClient):
+    def test_widget_auth_valid_key_and_domain(self):
         """Виджет успешно авторизуется при валидном ключе и совпадении домена из белого списка."""
-        mock_keys_res = MagicMock()
-        mock_keys_res.scalars.return_value.all.return_value = [MOCK_API_KEY]
-        
-        mock_domain_res = MagicMock()
-        mock_domain_res.scalars.return_value.first.return_value = MOCK_DOMAIN
-        
-        mock_execute.side_effect = [mock_keys_res, mock_domain_res]
+        local_app = FastAPI()
+        local_app.include_router(real_app.router)
 
+        @local_app.post("/api/v1/widget/messages")
+        async def widget_message_route(auth=Depends(get_widget_context)):
+            return {
+                "status": "ok",
+                "customer_id": str(auth.customer_id),
+                "agent_id": str(auth.agent_id),
+            }
+
+        mock_result = MagicMock()
+        mock_result.scalars.return_value.all.return_value = [MOCK_API_KEY]
+        mock_result.scalars.return_value.first.return_value = MOCK_DOMAIN
+
+        mock_session = MagicMock(spec=AsyncSession)
+        mock_session.execute = AsyncMock(return_value=mock_result)
+
+        async def override_get_db():
+            return mock_session
+
+        local_app.dependency_overrides[get_db] = override_get_db
+
+        client = TestClient(local_app)
         response = client.post(
             "/api/v1/widget/messages",
             headers={"X-Widget-API-Key": TEST_RAW_API_KEY, "Origin": f"https://{TEST_DOMAIN_NAME}"},
         )
+
         assert response.status_code == status.HTTP_200_OK
         data = response.json()
         assert data["customer_id"] == str(TEST_MANAGER_CUSTOMER_ID)
@@ -159,17 +199,32 @@ class TestWidgetAuthFlow:
         )
         assert response.status_code == status.HTTP_401_UNAUTHORIZED
 
-    @patch("sqlalchemy.ext.asyncio.AsyncSession.execute")
-    def test_widget_auth_stranger_domain(self, mock_execute, client: TestClient):
+    def test_widget_auth_stranger_domain(self):
         """Запрос с чужого домена отклоняется с кодом 403 Forbidden."""
-        mock_keys_res = MagicMock()
-        mock_keys_res.scalars.return_value.all.return_value = [MOCK_API_KEY]
-        
-        mock_domain_res = MagicMock()
-        mock_domain_res.scalars.return_value.first.return_value = None
-        
-        mock_execute.side_effect = [mock_keys_res, mock_domain_res]
+        local_app = FastAPI()
+        local_app.include_router(real_app.router)
 
+        @local_app.post("/api/v1/widget/messages")
+        async def widget_message_route(auth=Depends(get_widget_context)):
+            return {
+                "status": "ok",
+                "customer_id": str(auth.customer_id),
+                "agent_id": str(auth.agent_id),
+            }
+
+        mock_result = MagicMock()
+        mock_result.scalars.return_value.all.return_value = [MOCK_API_KEY]
+        mock_result.scalars.return_value.first.return_value = None
+
+        mock_session = MagicMock(spec=AsyncSession)
+        mock_session.execute = AsyncMock(return_value=mock_result)
+
+        async def override_get_db():
+            return mock_session
+
+        local_app.dependency_overrides[get_db] = override_get_db
+
+        client = TestClient(local_app)
         response = client.post(
             "/api/v1/widget/messages",
             headers={"X-Widget-API-Key": TEST_RAW_API_KEY, "Origin": "https://evil-attacker.com"},
