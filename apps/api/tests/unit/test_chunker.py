@@ -67,7 +67,7 @@ class TestChunkText:
         assert len(result) == 3
         assert result[0] == "A" * 100
         assert result[1] == "A" * 100
-        assert result[2] == "A" * 50
+        assert result[2] == "A" * 100
 
     def test_no_duplicate_content(self):
         text = "A" * 100

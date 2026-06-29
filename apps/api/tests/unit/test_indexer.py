@@ -1,6 +1,6 @@
 import asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 
@@ -9,12 +9,12 @@ from app.tasks.indexer import _run_indexing, index_knowledge_document
 
 
 @pytest.fixture
-def document_id():
+def document_id() -> str:
     return str(uuid4())
 
 
 @pytest.fixture
-def customer_id():
+def customer_id() -> str:
     return str(uuid4())
 
 
@@ -24,7 +24,7 @@ def make_mock_session(doc):
     session.flush = AsyncMock()
     session.commit = AsyncMock()
     session.rollback = AsyncMock()
-    mock_result = AsyncMock()
+    mock_result = MagicMock()
     mock_result.scalars.return_value = []
     session.execute = AsyncMock(return_value=mock_result)
     session.__aenter__ = AsyncMock(return_value=session)
@@ -33,11 +33,13 @@ def make_mock_session(doc):
 
 
 def make_mock_doc(doc_id: str, cust_id: str, status: str = "pending"):
+    doc_uuid = UUID(doc_id)
+    cust_uuid = UUID(cust_id)
     doc = MagicMock(spec=KnowledgeDocument)
-    doc.id = doc_id
-    doc.customer_id = cust_id
+    doc.id = doc_uuid
+    doc.customer_id = cust_uuid
     doc.status = status
-    doc.file_path = f"customers/{cust_id}/knowledge/{doc_id}/test.txt"
+    doc.file_path = f"customers/{cust_uuid}/knowledge/{doc_uuid}/test.txt"
     doc.file_name = "test.txt"
     return doc
 
@@ -97,7 +99,7 @@ class TestIndexerStatusHandling:
         session.flush = AsyncMock()
         session.commit = AsyncMock()
         session.rollback = AsyncMock()
-        mock_result = AsyncMock()
+        mock_result = MagicMock()
         mock_result.scalars.return_value = []
         session.execute = AsyncMock(return_value=mock_result)
         session.__aenter__ = AsyncMock(return_value=session)
@@ -155,7 +157,7 @@ class TestIndexerStatusHandling:
         session.flush = AsyncMock()
         session.commit = AsyncMock()
 
-        mock_execute_result = AsyncMock()
+        mock_execute_result = MagicMock()
         mock_execute_result.scalars.return_value = [old_chunk]
         session.execute = AsyncMock(return_value=mock_execute_result)
 
