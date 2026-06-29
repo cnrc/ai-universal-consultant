@@ -7,7 +7,7 @@ from app.api.dependencies import get_db, get_current_user
 from app.models.phase2 import User
 from app.services.api_key import ApiKeyService
 
-router = APIRouter(prefix="/domains", tags=["Widget Domains Whitelist"])
+router = APIRouter(tags=["Widget Domains Whitelist"])
 
 
 class DomainBase(BaseModel):

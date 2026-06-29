@@ -7,7 +7,7 @@ from app.api.dependencies import get_db, get_current_user
 from app.models.phase2 import User
 from app.services.api_key import ApiKeyService
 
-router = APIRouter(prefix="/keys", tags=["Widget API Keys Management"])
+router = APIRouter(tags=["Widget API Keys Management"])
 
 
 class KeyCreate(BaseModel):
@@ -47,7 +47,7 @@ class KeyResponse(BaseModel):
     customer_id: UUID = Field(..., description="ID организации (Tenant)")
     agent_id: UUID = Field(..., description="ID привязанного агента")
     name: str = Field(..., description="Название ключа")
-    
+
     model_config = {"from_attributes": True}
 
 
