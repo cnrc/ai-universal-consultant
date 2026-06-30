@@ -54,7 +54,7 @@ async def _run_indexing(document_id: str, customer_id: str) -> None:
                 )
             )
             for old_chunk in existing.scalars():
-                session.delete(old_chunk)
+                await session.delete(old_chunk)
             await session.flush()
 
             for idx, (content, embedding) in enumerate(zip(chunks, embeddings)):
