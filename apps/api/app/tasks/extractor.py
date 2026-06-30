@@ -8,8 +8,7 @@ logger = logging.getLogger(__name__)
 
 class TextExtractor(ABC):
     @abstractmethod
-    def extract(self, content: bytes) -> str:
-        ...
+    def extract(self, content: bytes) -> str: ...
 
 
 class TxtExtractor(TextExtractor):

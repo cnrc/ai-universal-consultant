@@ -12,12 +12,10 @@ EMBEDDING_DIMENSION = 1536
 
 class EmbeddingAdapter(ABC):
     @abstractmethod
-    def embed(self, texts: list[str]) -> list[list[float]]:
-        ...
+    def embed(self, texts: list[str]) -> list[list[float]]: ...
 
     @abstractmethod
-    def embed_one(self, text: str) -> list[float]:
-        ...
+    def embed_one(self, text: str) -> list[float]: ...
 
 
 class HashEmbeddingAdapter(EmbeddingAdapter):

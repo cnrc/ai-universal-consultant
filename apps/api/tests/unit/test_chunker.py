@@ -35,8 +35,14 @@ class TestChunkText:
         text = "First paragraph.\n\nSecond paragraph.\n\nThird paragraph."
         result = chunk_text(text, chunk_size=30, overlap=0)
         assert len(result) >= 2
-        assert all(c in result for c in ["First paragraph.\n\n", "Second paragraph.\n\n", "Third paragraph."])
-
+        assert all(
+            c in result
+            for c in [
+                "First paragraph.\n\n",
+                "Second paragraph.\n\n",
+                "Third paragraph.",
+            ]
+        )
 
     def test_split_at_newline(self):
         text = "First line.\nSecond line.\nThird line."
@@ -47,7 +53,10 @@ class TestChunkText:
         text = "First sentence. Second sentence. Third sentence."
         result = chunk_text(text, chunk_size=20, overlap=0)
         assert len(result) >= 2
-        assert all(c in result for c in ["First sentence. ", "Second sentence. ", "Third sentence."])
+        assert all(
+            c in result
+            for c in ["First sentence. ", "Second sentence. ", "Third sentence."]
+        )
 
     def test_chunk_size_must_be_positive(self):
         with pytest.raises(ValueError, match="chunk_size должен быть положительным"):
