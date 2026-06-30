@@ -102,12 +102,14 @@ def get_knowledge_service(
         allowed_extensions=settings.KNOWLEDGE_ALLOWED_EXTENSIONS,
     )
 
+
 class WidgetAuthContext(BaseModel):
     """Контекст безопасности виджета, сформированный на стороне сервера.
-    
+
     Служит защищенным паспортом запроса для будущих эндпоинтов чатов.
     Все поля строго обязательны к заполнению (используется Field(...)).
     """
+
     customer_id: UUID = Field(..., description="ID организации (тенанта)")
     agent_id: UUID = Field(..., description="ID целевого ИИ-агента")
 
@@ -122,34 +124,32 @@ def _extract_domain_from_url(url: str | None) -> str | None:
     return parsed.hostname
 
 
-
 async def get_widget_context(
     request: Request,
     db: AsyncSession = Depends(get_db),
-    x_widget_api_key: str = Header(None, alias="X-Widget-API-Key")
+    x_widget_api_key: str = Header(None, alias="X-Widget-API-Key"),
 ) -> WidgetAuthContext:
     """Валидирует API-ключ виджета через перебор Argon2id и проверяет белый список доменов.
-    
+
     Извлекает Origin/Referer и возвращает строго типизированный контекст WidgetAuthContext.
     """
     if not x_widget_api_key:
         raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Missing API Key"
+            status_code=status.HTTP_401_UNAUTHORIZED, detail="Missing API Key"
         )
 
     origin = request.headers.get("origin") or request.headers.get("referer")
     if not origin:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Missing Origin or Referer header"
+            detail="Missing Origin or Referer header",
         )
 
     request_domain = _extract_domain_from_url(origin)
     if not request_domain:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Invalid origin or referer format"
+            detail="Invalid origin or referer format",
         )
 
     stmt = select(ApiKey)
@@ -164,23 +164,20 @@ async def get_widget_context(
 
     if not api_key_record:
         raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid API Key"
+            status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid API Key"
         )
 
     domain_stmt = select(ApiKeyDomain).where(
         ApiKeyDomain.customer_id == api_key_record.customer_id,
         ApiKeyDomain.api_key_id == api_key_record.id,
-        ApiKeyDomain.domain_name == request_domain
+        ApiKeyDomain.domain_name == request_domain,
     )
     domain_result = await db.execute(domain_stmt)
     if not domain_result.scalars().first():
         raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Domain not whitelisted"
+            status_code=status.HTTP_403_FORBIDDEN, detail="Domain not whitelisted"
         )
 
     return WidgetAuthContext(
-        customer_id=api_key_record.customer_id,
-        agent_id=api_key_record.agent_id
+        customer_id=api_key_record.customer_id, agent_id=api_key_record.agent_id
     )

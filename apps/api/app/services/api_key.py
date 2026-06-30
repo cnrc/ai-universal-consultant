@@ -18,10 +18,7 @@ class ApiKeyService:
         key_hash = hash_widget_api_key(raw_key)
 
         db_key = ApiKey(
-            customer_id=customer_id,
-            agent_id=agent_id,
-            key_hash=key_hash,
-            name=name
+            customer_id=customer_id, agent_id=agent_id, key_hash=key_hash, name=name
         )
         self.db.add(db_key)
         await self.db.commit()
@@ -32,21 +29,25 @@ class ApiKeyService:
             "customer_id": db_key.customer_id,
             "agent_id": db_key.agent_id,
             "name": db_key.name,
-            "api_key": raw_key
+            "api_key": raw_key,
         }
 
     async def rotate_key(self, api_key_id: UUID, customer_id: UUID) -> dict:
         """Ротация API-ключа. Генерирует новый хэш для существующего ID."""
-        stmt = select(ApiKey).where(ApiKey.id == api_key_id, ApiKey.customer_id == customer_id)
+        stmt = select(ApiKey).where(
+            ApiKey.id == api_key_id, ApiKey.customer_id == customer_id
+        )
         result = await self.db.execute(stmt)
         db_key = result.scalar_one_or_none()
 
         if not db_key:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Ключ не найден")
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="Ключ не найден"
+            )
 
         raw_key = generate_widget_api_key()
         db_key.key_hash = hash_widget_api_key(raw_key)
-        
+
         await self.db.commit()
         await self.db.refresh(db_key)
 
@@ -55,7 +56,7 @@ class ApiKeyService:
             "customer_id": db_key.customer_id,
             "agent_id": db_key.agent_id,
             "name": db_key.name,
-            "api_key": raw_key
+            "api_key": raw_key,
         }
 
     async def list_keys(self, customer_id: UUID) -> Sequence[ApiKey]:
@@ -66,47 +67,62 @@ class ApiKeyService:
 
     async def delete_key(self, api_key_id: UUID, customer_id: UUID) -> None:
         """Удалить API-ключ. Каскадно удаляет привязанные домены."""
-        stmt = delete(ApiKey).where(ApiKey.id == api_key_id, ApiKey.customer_id == customer_id)
+        stmt = delete(ApiKey).where(
+            ApiKey.id == api_key_id, ApiKey.customer_id == customer_id
+        )
         result = await self.db.execute(stmt)
         if result.rowcount == 0:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Ключ не найден")
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="Ключ не найден"
+            )
         await self.db.commit()
 
-
-    async def add_domain(self, api_key_id: UUID, domain_name: str, customer_id: UUID) -> ApiKeyDomain:
+    async def add_domain(
+        self, api_key_id: UUID, domain_name: str, customer_id: UUID
+    ) -> ApiKeyDomain:
         """Добавить домен в белый список."""
-        stmt_key = select(ApiKey).where(ApiKey.id == api_key_id, ApiKey.customer_id == customer_id)
+        stmt_key = select(ApiKey).where(
+            ApiKey.id == api_key_id, ApiKey.customer_id == customer_id
+        )
         result_key = await self.db.execute(stmt_key)
         if not result_key.scalar_one_or_none():
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="API-ключ не найден")
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="API-ключ не найден"
+            )
 
         db_domain = ApiKeyDomain(
-            customer_id=customer_id,
-            api_key_id=api_key_id,
-            domain_name=domain_name
+            customer_id=customer_id, api_key_id=api_key_id, domain_name=domain_name
         )
         self.db.add(db_domain)
         await self.db.commit()
         await self.db.refresh(db_domain)
         return db_domain
 
-    async def list_domains(self, api_key_id: UUID, customer_id: UUID) -> Sequence[ApiKeyDomain]:
+    async def list_domains(
+        self, api_key_id: UUID, customer_id: UUID
+    ) -> Sequence[ApiKeyDomain]:
         """Получить все домены для конкретного ключа."""
         stmt = select(ApiKeyDomain).where(
-            ApiKeyDomain.api_key_id == api_key_id, 
-            ApiKeyDomain.customer_id == customer_id
+            ApiKeyDomain.api_key_id == api_key_id,
+            ApiKeyDomain.customer_id == customer_id,
         )
         result = await self.db.execute(stmt)
         return result.scalars().all()
 
-    async def update_domain(self, domain_id: UUID, domain_name: str, customer_id: UUID) -> ApiKeyDomain:
+    async def update_domain(
+        self, domain_id: UUID, domain_name: str, customer_id: UUID
+    ) -> ApiKeyDomain:
         """Обновить имя разрешенного домена."""
-        stmt = select(ApiKeyDomain).where(ApiKeyDomain.id == domain_id, ApiKeyDomain.customer_id == customer_id)
+        stmt = select(ApiKeyDomain).where(
+            ApiKeyDomain.id == domain_id, ApiKeyDomain.customer_id == customer_id
+        )
         result = await self.db.execute(stmt)
         db_domain = result.scalar_one_or_none()
 
         if not db_domain:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Домен не найден")
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="Домен не найден"
+            )
 
         db_domain.domain_name = domain_name
         await self.db.commit()
@@ -115,8 +131,12 @@ class ApiKeyService:
 
     async def remove_domain(self, domain_id: UUID, customer_id: UUID) -> None:
         """Удалить домен из белого списка."""
-        stmt = delete(ApiKeyDomain).where(ApiKeyDomain.id == domain_id, ApiKeyDomain.customer_id == customer_id)
+        stmt = delete(ApiKeyDomain).where(
+            ApiKeyDomain.id == domain_id, ApiKeyDomain.customer_id == customer_id
+        )
         result = await self.db.execute(stmt)
         if result.rowcount == 0:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Домен не найден")
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="Домен не найден"
+            )
         await self.db.commit()

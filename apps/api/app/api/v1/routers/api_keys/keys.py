@@ -1,10 +1,11 @@
+from typing import Any
 from uuid import UUID
 from fastapi import APIRouter, Depends, status
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies import get_db, get_current_user
-from app.models.phase2 import User
+from app.models.phase2 import User, ApiKey
 from app.services.api_key import ApiKeyService
 
 router = APIRouter(tags=["Widget API Keys Management"])
@@ -17,16 +18,16 @@ class KeyCreate(BaseModel):
         ..., description="ID агента, которого будет вызывать данный ключ"
     )
     name: str = Field(
-        ..., 
-        max_length=100, 
-        description="Название ключа (например, 'Основной сайт')", 
-        examples=["Основной сайт"]
+        ...,
+        max_length=100,
+        description="Название ключа (например, 'Основной сайт')",
+        examples=["Основной сайт"],
     )
 
 
 class KeyCreatedResponse(BaseModel):
     """Схема ответа, содержащая сырой API-ключ.
-    
+
     Показывается строго ОДИН РАЗ при создании или ротации.
     """
 
@@ -35,8 +36,7 @@ class KeyCreatedResponse(BaseModel):
     agent_id: UUID = Field(..., description="ID привязанного агента")
     name: str = Field(..., description="Название ключа")
     api_key: str = Field(
-        ..., 
-        description="Сгенерированный API-ключ. Невозможно восстановить из БД."
+        ..., description="Сгенерированный API-ключ. Невозможно восстановить из БД."
     )
 
 
@@ -62,13 +62,13 @@ class KeyResponse(BaseModel):
 async def create_api_key(
     payload: KeyCreate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user)
-) -> KeyCreatedResponse:
+    current_user: User = Depends(get_current_user),
+) -> dict[str, Any]:
     service = ApiKeyService(db)
     return await service.create_key(
-        agent_id=payload.agent_id, 
-        name=payload.name, 
-        customer_id=current_user.customer_id
+        agent_id=payload.agent_id,
+        name=payload.name,
+        customer_id=current_user.customer_id,
     )
 
 
@@ -83,8 +83,8 @@ async def create_api_key(
 async def rotate_api_key(
     api_key_id: UUID,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user)
-) -> KeyCreatedResponse:
+    current_user: User = Depends(get_current_user),
+) -> dict[str, Any]:
     service = ApiKeyService(db)
     return await service.rotate_key(api_key_id, customer_id=current_user.customer_id)
 
@@ -97,11 +97,11 @@ async def rotate_api_key(
     description="Возвращает метаданные всех выпущенных ключей для текущей организации (без секретных хэшей).",
 )
 async def list_api_keys(
-    db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user)
-) -> list[KeyResponse]:
+    db: AsyncSession = Depends(get_db), current_user: User = Depends(get_current_user)
+) -> list[ApiKey]:
     service = ApiKeyService(db)
-    return await service.list_keys(customer_id=current_user.customer_id)
+    keys_sequence = await service.list_keys(customer_id=current_user.customer_id)
+    return list(keys_sequence)
 
 
 @router.delete(
@@ -113,7 +113,7 @@ async def list_api_keys(
 async def delete_api_key(
     api_key_id: UUID,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_current_user),
 ) -> None:
     service = ApiKeyService(db)
     await service.delete_key(api_key_id, customer_id=current_user.customer_id)

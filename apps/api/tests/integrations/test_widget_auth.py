@@ -66,7 +66,6 @@ def test_app() -> FastAPI:
     local_app = FastAPI()
     local_app.include_router(real_app.router)
 
-
     @local_app.post("/api/v1/widget/messages")
     async def widget_message_route(auth=Depends(get_widget_context)):
         return {
@@ -89,11 +88,18 @@ class TestWidgetAuthFlow:
     @patch("sqlalchemy.ext.asyncio.AsyncSession.refresh")
     @patch("sqlalchemy.ext.asyncio.AsyncSession.commit")
     @patch("sqlalchemy.ext.asyncio.AsyncSession.execute")
-    def test_create_api_key_success(self, mock_execute, mock_commit, mock_refresh, client: TestClient, manager_token_headers: dict):
+    def test_create_api_key_success(
+        self,
+        mock_execute,
+        mock_commit,
+        mock_refresh,
+        client: TestClient,
+        manager_token_headers: dict,
+    ):
         """Менеджер организации может успешно выпустить API-ключ для агента."""
         mock_user_res = MagicMock()
         mock_user_res.scalars.return_value.first.return_value = MOCK_USER
-        
+
         mock_execute.return_value = mock_user_res
 
         async def fake_refresh(instance, *args, **kwargs):
@@ -119,11 +125,18 @@ class TestWidgetAuthFlow:
     @patch("sqlalchemy.ext.asyncio.AsyncSession.refresh")
     @patch("sqlalchemy.ext.asyncio.AsyncSession.commit")
     @patch("sqlalchemy.ext.asyncio.AsyncSession.execute")
-    def test_rotate_api_key_success(self, mock_execute, mock_commit, mock_refresh, client: TestClient, manager_token_headers: dict):
+    def test_rotate_api_key_success(
+        self,
+        mock_execute,
+        mock_commit,
+        mock_refresh,
+        client: TestClient,
+        manager_token_headers: dict,
+    ):
         """Менеджер организации может успешно выполнить ротацию существующего ключа."""
         mock_user_res = MagicMock()
         mock_user_res.scalars.return_value.first.return_value = MOCK_USER
-        
+
         mock_api_key_copy = ApiKey(
             id=TEST_KEY_ID,
             customer_id=TEST_MANAGER_CUSTOMER_ID,
@@ -133,7 +146,7 @@ class TestWidgetAuthFlow:
         )
         mock_key_res = MagicMock()
         mock_key_res.scalar_one_or_none.return_value = mock_api_key_copy
-        
+
         mock_execute.side_effect = [mock_user_res, mock_key_res]
 
         async def fake_refresh(instance, *args, **kwargs):
@@ -178,7 +191,10 @@ class TestWidgetAuthFlow:
         client = TestClient(local_app)
         response = client.post(
             "/api/v1/widget/messages",
-            headers={"X-Widget-API-Key": TEST_RAW_API_KEY, "Origin": f"https://{TEST_DOMAIN_NAME}"},
+            headers={
+                "X-Widget-API-Key": TEST_RAW_API_KEY,
+                "Origin": f"https://{TEST_DOMAIN_NAME}",
+            },
         )
 
         assert response.status_code == status.HTTP_200_OK
@@ -195,7 +211,10 @@ class TestWidgetAuthFlow:
 
         response = client.post(
             "/api/v1/widget/messages",
-            headers={"X-Widget-API-Key": "wgt_live_wrong_secret_key_value", "Origin": f"https://{TEST_DOMAIN_NAME}"},
+            headers={
+                "X-Widget-API-Key": "wgt_live_wrong_secret_key_value",
+                "Origin": f"https://{TEST_DOMAIN_NAME}",
+            },
         )
         assert response.status_code == status.HTTP_401_UNAUTHORIZED
 
@@ -227,7 +246,10 @@ class TestWidgetAuthFlow:
         client = TestClient(local_app)
         response = client.post(
             "/api/v1/widget/messages",
-            headers={"X-Widget-API-Key": TEST_RAW_API_KEY, "Origin": "https://evil-attacker.com"},
+            headers={
+                "X-Widget-API-Key": TEST_RAW_API_KEY,
+                "Origin": "https://evil-attacker.com",
+            },
         )
         assert response.status_code == status.HTTP_403_FORBIDDEN
 
@@ -245,12 +267,18 @@ class TestWidgetAuthFlow:
         from sqlalchemy import Table, UniqueConstraint
 
         table = ApiKeyDomain.__table__
-        assert isinstance(table, Table), "ApiKeyDomain.__table__ не является объектом Table"
+        assert isinstance(
+            table, Table
+        ), "ApiKeyDomain.__table__ не является объектом Table"
 
         constraints = [c for c in table.constraints if isinstance(c, UniqueConstraint)]
-        
+
         constraint_exists = any(
-            set(["customer_id", "api_key_id", "domain_name"]).issubset(set(c.columns.keys()))
+            set(["customer_id", "api_key_id", "domain_name"]).issubset(
+                set(c.columns.keys())
+            )
             for c in constraints
         )
-        assert constraint_exists, "На таблице доменов отсутствует UniqueConstraint для связки тенант-ключ-домен"
+        assert (
+            constraint_exists
+        ), "На таблице доменов отсутствует UniqueConstraint для связки тенант-ключ-домен"
