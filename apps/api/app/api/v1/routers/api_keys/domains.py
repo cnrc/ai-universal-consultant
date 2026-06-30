@@ -70,7 +70,9 @@ async def get_domains(
     current_user: User = Depends(get_current_user),
 ) -> list[ApiKeyDomain]:
     service = ApiKeyService(db)
-    domains_sequence = await service.list_domains(api_key_id, customer_id=current_user.customer_id)
+    domains_sequence = await service.list_domains(
+        api_key_id, customer_id=current_user.customer_id
+    )
     return list(domains_sequence)
 
 
