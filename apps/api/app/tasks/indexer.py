@@ -76,7 +76,7 @@ async def _run_indexing(document_id: str, customer_id: str) -> None:
                 document_id,
                 len(chunks),
             )
-        except Exception as exc:
+        except Exception:
             await session.rollback()
             try:
                 doc = await session.get(
