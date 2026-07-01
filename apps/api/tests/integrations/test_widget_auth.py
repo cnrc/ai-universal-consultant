@@ -27,7 +27,7 @@ MOCK_USER = User(
 )
 
 TEST_PUBLIC_ID = secrets.token_hex(8)
-TEST_SECRET_PART = "secure_token_for_web_widget_32_bytes"
+TEST_SECRET_PART = "securetokenforwebwidget32bytes"
 
 TEST_RAW_API_KEY = f"wgt_live_{TEST_PUBLIC_ID}_{TEST_SECRET_PART}"
 
@@ -210,7 +210,7 @@ class TestWidgetAuthFlow:
             }
 
         mock_result = MagicMock()
-        mock_result.scalars.return_value.all.return_value = [MOCK_API_KEY]
+        mock_result.scalar_one_or_none.return_value = MOCK_API_KEY
         mock_result.scalars.return_value.first.return_value = MOCK_DOMAIN
 
         mock_session = MagicMock(spec=AsyncSession)
