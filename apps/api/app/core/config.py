@@ -5,10 +5,37 @@
 Все настройки загружаются централизованно и доступны через глобальный объект settings.
 """
 
+import base64
+import binascii
+import json
 from typing import Literal
 
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+APP_ENCRYPTION_KEY_LENGTH = 32
+DEFAULT_APP_ENCRYPTION_KEY = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
+DEFAULT_APP_ENCRYPTION_KEYS = '{"v1": "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="}'
+
+
+def _decode_app_encryption_key(value: str) -> bytes:
+    padded_value = value.strip() + "=" * (-len(value.strip()) % 4)
+    try:
+        decoded = base64.b64decode(
+            padded_value.encode("ascii"),
+            altchars=b"-_",
+            validate=True,
+        )
+    except (UnicodeEncodeError, binascii.Error, ValueError) as exc:
+        raise ValueError(
+            "APP_ENCRYPTION_KEY must be a valid base64 or urlsafe-base64 string."
+        ) from exc
+
+    if len(decoded) != APP_ENCRYPTION_KEY_LENGTH:
+        raise ValueError(
+            "APP_ENCRYPTION_KEY must decode to exactly 32 bytes for AES-256-GCM."
+        )
+    return decoded
 
 
 class Settings(BaseSettings):
@@ -107,6 +134,63 @@ class Settings(BaseSettings):
             )
         return v
 
+    APP_ENCRYPTION_KEYS: str = Field(
+        default=DEFAULT_APP_ENCRYPTION_KEYS,
+        description=(
+            "JSON-строка со словарём ключей для AES-256-GCM. "
+            'Формат: {"v1": "base64_key...", "v2": "base64_key..."}. '
+        ),
+    )
+
+    @field_validator("APP_ENCRYPTION_KEYS", mode="after")
+    @classmethod
+    def validate_app_encryption_keys(cls, v: str, info) -> str:
+        """
+        Проверяет формат словаря ключей и запрещает default в production.
+        """
+        environment = info.data.get("ENVIRONMENT", "development")
+        if environment == "production" and v == DEFAULT_APP_ENCRYPTION_KEYS:
+            raise ValueError(
+                "APP_ENCRYPTION_KEYS must be changed in production environment! "
+                "Provide a JSON map with secure 32-byte keys encoded as base64."
+            )
+        try:
+            keys_dict = json.loads(v)
+            if not isinstance(keys_dict, dict) or not keys_dict:
+                raise ValueError("Must be a non-empty JSON object")
+        except json.JSONDecodeError as exc:
+            raise ValueError("APP_ENCRYPTION_KEYS must be a valid JSON string") from exc
+
+        for version, key_str in keys_dict.items():
+            if not isinstance(version, str) or not isinstance(key_str, str):
+                raise ValueError("Keys and values in JSON must be strings")
+            _decode_app_encryption_key(key_str)
+
+        return v
+
+    ACTIVE_ENCRYPTION_KEY_VERSION: str = Field(
+        default="v1",
+        description="Версия ключа из APP_ENCRYPTION_KEYS, которая используется для шифрования новых данных.",
+    )
+
+    @field_validator("ACTIVE_ENCRYPTION_KEY_VERSION", mode="after")
+    @classmethod
+    def validate_active_key_version(cls, v: str, info) -> str:
+        """
+        Проверяет, что активная версия существует в словаре ключей.
+        """
+        keys_json = info.data.get("APP_ENCRYPTION_KEYS", DEFAULT_APP_ENCRYPTION_KEYS)
+        try:
+            keys_dict = json.loads(keys_json)
+        except Exception:
+            return v
+
+        if v not in keys_dict:
+            raise ValueError(
+                f"Active key version '{v}' not found in APP_ENCRYPTION_KEYS"
+            )
+        return v
+
     ACCESS_TOKEN_EXPIRE_MINUTES: int = Field(
         default=30, description="Время жизни JWT access токена в минутах"
     )
@@ -202,6 +286,15 @@ class Settings(BaseSettings):
             and self.STORAGE_SECRET_KEY
             and self.STORAGE_BUCKET
         )
+
+    @property
+    def encryption_keys_bytes(self) -> dict[str, bytes]:
+        """Словарь декодированных ключей для AES-256-GCM."""
+        keys_dict = json.loads(self.APP_ENCRYPTION_KEYS)
+        return {
+            version: _decode_app_encryption_key(key_str)
+            for version, key_str in keys_dict.items()
+        }
 
     @property
     def fastapi_kwargs(self) -> dict:
