@@ -44,6 +44,7 @@ class ApiKeyService:
         return {
             "id": db_key.id,
             "customer_id": db_key.customer_id,
+            "public_id": db_key.public_id,
             "agent_id": db_key.agent_id,
             "name": db_key.name,
             "api_key": full_api_key,
@@ -75,6 +76,7 @@ class ApiKeyService:
         return {
             "id": db_key.id,
             "customer_id": db_key.customer_id,
+            "public_id": db_key.public_id,
             "agent_id": db_key.agent_id,
             "name": db_key.name,
             "api_key": full_api_key,
