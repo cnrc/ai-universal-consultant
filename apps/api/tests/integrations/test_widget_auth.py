@@ -1,3 +1,4 @@
+import secrets
 from uuid import uuid4
 from datetime import datetime
 import pytest
@@ -25,8 +26,13 @@ MOCK_USER = User(
     role="manager",
 )
 
-TEST_RAW_API_KEY = "wgt_live_secure_token_for_web_widget_32_bytes"
-TEST_ARGON_HASH = hash_widget_api_key(TEST_RAW_API_KEY)
+TEST_PUBLIC_ID = secrets.token_hex(8)
+TEST_SECRET_PART = "secure_token_for_web_widget_32_bytes"
+
+TEST_RAW_API_KEY = f"wgt_live_{TEST_PUBLIC_ID}_{TEST_SECRET_PART}"
+
+TEST_ARGON_HASH = hash_widget_api_key(TEST_SECRET_PART)
+
 TEST_AGENT_ID = uuid4()
 TEST_KEY_ID = uuid4()
 
@@ -34,6 +40,7 @@ MOCK_API_KEY = ApiKey(
     id=TEST_KEY_ID,
     customer_id=TEST_MANAGER_CUSTOMER_ID,
     agent_id=TEST_AGENT_ID,
+    public_id=TEST_PUBLIC_ID,
     key_hash=TEST_ARGON_HASH,
     name="Основной сайт",
 )
@@ -45,6 +52,21 @@ MOCK_DOMAIN = ApiKeyDomain(
     api_key_id=TEST_KEY_ID,
     domain_name=TEST_DOMAIN_NAME,
 )
+
+TEST_REGULAR_USER_ID = uuid4()
+
+@pytest.fixture
+def user_token_headers() -> dict:
+    """Формирует заголовок авторизации JWT для обычного пользователя (не менеджера/админа)."""
+    token = create_access_token(
+        data={
+            "sub": str(TEST_REGULAR_USER_ID),
+            "customer_id": str(TEST_MANAGER_CUSTOMER_ID),
+            "role": "user",
+        }
+    )
+    return {"Authorization": f"Bearer {token}"}
+
 
 
 @pytest.fixture
@@ -100,10 +122,15 @@ class TestWidgetAuthFlow:
         mock_user_res = MagicMock()
         mock_user_res.scalars.return_value.first.return_value = MOCK_USER
 
-        mock_execute.return_value = mock_user_res
+        from app.models.phase2 import Agent
+        mock_agent = Agent(id=TEST_AGENT_ID, customer_id=TEST_MANAGER_CUSTOMER_ID, name="ИИ Агент")
+        mock_agent_res = MagicMock()
+        mock_agent_res.scalar_one_or_none.return_value = mock_agent
+
+        mock_execute.side_effect = [mock_user_res, mock_agent_res]
 
         async def fake_refresh(instance, *args, **kwargs):
-            if instance.id is None:
+            if not hasattr(instance, "id") or instance.id is None:
                 instance.id = uuid4()
             instance.created_at = datetime.now()
             return None
@@ -121,6 +148,7 @@ class TestWidgetAuthFlow:
         assert data["api_key"].startswith("wgt_live_")
         assert data["customer_id"] == str(TEST_MANAGER_CUSTOMER_ID)
         assert data["agent_id"] == str(TEST_AGENT_ID)
+        assert "public_id" in data
 
     @patch("sqlalchemy.ext.asyncio.AsyncSession.refresh")
     @patch("sqlalchemy.ext.asyncio.AsyncSession.commit")
@@ -141,6 +169,7 @@ class TestWidgetAuthFlow:
             id=TEST_KEY_ID,
             customer_id=TEST_MANAGER_CUSTOMER_ID,
             agent_id=TEST_AGENT_ID,
+            public_id=TEST_PUBLIC_ID,
             key_hash=TEST_ARGON_HASH,
             name="Основной сайт",
         )
@@ -161,7 +190,11 @@ class TestWidgetAuthFlow:
         assert response.status_code == status.HTTP_200_OK
         data = response.json()
         assert "api_key" in data
+        assert data["api_key"].startswith("wgt_live_")
         assert data["api_key"] != TEST_RAW_API_KEY
+        assert "public_id" in data
+        assert data["public_id"] != TEST_PUBLIC_ID
+
 
     def test_widget_auth_valid_key_and_domain(self):
         """Виджет успешно авторизуется при валидном ключе и совпадении домена из белого списка."""
@@ -205,14 +238,14 @@ class TestWidgetAuthFlow:
     @patch("sqlalchemy.ext.asyncio.AsyncSession.execute")
     def test_widget_auth_invalid_api_key(self, mock_execute, client: TestClient):
         """Система возвращает 401 Unauthorized при невалидном API-ключе виджета."""
-        mock_keys_res = MagicMock()
-        mock_keys_res.scalars.return_value.all.return_value = [MOCK_API_KEY]
-        mock_execute.return_value = mock_keys_res
+        mock_key_res = MagicMock()
+        mock_key_res.scalar_one_or_none.return_value = None
+        mock_execute.return_value = mock_key_res
 
         response = client.post(
             "/api/v1/widget/messages",
             headers={
-                "X-Widget-API-Key": "wgt_live_wrong_secret_key_value",
+                "X-Widget-API-Key": f"wgt_live_{TEST_PUBLIC_ID}_wrongsecretpart",
                 "Origin": f"https://{TEST_DOMAIN_NAME}",
             },
         )
@@ -231,12 +264,13 @@ class TestWidgetAuthFlow:
                 "agent_id": str(auth.agent_id),
             }
 
-        mock_result = MagicMock()
-        mock_result.scalars.return_value.all.return_value = [MOCK_API_KEY]
-        mock_result.scalars.return_value.first.return_value = None
+        mock_key_res = MagicMock()
+        mock_key_res.scalar_one_or_none.return_value = MOCK_API_KEY
+        mock_domain_res = MagicMock()
+        mock_domain_res.scalars.return_value.first.return_value = None
 
         mock_session = MagicMock(spec=AsyncSession)
-        mock_session.execute = AsyncMock(return_value=mock_result)
+        mock_session.execute = AsyncMock(side_effect=[mock_key_res, mock_domain_res])
 
         async def override_get_db():
             return mock_session
@@ -282,3 +316,31 @@ class TestWidgetAuthFlow:
         assert (
             constraint_exists
         ), "На таблице доменов отсутствует UniqueConstraint для связки тенант-ключ-домен"
+
+    @patch("sqlalchemy.ext.asyncio.AsyncSession.execute")
+    def test_create_api_key_by_regular_user_returns_403(
+        self,
+        mock_execute,
+        client: TestClient,
+        user_token_headers: dict,
+    ):
+        """Обычный пользователь (не менеджер/админ) получает 403 Forbidden при попытке создать ключ."""
+        mock_regular_user = User(
+            id=TEST_REGULAR_USER_ID,
+            customer_id=TEST_MANAGER_CUSTOMER_ID,
+            email="user@test.com",
+            password_hash=TEST_HASH,
+            role="user",
+        )
+        mock_user_res = MagicMock()
+        mock_user_res.scalars.return_value.first.return_value = mock_regular_user
+        mock_execute.return_value = mock_user_res
+
+        response = client.post(
+            "/api/v1/widget-access/keys",
+            json={"agent_id": str(TEST_AGENT_ID), "name": "Попытка обычного юзера"},
+            headers=user_token_headers,
+        )
+        
+        assert response.status_code == status.HTTP_403_FORBIDDEN
+        assert "Access denied" in response.json()["detail"] or "permissions" in response.json()["detail"].lower()
