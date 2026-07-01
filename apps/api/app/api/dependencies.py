@@ -115,13 +115,19 @@ class WidgetAuthContext(BaseModel):
 
 
 def _extract_domain_from_url(url: str | None) -> str | None:
-    """Вспомогательная функция для извлечения чистого hostname из Origin или Referer."""
+    """Вспомогательная функция для извлечения чистого hostname из Origin или Referer.
+    
+    Приводит к нижнему регистру, убирает схему, порты и пути.
+    """
     if not url:
         return None
+    url = url.strip()
     if "://" not in url:
         url = f"https://{url}"
     parsed = urlparse(url)
-    return parsed.hostname
+    hostname = parsed.hostname
+    
+    return hostname.lower() if hostname else None
 
 
 async def get_widget_context(
@@ -129,7 +135,7 @@ async def get_widget_context(
     db: AsyncSession = Depends(get_db),
     x_widget_api_key: str = Header(None, alias="X-Widget-API-Key"),
 ) -> WidgetAuthContext:
-    """Валидирует API-ключ виджета через перебор Argon2id и проверяет белый список доменов.
+    """Валидирует API-ключ виджета за O(1) через public_id и проверяет белый список доменов.
 
     Извлекает Origin/Referer и возвращает строго типизированный контекст WidgetAuthContext.
     """
@@ -152,17 +158,25 @@ async def get_widget_context(
             detail="Invalid origin or referer format",
         )
 
-    stmt = select(ApiKey)
-    result = await db.execute(stmt)
-    all_keys = result.scalars().all()
+    parts = x_widget_api_key.split("_")
+    if len(parts) != 4 or parts[0] != "wgt" or parts[1] != "live":
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid API Key format"
+        )
 
-    api_key_record = None
-    for key_record in all_keys:
-        if verify_widget_api_key(x_widget_api_key, key_record.key_hash):
-            api_key_record = key_record
-            break
+    public_id = parts[2]
+    secret_part = parts[3]
+
+    stmt = select(ApiKey).where(ApiKey.public_id == public_id)
+    result = await db.execute(stmt)
+    api_key_record = result.scalar_one_or_none()
 
     if not api_key_record:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid API Key"
+        )
+
+    if not verify_widget_api_key(secret_part, api_key_record.key_hash):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid API Key"
         )
