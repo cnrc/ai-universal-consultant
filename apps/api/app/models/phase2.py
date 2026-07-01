@@ -186,6 +186,9 @@ class ApiKey(BaseModelNoUpdate):
     agent_id: Mapped[UUID] = mapped_column(
         ForeignKey("agent.id"), nullable=False, index=True
     )
+    public_id: Mapped[str] = mapped_column(
+        String(32), nullable=False, unique=True, index=True
+    )
     key_hash: Mapped[str] = mapped_column(Text, nullable=False)
     name: Mapped[str] = mapped_column(String(100), nullable=False)
 
