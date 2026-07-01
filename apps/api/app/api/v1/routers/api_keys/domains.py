@@ -3,7 +3,7 @@ from fastapi import APIRouter, Depends, status
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.dependencies import get_db, get_current_user
+from app.api.dependencies import get_db, require_manager_or_admin
 from app.models.phase2 import User, ApiKeyDomain
 from app.services.api_key import ApiKeyService
 
@@ -47,7 +47,7 @@ class DomainResponse(DomainBase):
 async def create_domain(
     payload: DomainCreate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_manager_or_admin),
 ) -> ApiKeyDomain:
     service = ApiKeyService(db)
     return await service.add_domain(
@@ -67,7 +67,7 @@ async def create_domain(
 async def get_domains(
     api_key_id: UUID,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_manager_or_admin),
 ) -> list[ApiKeyDomain]:
     service = ApiKeyService(db)
     domains_sequence = await service.list_domains(
@@ -87,7 +87,7 @@ async def update_domain(
     domain_id: UUID,
     payload: DomainUpdate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_manager_or_admin),
 ) -> ApiKeyDomain:
     service = ApiKeyService(db)
     return await service.update_domain(
@@ -106,7 +106,7 @@ async def update_domain(
 async def delete_domain(
     domain_id: UUID,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_manager_or_admin),
 ) -> None:
     service = ApiKeyService(db)
     await service.remove_domain(domain_id, customer_id=current_user.customer_id)

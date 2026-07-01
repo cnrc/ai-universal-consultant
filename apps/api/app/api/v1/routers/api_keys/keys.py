@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, status
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.dependencies import get_db, get_current_user
+from app.api.dependencies import get_db, require_manager_or_admin
 from app.models.phase2 import User, ApiKey
 from app.services.api_key import ApiKeyService
 
@@ -33,10 +33,11 @@ class KeyCreatedResponse(BaseModel):
 
     id: UUID = Field(..., description="ID созданной записи в БД")
     customer_id: UUID = Field(..., description="ID организации (Tenant)")
+    public_id: str = Field(..., description="Публичный идентификатор ключа")
     agent_id: UUID = Field(..., description="ID привязанного агента")
     name: str = Field(..., description="Название ключа")
     api_key: str = Field(
-        ..., description="Сгенерированный API-ключ. Невозможно восстановить из БД."
+        ..., description="Сгенерированный API-ключ в формате wgt_live_<public_id>_<secret>. Невозможно восстановить из БД."
     )
 
 
@@ -45,6 +46,7 @@ class KeyResponse(BaseModel):
 
     id: UUID = Field(..., description="ID записи в БД")
     customer_id: UUID = Field(..., description="ID организации (Tenant)")
+    public_id: str = Field(..., description="Публичный идентификатор ключа")
     agent_id: UUID = Field(..., description="ID привязанного агента")
     name: str = Field(..., description="Название ключа")
 
@@ -62,7 +64,7 @@ class KeyResponse(BaseModel):
 async def create_api_key(
     payload: KeyCreate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_manager_or_admin),
 ) -> dict[str, Any]:
     service = ApiKeyService(db)
     return await service.create_key(
@@ -77,13 +79,13 @@ async def create_api_key(
     response_model=KeyCreatedResponse,
     status_code=status.HTTP_200_OK,
     summary="Ротация API-ключа",
-    description="Аннулирует старый API-ключ, генерирует новый хэш. "
+    description="Аннулирует старый API-ключ, генерирует новые public_id и хэш. "
     "Домены белого списка сохраняются за этим ID ключа.",
 )
 async def rotate_api_key(
     api_key_id: UUID,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_manager_or_admin),
 ) -> dict[str, Any]:
     service = ApiKeyService(db)
     return await service.rotate_key(api_key_id, customer_id=current_user.customer_id)
@@ -97,7 +99,7 @@ async def rotate_api_key(
     description="Возвращает метаданные всех выпущенных ключей для текущей организации (без секретных хэшей).",
 )
 async def list_api_keys(
-    db: AsyncSession = Depends(get_db), current_user: User = Depends(get_current_user)
+    db: AsyncSession = Depends(get_db), current_user: User = Depends(require_manager_or_admin)
 ) -> list[ApiKey]:
     service = ApiKeyService(db)
     keys_sequence = await service.list_keys(customer_id=current_user.customer_id)
@@ -113,7 +115,7 @@ async def list_api_keys(
 async def delete_api_key(
     api_key_id: UUID,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_manager_or_admin),
 ) -> None:
     service = ApiKeyService(db)
     await service.delete_key(api_key_id, customer_id=current_user.customer_id)
