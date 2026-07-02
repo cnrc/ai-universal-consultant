@@ -9,6 +9,7 @@ from uuid import UUID
 
 from sqlalchemy import (
     Boolean,
+    DateTime,
     ForeignKey,
     Index,
     String,
@@ -69,7 +70,9 @@ class User(BaseModel):
     email: Mapped[str] = mapped_column(String(255), nullable=False)
     password_hash: Mapped[str] = mapped_column(Text, nullable=False)
     role: Mapped[str] = mapped_column(String(50), nullable=False)
-    last_login: Mapped[Optional[datetime]] = mapped_column(nullable=True)
+    last_login: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
 
     __table_args__ = (UniqueConstraint("email", name="uq_user_email"),)
 
@@ -185,6 +188,9 @@ class ApiKey(BaseModelNoUpdate):
     )
     agent_id: Mapped[UUID] = mapped_column(
         ForeignKey("agent.id"), nullable=False, index=True
+    )
+    public_id: Mapped[str] = mapped_column(
+        String(32), nullable=False, unique=True, index=True
     )
     key_hash: Mapped[str] = mapped_column(Text, nullable=False)
     name: Mapped[str] = mapped_column(String(100), nullable=False)

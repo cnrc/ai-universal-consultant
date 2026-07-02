@@ -9,6 +9,7 @@ from typing import Optional
 from datetime import datetime, timedelta, timezone
 
 import jwt
+import secrets
 from argon2 import PasswordHasher
 from argon2.exceptions import VerifyMismatchError
 
@@ -53,3 +54,24 @@ def create_access_token(data: dict, expires_delta: Optional[timedelta] = None) -
 
     to_encode.update({"exp": expire})
     return jwt.encode(to_encode, settings.SECRET_KEY, algorithm=settings.ALGORITHM)
+
+
+def generate_widget_api_key() -> str:
+    """Генерирует безопасный случайный токен для виджета с префиксом."""
+    return f"wgt_live_{secrets.token_urlsafe(32)}"
+
+
+def hash_widget_api_key(api_key: str) -> str:
+    """Превращает чистый API-ключ в безопасный хэш Argon2id для сохранения в БД."""
+    return ph.hash(api_key)
+
+
+def verify_widget_api_key(plain_api_key: str, hashed_api_key: str) -> bool:
+    """Проверяет, совпадает ли присланный виджетом API-ключ с хэшем Argon2id из БД."""
+    try:
+        ph.verify(hashed_api_key, plain_api_key)
+        return True
+    except VerifyMismatchError:
+        return False
+    except Exception:
+        return False

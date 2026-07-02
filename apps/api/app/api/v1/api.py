@@ -13,6 +13,8 @@ from app.api.v1.routers import agent
 from app.api.v1.routers import prompt_template
 from app.api.v1.routers import llm_provider_config
 from app.api.v1.routers.knowledge import documents
+from app.api.v1.routers.api_keys import keys
+from app.api.v1.routers.api_keys import domains
 
 # Создаем главный роутер для v1
 api_router = APIRouter()
@@ -28,3 +30,8 @@ api_router.include_router(customer_account.router)
 api_router.include_router(agent.router)
 api_router.include_router(prompt_template.router)
 api_router.include_router(llm_provider_config.router)
+
+api_router.include_router(keys.router, prefix="/widget-access/keys")
+api_router.include_router(domains.router, prefix="/widget-access/domains")
+
+# Здесь будут подключаться другие роутеры
