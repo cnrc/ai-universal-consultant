@@ -8,17 +8,20 @@
 from typing import AsyncGenerator
 from uuid import UUID
 import jwt
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, status, Header, Request
 from fastapi.security import OAuth2PasswordBearer
 from jwt.exceptions import InvalidTokenError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
+from urllib.parse import urlparse
+from pydantic import BaseModel, Field
 
 from app.core.config import settings
 from app.db.session import SessionLocal
-from app.models.phase2 import User
+from app.models.phase2 import User, ApiKey, ApiKeyDomain
 from app.integrations.storage.factory import get_storage_client
 from app.services.knowledge import KnowledgeService
+from app.core.security import verify_widget_api_key
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login")
 
@@ -97,4 +100,98 @@ def get_knowledge_service(
         storage_client=storage_client,
         max_file_size=settings.KNOWLEDGE_MAX_FILE_SIZE,
         allowed_extensions=settings.KNOWLEDGE_ALLOWED_EXTENSIONS,
+    )
+
+
+class WidgetAuthContext(BaseModel):
+    """Контекст безопасности виджета, сформированный на стороне сервера.
+
+    Служит защищенным паспортом запроса для будущих эндпоинтов чатов.
+    Все поля строго обязательны к заполнению (используется Field(...)).
+    """
+
+    customer_id: UUID = Field(..., description="ID организации (тенанта)")
+    agent_id: UUID = Field(..., description="ID целевого ИИ-агента")
+
+
+def _extract_domain_from_url(url: str | None) -> str | None:
+    """Вспомогательная функция для извлечения чистого hostname из Origin или Referer.
+
+    Приводит к нижнему регистру, убирает схему, порты и пути.
+    """
+    if not url:
+        return None
+    url = url.strip()
+    if "://" not in url:
+        url = f"https://{url}"
+    parsed = urlparse(url)
+    hostname = parsed.hostname
+
+    return hostname.lower() if hostname else None
+
+
+async def get_widget_context(
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    x_widget_api_key: str = Header(None, alias="X-Widget-API-Key"),
+) -> WidgetAuthContext:
+    """Валидирует API-ключ виджета за O(1) через public_id и проверяет белый список доменов.
+
+    Извлекает Origin/Referer и возвращает строго типизированный контекст WidgetAuthContext.
+    """
+    if not x_widget_api_key:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED, detail="Missing API Key"
+        )
+
+    origin = request.headers.get("origin") or request.headers.get("referer")
+    if not origin:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Missing Origin or Referer header",
+        )
+
+    request_domain = _extract_domain_from_url(origin)
+    if not request_domain:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Invalid origin or referer format",
+        )
+
+    parts = x_widget_api_key.split("_")
+    if len(parts) != 4 or parts[0] != "wgt" or parts[1] != "live":
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid API Key format"
+        )
+
+    public_id = parts[2]
+    secret_part = parts[3]
+
+    stmt = select(ApiKey).where(ApiKey.public_id == public_id)
+    result = await db.execute(stmt)
+    api_key_record = result.scalar_one_or_none()
+
+    if not api_key_record:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid API Key"
+        )
+
+    if not verify_widget_api_key(secret_part, api_key_record.key_hash):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid API Key"
+        )
+
+    domain_stmt = select(ApiKeyDomain).where(
+        ApiKeyDomain.customer_id == api_key_record.customer_id,
+        ApiKeyDomain.api_key_id == api_key_record.id,
+        ApiKeyDomain.domain_name == request_domain,
+    )
+    domain_result = await db.execute(domain_stmt)
+    if not domain_result.scalars().first():
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="Domain not whitelisted"
+        )
+
+    return WidgetAuthContext(
+        customer_id=api_key_record.customer_id, agent_id=api_key_record.agent_id
     )
