@@ -39,7 +39,7 @@ class ApiKeyService:
         await self.db.commit()
         await self.db.refresh(db_key)
 
-        full_api_key = f"wgt_live_{public_id}_{key_hash}"
+        full_api_key = f"wgt_live_{public_id}_{raw_key}"
 
         return {
             "id": db_key.id,
