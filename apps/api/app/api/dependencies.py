@@ -116,7 +116,7 @@ class WidgetAuthContext(BaseModel):
 
 def _extract_domain_from_url(url: str | None) -> str | None:
     """Вспомогательная функция для извлечения чистого hostname из Origin или Referer.
-    
+
     Приводит к нижнему регистру, убирает схему, порты и пути.
     """
     if not url:
@@ -126,7 +126,7 @@ def _extract_domain_from_url(url: str | None) -> str | None:
         url = f"https://{url}"
     parsed = urlparse(url)
     hostname = parsed.hostname
-    
+
     return hostname.lower() if hostname else None
 
 

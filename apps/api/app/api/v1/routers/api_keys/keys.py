@@ -37,7 +37,8 @@ class KeyCreatedResponse(BaseModel):
     agent_id: UUID = Field(..., description="ID привязанного агента")
     name: str = Field(..., description="Название ключа")
     api_key: str = Field(
-        ..., description="Сгенерированный API-ключ в формате wgt_live_<public_id>_<secret>. Невозможно восстановить из БД."
+        ...,
+        description="Сгенерированный API-ключ в формате wgt_live_<public_id>_<secret>. Невозможно восстановить из БД.",
     )
 
 
@@ -99,7 +100,8 @@ async def rotate_api_key(
     description="Возвращает метаданные всех выпущенных ключей для текущей организации (без секретных хэшей).",
 )
 async def list_api_keys(
-    db: AsyncSession = Depends(get_db), current_user: User = Depends(require_manager_or_admin)
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_manager_or_admin),
 ) -> list[ApiKey]:
     service = ApiKeyService(db)
     keys_sequence = await service.list_keys(customer_id=current_user.customer_id)

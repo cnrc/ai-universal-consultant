@@ -55,6 +55,7 @@ MOCK_DOMAIN = ApiKeyDomain(
 
 TEST_REGULAR_USER_ID = uuid4()
 
+
 @pytest.fixture
 def user_token_headers() -> dict:
     """Формирует заголовок авторизации JWT для обычного пользователя (не менеджера/админа)."""
@@ -66,7 +67,6 @@ def user_token_headers() -> dict:
         }
     )
     return {"Authorization": f"Bearer {token}"}
-
 
 
 @pytest.fixture
@@ -123,7 +123,10 @@ class TestWidgetAuthFlow:
         mock_user_res.scalars.return_value.first.return_value = MOCK_USER
 
         from app.models.phase2 import Agent
-        mock_agent = Agent(id=TEST_AGENT_ID, customer_id=TEST_MANAGER_CUSTOMER_ID, name="ИИ Агент")
+
+        mock_agent = Agent(
+            id=TEST_AGENT_ID, customer_id=TEST_MANAGER_CUSTOMER_ID, name="ИИ Агент"
+        )
         mock_agent_res = MagicMock()
         mock_agent_res.scalar_one_or_none.return_value = mock_agent
 
@@ -194,7 +197,6 @@ class TestWidgetAuthFlow:
         assert data["api_key"] != TEST_RAW_API_KEY
         assert "public_id" in data
         assert data["public_id"] != TEST_PUBLIC_ID
-
 
     def test_widget_auth_valid_key_and_domain(self):
         """Виджет успешно авторизуется при валидном ключе и совпадении домена из белого списка."""
@@ -341,6 +343,9 @@ class TestWidgetAuthFlow:
             json={"agent_id": str(TEST_AGENT_ID), "name": "Попытка обычного юзера"},
             headers=user_token_headers,
         )
-        
+
         assert response.status_code == status.HTTP_403_FORBIDDEN
-        assert "Access denied" in response.json()["detail"] or "permissions" in response.json()["detail"].lower()
+        assert (
+            "Access denied" in response.json()["detail"]
+            or "permissions" in response.json()["detail"].lower()
+        )

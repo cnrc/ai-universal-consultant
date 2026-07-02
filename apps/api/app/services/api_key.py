@@ -17,23 +17,26 @@ class ApiKeyService:
     async def create_key(self, agent_id: UUID, name: str, customer_id: UUID) -> dict:
         """Выпустить новый API key. Сохраняет только хэш."""
         agent_query = select(Agent).where(
-        Agent.id == agent_id,
-        Agent.customer_id == customer_id
+            Agent.id == agent_id, Agent.customer_id == customer_id
         )
         result = await self.db.execute(agent_query)
         agent = result.scalar_one_or_none()
-    
+
         if not agent:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
-                detail="Agent not found in the scope of current customer."
-        )
+                detail="Agent not found in the scope of current customer.",
+            )
         raw_key = generate_widget_api_key()
         key_hash = hash_widget_api_key(raw_key)
         public_id = secrets.token_hex(8)
 
         db_key = ApiKey(
-            customer_id=customer_id, agent_id=agent_id, public_id=public_id, key_hash=key_hash, name=name
+            customer_id=customer_id,
+            agent_id=agent_id,
+            public_id=public_id,
+            key_hash=key_hash,
+            name=name,
         )
         self.db.add(db_key)
         await self.db.commit()
@@ -116,12 +119,14 @@ class ApiKeyService:
         normalized_domain = _extract_domain_from_url(domain_name)
         if not normalized_domain:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, 
-                detail="Некорректный формат имени домена"
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Некорректный формат имени домена",
             )
 
         db_domain = ApiKeyDomain(
-            customer_id=customer_id, api_key_id=api_key_id, domain_name=normalized_domain
+            customer_id=customer_id,
+            api_key_id=api_key_id,
+            domain_name=normalized_domain,
         )
         self.db.add(db_domain)
         await self.db.commit()
@@ -157,8 +162,8 @@ class ApiKeyService:
         normalized_domain = _extract_domain_from_url(domain_name)
         if not normalized_domain:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, 
-                detail="Некорректный формат имени домена"
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Некорректный формат имени домена",
             )
 
         db_domain.domain_name = normalized_domain
