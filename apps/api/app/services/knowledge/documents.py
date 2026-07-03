@@ -124,7 +124,26 @@ class KnowledgeService:
                 detail="Внутренняя ошибка сервера при регистрации документа.",
             )
 
+        try:
+            await self._trigger_indexing(doc)
+        except Exception:
+            logger.exception(
+                "Не удалось отправить задачу индексации в Celery. "
+                "Документ %s сохранён со статусом 'pending', "
+                "индексация не запущена.",
+                doc.id,
+            )
+
         return doc
+
+    async def _trigger_indexing(self, doc: KnowledgeDocument) -> None:
+        from app.tasks.indexer import index_knowledge_document
+
+        await run_in_threadpool(
+            index_knowledge_document.delay,
+            document_id=str(doc.id),
+            customer_id=str(doc.customer_id),
+        )
 
     async def get_documents(self, customer_id: UUID) -> Sequence[KnowledgeDocument]:
         stmt = select(KnowledgeDocument).where(

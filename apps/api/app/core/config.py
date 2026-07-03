@@ -113,6 +113,74 @@ class Settings(BaseSettings):
         description="URL подключения к Redis для кеширования и очередей",
     )
 
+    # Celery
+
+    CELERY_BROKER_URL: str = Field(
+        default="redis://localhost:6379/0",
+        description="URL брокера Celery",
+    )
+
+    CELERY_RESULT_BACKEND: str = Field(
+        default="redis://localhost:6379/0",
+        description="URL backend результатов Celery",
+    )
+
+    CELERY_TASK_SERIALIZER: str = Field(
+        default="json",
+        description="Сериализатор задач Celery",
+    )
+
+    CELERY_RESULT_SERIALIZER: str = Field(
+        default="json",
+        description="Сериализатор результатов Celery",
+    )
+
+    CELERY_ACCEPT_CONTENT: list[str] = Field(
+        default=["json"],
+        description="Допустимые форматы контента Celery",
+    )
+
+    CELERY_TASK_ACKS_LATE: bool = Field(
+        default=True,
+        description="Подтверждение задач после выполнения",
+    )
+
+    CELERY_TASK_REJECT_ON_WORKER_LOST: bool = Field(
+        default=True,
+        description="Переотправка задач при потере воркера",
+    )
+
+    CELERY_TASK_TIME_LIMIT: int = Field(
+        default=600,
+        description="Максимальное время выполнения задачи в секундах",
+    )
+
+    CELERY_TASK_SOFT_TIME_LIMIT: int = Field(
+        default=540,
+        description="Мягкий лимит времени выполнения задачи в секундах",
+    )
+
+    CELERY_TASK_TRACK_STARTED: bool = Field(
+        default=True,
+        description="Отслеживание статуса started для задач",
+    )
+
+    CELERY_WORKER_PREFETCH_MULTIPLIER: int = Field(
+        default=1,
+        description="Количество задач, которые воркер забирает за раз",
+    )
+
+    CELERY_INCLUDE_MODULES: list[str] = Field(
+        default=[
+            "app.tasks.indexer",
+            "app.tasks.notifications",
+            "app.tasks.prices",
+            "app.tasks.analytics",
+            "app.tasks.retry",
+        ],
+        description="Список модулей с задачами Celery для автоимпорта",
+    )
+
     # Безопасность
 
     SECRET_KEY: str = Field(
@@ -246,6 +314,49 @@ class Settings(BaseSettings):
         description="Список разрешенных расширений файлов для базы знаний (в нижнем регистре)",
     )
 
+    KNOWLEDGE_CHUNK_SIZE: int = Field(
+        default=1000,
+        description="Максимальное количество символов в одном чанке",
+    )
+
+    KNOWLEDGE_CHUNK_OVERLAP: int = Field(
+        default=200,
+        description="Перекрытие между соседними чанками в символах",
+    )
+
+    # Embeddings
+
+    EMBEDDING_PROVIDER: str = Field(
+        default="hash",
+        description="Провайдер эмбеддингов: hash (для dev), openai, и т.д.",
+    )
+
+    EMBEDDING_MODEL: str = Field(
+        default="text-embedding-ada-002",
+        description="Модель эмбеддингов",
+    )
+
+    EMBEDDING_API_URL: str | None = Field(
+        default=None,
+        description="URL API для эмбеддингов (если отличается от стандартного)",
+    )
+
+    EMBEDDING_API_KEY: str | None = Field(
+        default=None,
+        description="API-ключ для сервиса эмбеддингов",
+    )
+
+    @field_validator("EMBEDDING_PROVIDER", mode="after")
+    @classmethod
+    def validate_embedding_provider(cls, v: str, info) -> str:
+        environment = info.data.get("ENVIRONMENT", "development")
+        if environment == "production" and v == "hash":
+            raise ValueError(
+                "EMBEDDING_PROVIDER='hash' is not allowed in production. "
+                "Use a real embedding provider (e.g., openai)."
+            )
+        return v
+
     # Логирование
 
     LOG_LEVEL: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = Field(
@@ -320,6 +431,29 @@ class Settings(BaseSettings):
             )
 
         return kwargs
+
+    @property
+    def celery_config(self) -> dict:
+        return {
+            "broker_url": self.CELERY_BROKER_URL,
+            "result_backend": self.CELERY_RESULT_BACKEND,
+            "task_serializer": self.CELERY_TASK_SERIALIZER,
+            "result_serializer": self.CELERY_RESULT_SERIALIZER,
+            "accept_content": self.CELERY_ACCEPT_CONTENT,
+            "task_acks_late": self.CELERY_TASK_ACKS_LATE,
+            "task_reject_on_worker_lost": self.CELERY_TASK_REJECT_ON_WORKER_LOST,
+            "task_time_limit": self.CELERY_TASK_TIME_LIMIT,
+            "task_soft_time_limit": self.CELERY_TASK_SOFT_TIME_LIMIT,
+            "task_track_started": self.CELERY_TASK_TRACK_STARTED,
+            "worker_prefetch_multiplier": self.CELERY_WORKER_PREFETCH_MULTIPLIER,
+            "include": self.CELERY_INCLUDE_MODULES,
+            "task_default_queue": "default",
+            "task_queues": None,
+            "task_routes": {
+                "tasks.health_check": {"queue": "default"},
+                "tasks.index_knowledge_document": {"queue": "default"},
+            },
+        }
 
 
 # Глобальный объект настроек
