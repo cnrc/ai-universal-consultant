@@ -41,14 +41,6 @@ class _CreatedAtMixin:
 
 
 class BaseModel(Base, _TimestampMixin):
-    """
-    Абстрактный миксин с общими колонками для ORM-моделей.
-
-    Добавляет:
-    - id: UUID PK (default=uuid4, server_default=gen_random_uuid())
-    - created_at, updated_at: timestamps с таймзоной
-    """
-
     __abstract__ = True
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -59,12 +51,6 @@ class BaseModel(Base, _TimestampMixin):
 
 
 class BaseModelNoUpdate(Base, _CreatedAtMixin):
-    """
-    Добавляет:
-    - id: UUID PK (default=uuid4, server_default=gen_random_uuid())
-    - created_at: timestamps с таймзоной
-    """
-
     __abstract__ = True
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -74,8 +60,7 @@ class BaseModelNoUpdate(Base, _CreatedAtMixin):
     )
 
 
-# Все ORM-модели должны наследоваться от Base (напрямую или через BaseModel).
-# Base.metadata содержит схему всех таблиц для Alembic autogenerate.
-# Единственное место в app/db/, где разрешён импорт из app/models/.
+# Импорт всех моделей для регистрации в Base.metadata (Alembic autogenerate).
 from app.models import foundation as _foundation_models  # noqa: F401, E402
 from app.models import phase2 as _phase2_models  # noqa: F401, E402
+from app.models import pricing as _pricing_models  # noqa: F401, E402
