@@ -278,6 +278,17 @@ class Settings(BaseSettings):
         description="API-ключ для сервиса эмбеддингов",
     )
 
+    @field_validator("EMBEDDING_PROVIDER", mode="after")
+    @classmethod
+    def validate_embedding_provider(cls, v: str, info) -> str:
+        environment = info.data.get("ENVIRONMENT", "development")
+        if environment == "production" and v == "hash":
+            raise ValueError(
+                "EMBEDDING_PROVIDER='hash' is not allowed in production. "
+                "Use a real embedding provider (e.g., openai)."
+            )
+        return v
+
     # Логирование
 
     LOG_LEVEL: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = Field(
