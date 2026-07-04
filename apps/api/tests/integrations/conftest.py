@@ -3,6 +3,7 @@
 from collections.abc import AsyncGenerator
 
 import pytest
+import pytest_asyncio
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
@@ -15,16 +16,18 @@ from sqlalchemy.pool import NullPool
 from app.core.config import settings
 
 
-@pytest.fixture(scope="session")
-def integration_engine() -> AsyncEngine:
+@pytest_asyncio.fixture(scope="session", loop_scope="session")
+async def integration_engine() -> AsyncGenerator[AsyncEngine, None]:
     """Тестовый engine с NullPool."""
     if "test" not in settings.TEST_DATABASE_URL:
         pytest.fail("Integration tests must run only against test database. ")
-    return create_async_engine(
+    engine = create_async_engine(
         settings.TEST_DATABASE_URL,
         pool_pre_ping=False,
         poolclass=NullPool,
     )
+    yield engine
+    await engine.dispose()
 
 
 @pytest.fixture
@@ -57,6 +60,8 @@ async def _integration_cleanup(
             "agent",
             "prompt_template",
             "llm_provider_config",
+            "knowledge_chunk",
+            "knowledge_document",
             "user",
             "customer_account",
         )
