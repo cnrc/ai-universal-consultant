@@ -21,6 +21,8 @@ def customer_id() -> str:
 def make_mock_session(doc):
     session = AsyncMock()
     session.get = AsyncMock(return_value=doc)
+    session.add = MagicMock()
+    session.delete = AsyncMock()
     session.flush = AsyncMock()
     session.commit = AsyncMock()
     session.rollback = AsyncMock()
@@ -96,6 +98,8 @@ class TestIndexerStatusHandling:
 
         session = AsyncMock()
         session.get = AsyncMock(side_effect=[doc, doc])
+        session.add = MagicMock()
+        session.delete = AsyncMock()
         session.flush = AsyncMock()
         session.commit = AsyncMock()
         session.rollback = AsyncMock()
@@ -154,6 +158,8 @@ class TestIndexerStatusHandling:
 
         session = AsyncMock()
         session.get = AsyncMock(return_value=doc)
+        session.add = MagicMock()
+        session.delete = AsyncMock()
         session.flush = AsyncMock()
         session.commit = AsyncMock()
 
