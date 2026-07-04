@@ -4,6 +4,7 @@ from app.repositories.customer_account import CustomerAccountRepository
 from app.repositories.agent import AgentRepository
 from app.repositories.prompt_template import PromptTemplateRepository
 from app.repositories.llm_provider_config import LlmProviderConfigRepository
+from app.repositories.rag import RagRepository
 
 __all__ = [
     "BaseRepository",
@@ -12,4 +13,5 @@ __all__ = [
     "AgentRepository",
     "PromptTemplateRepository",
     "LlmProviderConfigRepository",
+    "RagRepository",
 ]
