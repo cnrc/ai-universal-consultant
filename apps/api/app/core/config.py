@@ -357,6 +357,13 @@ class Settings(BaseSettings):
             )
         return v
 
+    # RAG
+
+    RAG_TOP_K: int = Field(
+        default=5,
+        description="Количество результатов по умолчанию для семантического поиска (top-k)",
+    )
+
     # Логирование
 
     LOG_LEVEL: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = Field(
