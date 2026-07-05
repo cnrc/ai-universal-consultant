@@ -45,7 +45,7 @@ async def _run_indexing(document_id: str, customer_id: str) -> None:
             )
 
             adapter = create_embedding_adapter()
-            embeddings = adapter.embed(chunks)
+            embeddings = await adapter.embed(chunks)
 
             existing = await session.execute(
                 select(KnowledgeChunk).where(
