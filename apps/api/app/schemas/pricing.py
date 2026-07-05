@@ -4,9 +4,10 @@
 
 from datetime import datetime
 from typing import Optional
+from urllib.parse import urlparse
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class ProductBase(BaseModel):
@@ -120,6 +121,19 @@ class PriceImportRequest(BaseModel):
     """Запрос на импорт прайс-листа."""
 
     file_url: str = Field(..., description="URL файла для импорта")
+
+    @field_validator("file_url")
+    @classmethod
+    def validate_file_url(cls, v: str) -> str:
+        parsed = urlparse(v)
+        if parsed.scheme not in ("https",):
+            raise ValueError("Only HTTPS URLs are allowed for import")
+        host = parsed.hostname
+        if not host:
+            raise ValueError("Invalid URL: no hostname")
+        if host in ("localhost", "127.0.0.1", "0.0.0.0", "::1"):
+            raise ValueError("Localhost URLs are not allowed for import")
+        return v
 
 
 class PriceImportResponse(BaseModel):

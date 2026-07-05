@@ -324,6 +324,20 @@ class Settings(BaseSettings):
         description="Перекрытие между соседними чанками в символах",
     )
 
+    PRICING_IMPORT_MAX_FILE_SIZE: int = Field(
+        default=50 * 1024 * 1024,
+        description="Максимальный размер импортируемого файла прайс-листа в байтах (по умолчанию 50 МБ)",
+    )
+
+    PRICING_IMPORT_ALLOWED_HOSTS: str = Field(
+        default="",
+        description=(
+            "Разрешённые хосты для импорта прайс-листа (через запятую). "
+            "Если пусто — только https, без ограничения по хосту "
+            "(но localhost/private IP заблокированы)"
+        ),
+    )
+
     # Embeddings
 
     EMBEDDING_PROVIDER: str = Field(

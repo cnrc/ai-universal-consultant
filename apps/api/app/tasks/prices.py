@@ -5,7 +5,9 @@ Celery задачи для импорта прайс-листа из Excel/CSV.
 import csv
 import io
 import logging
+import ipaddress
 from typing import Optional
+from urllib.parse import urlparse
 from uuid import UUID
 
 import openpyxl  # type: ignore[import-untyped]
@@ -67,9 +69,39 @@ def parse_excel(content: bytes) -> list[dict]:
 
 
 def download_file(url: str) -> bytes:
-    response = requests.get(url, timeout=30)
+    parsed = urlparse(url)
+    if parsed.scheme not in ("https",):
+        raise ValueError("Only HTTPS URLs are allowed for import")
+    host = parsed.hostname or ""
+    if host in ("localhost", "127.0.0.1", "0.0.0.0", "::1"):
+        raise ValueError("Localhost URLs are not allowed for import")
+
+    allowed_hosts = settings.PRICING_IMPORT_ALLOWED_HOSTS
+    if allowed_hosts:
+        allowed = [h.strip() for h in allowed_hosts.split(",")]
+        if host not in allowed:
+            raise ValueError(f"Host '{host}' is not in the allowed hosts list")
+
+    try:
+        ip = ipaddress.ip_address(host)
+        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_unspecified:
+            raise ValueError(f"Private IP address not allowed: {host}")
+    except ValueError:
+        pass
+
+    max_size = settings.PRICING_IMPORT_MAX_FILE_SIZE
+    response = requests.get(url, stream=True, timeout=30)
     response.raise_for_status()
-    return response.content  # type: ignore[no-any-return]
+
+    content_length = response.headers.get("Content-Length")
+    if content_length and int(content_length) > max_size:
+        raise ValueError(f"File too large: {content_length} bytes (max {max_size})")
+
+    content = response.content
+    if len(content) > max_size:
+        raise ValueError(f"File too large: {len(content)} bytes (max {max_size})")
+
+    return content  # type: ignore[no-any-return]
 
 
 async def import_price_row(
