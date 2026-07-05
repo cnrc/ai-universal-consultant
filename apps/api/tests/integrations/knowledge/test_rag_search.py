@@ -1,4 +1,5 @@
 import uuid
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -128,3 +129,102 @@ class TestRagSearch:
 
             assert len(results) == 2
             assert results[0].content == target
+
+
+class TestIndexingAndSearchFlow:
+    async def test_index_document_then_search_finds_it(
+        self,
+        session_factory,
+    ):
+        async with session_factory() as session:
+            cid = await _create_tenant(session, "Index Flow Search")
+            doc = KnowledgeDocument(
+                customer_id=cid,
+                file_name="test.txt",
+                file_path="test.txt",
+                status="pending",
+            )
+            session.add(doc)
+            await session.flush()
+            await session.refresh(doc)
+            doc_id = doc.id
+            await session.commit()
+
+        mock_storage = MagicMock()
+        content = (
+            "Искусственные нейронные сети это математические модели, "
+            "вдохновлённые биологическими нейронными сетями."
+        )
+        mock_storage.get_bytes.return_value = content.encode("utf-8")
+
+        import app.tasks.indexer as indexer_module
+
+        with patch.object(
+            indexer_module, "get_storage_client", return_value=mock_storage
+        ):
+            with patch.object(indexer_module, "SessionLocal", session_factory):
+                await indexer_module._run_indexing(str(doc_id), str(cid))
+
+        async with session_factory() as session:
+            doc = await session.get(KnowledgeDocument, doc_id)
+            assert doc is not None
+            assert doc.status == "ready"
+
+        async with session_factory() as session:
+            svc = RagService(session, cid)
+            results = await svc.similarity_search(
+                "нейронные сети математические модели", top_k=5
+            )
+
+            assert len(results) >= 1
+            assert "нейронные сети" in results[0].content
+
+    async def test_indexed_document_visible_only_to_own_tenant(self, session_factory):
+        async with session_factory() as session:
+            tenant_a = await _create_tenant(session, "Index Flow Tenant A")
+            tenant_b = await _create_tenant(session, "Index Flow Tenant B")
+
+            doc_a = KnowledgeDocument(
+                customer_id=tenant_a,
+                file_name="a.txt",
+                file_path="a.txt",
+                status="pending",
+            )
+            session.add(doc_a)
+            await session.flush()
+            await session.refresh(doc_a)
+            doc_a_id = doc_a.id
+
+            doc_b = KnowledgeDocument(
+                customer_id=tenant_b,
+                file_name="b.txt",
+                file_path="b.txt",
+                status="pending",
+            )
+            session.add(doc_b)
+            await session.flush()
+            await session.refresh(doc_b)
+            doc_b_id = doc_b.id
+            await session.commit()
+
+        mock_storage = MagicMock()
+        mock_storage.get_bytes.return_value = b"Confidential data for tenant"
+
+        import app.tasks.indexer as indexer_module
+
+        with patch.object(
+            indexer_module, "get_storage_client", return_value=mock_storage
+        ):
+            with patch.object(indexer_module, "SessionLocal", session_factory):
+                await indexer_module._run_indexing(str(doc_a_id), str(tenant_a))
+                await indexer_module._run_indexing(str(doc_b_id), str(tenant_b))
+
+        async with session_factory() as session:
+            svc_a = RagService(session, tenant_a)
+            results_a = await svc_a.similarity_search("confidential data", top_k=5)
+
+            for r in results_a:
+                assert r.customer_id == tenant_a
+
+            contents_a = [r.content for r in results_a]
+            assert "Confidential data for tenant" in contents_a
