@@ -1,14 +1,15 @@
-"""
-API endpoints для работы с ценами и импортом прайс-листа.
-"""
-
 from uuid import UUID
 
 from celery.result import AsyncResult
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.dependencies import get_current_customer_id, get_db
+from app.api.dependencies import (
+    get_current_customer_id,
+    get_db,
+    require_manager_or_admin,
+)
+from app.models.phase2 import User
 from app.repositories.pricing import (
     PriceItemRepository,
     ProductRepository,
@@ -38,8 +39,8 @@ async def create_price(
     price: PriceItemCreate,
     customer_id: UUID = Depends(get_current_customer_id),
     db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_manager_or_admin),
 ) -> PriceItemResponse:
-    """Создать ценовую позицию для товара или услуги."""
     if not price.product_id and not price.service_id:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -105,10 +106,113 @@ async def list_prices(
     customer_id: UUID = Depends(get_current_customer_id),
     db: AsyncSession = Depends(get_db),
 ) -> list[PriceItemResponse]:
-    """Получить список цен клиента."""
     repo = PriceItemRepository(db)
     prices = await repo.list_by_customer(customer_id, skip=skip, limit=limit)
     return [PriceItemResponse.model_validate(p) for p in prices]
+
+
+@router.post(
+    "/import",
+    response_model=PriceImportResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="Импортировать прайс-лист",
+)
+async def import_price_list(
+    request: PriceImportRequest,
+    customer_id: UUID = Depends(get_current_customer_id),
+    _: User = Depends(require_manager_or_admin),
+) -> PriceImportResponse:
+    task = import_pricelist.delay(str(customer_id), request.file_url)
+
+    return PriceImportResponse(
+        task_id=task.id,
+        status="pending",
+    )
+
+
+@router.get(
+    "/import/{task_id}",
+    response_model=PriceImportStatus,
+    summary="Проверить статус импорта",
+)
+async def get_import_status(task_id: str) -> PriceImportStatus:
+    task_result = AsyncResult(task_id)
+
+    return PriceImportStatus(
+        task_id=task_id,
+        status=task_result.status,
+        result=task_result.result if task_result.ready() else None,
+        error=str(task_result.info) if task_result.failed() else None,
+    )
+
+
+@router.get(
+    "/lookup/pricelist",
+    summary="Получить полный прайс-лист",
+)
+async def get_full_pricelist(
+    customer_id: UUID = Depends(get_current_customer_id),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    service = PriceLookupService(db)
+    return await service.get_full_pricelist(customer_id)
+
+
+@router.get(
+    "/lookup/product/{sku}",
+    summary="Найти цену товара по артикулу",
+)
+async def lookup_product_price(
+    sku: str,
+    customer_id: UUID = Depends(get_current_customer_id),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    service = PriceLookupService(db)
+    result = await service.get_product_price(customer_id, sku)
+    if not result:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Product with SKU '{sku}' not found",
+        )
+    return result
+
+
+@router.get(
+    "/lookup/service/{name}",
+    summary="Найти цену услуги по названию",
+)
+async def lookup_service_price(
+    name: str,
+    customer_id: UUID = Depends(get_current_customer_id),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    service = PriceLookupService(db)
+    result = await service.get_service_price(customer_id, name)
+    if not result:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Service with name '{name}' not found",
+        )
+    return result
+
+
+@router.get(
+    "/lookup/search",
+    summary="Универсальный поиск цены",
+)
+async def search_price(
+    query: str = Query(..., description="SKU товара или название услуги"),
+    customer_id: UUID = Depends(get_current_customer_id),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    service = PriceLookupService(db)
+    result = await service.search_price(customer_id, query)
+    if not result:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Price not found for query: {query}",
+        )
+    return result
 
 
 @router.get(
@@ -121,7 +225,6 @@ async def get_price(
     customer_id: UUID = Depends(get_current_customer_id),
     db: AsyncSession = Depends(get_db),
 ) -> PriceItemResponse:
-    """Получить ценовую позицию по ID."""
     repo = PriceItemRepository(db)
     price = await repo.get_by_id(price_id, customer_id)
     if not price:
@@ -142,8 +245,8 @@ async def update_price(
     price_update: PriceItemUpdate,
     customer_id: UUID = Depends(get_current_customer_id),
     db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_manager_or_admin),
 ) -> PriceItemResponse:
-    """Обновить ценовую позицию."""
     repo = PriceItemRepository(db)
     existing = await repo.get_by_id(price_id, customer_id)
     if not existing:
@@ -169,8 +272,8 @@ async def delete_price(
     price_id: UUID,
     customer_id: UUID = Depends(get_current_customer_id),
     db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_manager_or_admin),
 ) -> None:
-    """Удалить ценовую позицию."""
     repo = PriceItemRepository(db)
     deleted = await repo.delete(price_id, customer_id)
     if not deleted:
@@ -178,128 +281,3 @@ async def delete_price(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Price not found",
         )
-
-
-@router.post(
-    "/import",
-    response_model=PriceImportResponse,
-    status_code=status.HTTP_202_ACCEPTED,
-    summary="Импортировать прайс-лист",
-)
-async def import_price_list(
-    request: PriceImportRequest,
-    customer_id: UUID = Depends(get_current_customer_id),
-) -> PriceImportResponse:
-    """
-    Импортировать прайс-лист из CSV или Excel файла.
-
-    Формат файла должен содержать колонки:
-    - type: "product" или "service"
-    - sku: артикул (обязательно для товара)
-    - name: название
-    - description: описание (опционально)
-    - category: категория (опционально)
-    - unit: единица измерения для товара (опционально)
-    - duration_minutes: длительность для услуги (опционально)
-    - price: цена
-    - currency: валюта (по умолчанию RUB)
-    """
-    task = import_pricelist.delay(str(customer_id), request.file_url)
-
-    return PriceImportResponse(
-        task_id=task.id,
-        status="pending",
-    )
-
-
-@router.get(
-    "/import/{task_id}",
-    response_model=PriceImportStatus,
-    summary="Проверить статус импорта",
-)
-async def get_import_status(task_id: str) -> PriceImportStatus:
-    """Получить статус задачи импорта."""
-    task_result = AsyncResult(task_id)
-
-    return PriceImportStatus(
-        task_id=task_id,
-        status=task_result.status,
-        result=task_result.result if task_result.ready() else None,
-        error=str(task_result.info) if task_result.failed() else None,
-    )
-
-
-@router.get(
-    "/lookup/pricelist",
-    summary="Получить полный прайс-лист",
-)
-async def get_full_pricelist(
-    customer_id: UUID = Depends(get_current_customer_id),
-    db: AsyncSession = Depends(get_db),
-) -> dict:
-    """Получить полный прайс-лист клиента с ценами."""
-    service = PriceLookupService(db)
-    return await service.get_full_pricelist(customer_id)
-
-
-@router.get(
-    "/lookup/product/{sku}",
-    summary="Найти цену товара по артикулу",
-)
-async def lookup_product_price(
-    sku: str,
-    customer_id: UUID = Depends(get_current_customer_id),
-    db: AsyncSession = Depends(get_db),
-) -> dict:
-    """Найти цену товара по артикулу."""
-    service = PriceLookupService(db)
-    result = await service.get_product_price(customer_id, sku)
-    if not result:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Product with SKU '{sku}' not found",
-        )
-    return result
-
-
-@router.get(
-    "/lookup/service/{name}",
-    summary="Найти цену услуги по названию",
-)
-async def lookup_service_price(
-    name: str,
-    customer_id: UUID = Depends(get_current_customer_id),
-    db: AsyncSession = Depends(get_db),
-) -> dict:
-    """Найти цену услуги по названию."""
-    service = PriceLookupService(db)
-    result = await service.get_service_price(customer_id, name)
-    if not result:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Service with name '{name}' not found",
-        )
-    return result
-
-
-@router.get(
-    "/lookup/search",
-    summary="Универсальный поиск цены",
-)
-async def search_price(
-    query: str = Query(..., description="SKU товара или название услуги"),
-    customer_id: UUID = Depends(get_current_customer_id),
-    db: AsyncSession = Depends(get_db),
-) -> dict:
-    """
-    Универсальный поиск цены для агента.
-    Ищет сначала по SKU товара, затем по названию услуги.
-    """
-    service = PriceLookupService(db)
-    result = await service.search_price(customer_id, query)
-    if not result:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Price not found for query: {query}",
-        )
-    return result
