@@ -77,7 +77,7 @@ class TestIndexerStatusHandling:
         mock_chunk_text.return_value = ["chunk1", "chunk2"]
 
         mock_adapter = MagicMock()
-        mock_adapter.embed.return_value = [[0.1] * 1536, [0.2] * 1536]
+        mock_adapter.embed = AsyncMock(return_value=[[0.1] * 1536, [0.2] * 1536])
         mock_create_adapter.return_value = mock_adapter
 
         asyncio.run(_run_indexing(document_id, customer_id))
@@ -181,7 +181,7 @@ class TestIndexerStatusHandling:
 
         mock_chunk_text.return_value = ["new_chunk1"]
         mock_adapter = MagicMock()
-        mock_adapter.embed.return_value = [[0.1] * 1536]
+        mock_adapter.embed = AsyncMock(return_value=[[0.1] * 1536])
         mock_create_adapter.return_value = mock_adapter
 
         asyncio.run(_run_indexing(document_id, customer_id))
