@@ -8,7 +8,12 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.dependencies import get_current_customer_id, get_db
+from app.api.dependencies import (
+    get_current_customer_id,
+    get_db,
+    require_manager_or_admin,
+)
+from app.models.phase2 import User
 from app.repositories.pricing import ServiceRepository
 from app.schemas.pricing import ServiceCreate, ServiceResponse, ServiceUpdate
 
@@ -25,6 +30,7 @@ async def create_service(
     service: ServiceCreate,
     customer_id: UUID = Depends(get_current_customer_id),
     db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_manager_or_admin),
 ) -> ServiceResponse:
     """Создать новую услугу в прайс-листе."""
     repo = ServiceRepository(db)
@@ -93,6 +99,7 @@ async def update_service(
     service_update: ServiceUpdate,
     customer_id: UUID = Depends(get_current_customer_id),
     db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_manager_or_admin),
 ) -> ServiceResponse:
     """Обновить услугу."""
     repo = ServiceRepository(db)
@@ -129,6 +136,7 @@ async def delete_service(
     service_id: UUID,
     customer_id: UUID = Depends(get_current_customer_id),
     db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_manager_or_admin),
 ) -> None:
     """Удалить услугу."""
     repo = ServiceRepository(db)

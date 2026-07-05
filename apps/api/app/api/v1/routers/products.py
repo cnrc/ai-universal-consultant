@@ -8,7 +8,12 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.dependencies import get_current_customer_id, get_db
+from app.api.dependencies import (
+    get_current_customer_id,
+    get_db,
+    require_manager_or_admin,
+)
+from app.models.phase2 import User
 from app.repositories.pricing import ProductRepository
 from app.schemas.pricing import ProductCreate, ProductResponse, ProductUpdate
 
@@ -25,6 +30,7 @@ async def create_product(
     product: ProductCreate,
     customer_id: UUID = Depends(get_current_customer_id),
     db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_manager_or_admin),
 ) -> ProductResponse:
     """Создать новый товар в прайс-листе."""
     repo = ProductRepository(db)
@@ -93,6 +99,7 @@ async def update_product(
     product_update: ProductUpdate,
     customer_id: UUID = Depends(get_current_customer_id),
     db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_manager_or_admin),
 ) -> ProductResponse:
     """Обновить товар."""
     repo = ProductRepository(db)
@@ -120,6 +127,7 @@ async def delete_product(
     product_id: UUID,
     customer_id: UUID = Depends(get_current_customer_id),
     db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_manager_or_admin),
 ) -> None:
     """Удалить товар."""
     repo = ProductRepository(db)
