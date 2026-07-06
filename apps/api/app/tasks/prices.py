@@ -6,6 +6,7 @@ import csv
 import io
 import logging
 import ipaddress
+import socket
 from typing import Optional
 from urllib.parse import urlparse
 from uuid import UUID
@@ -72,36 +73,51 @@ def download_file(url: str) -> bytes:
     parsed = urlparse(url)
     if parsed.scheme not in ("https",):
         raise ValueError("Only HTTPS URLs are allowed for import")
+
     host = parsed.hostname or ""
+    if not host:
+        raise ValueError("Invalid URL: no hostname")
+
     if host in ("localhost", "127.0.0.1", "0.0.0.0", "::1"):
         raise ValueError("Localhost URLs are not allowed for import")
 
     allowed_hosts = settings.PRICING_IMPORT_ALLOWED_HOSTS
-    if allowed_hosts:
-        allowed = [h.strip() for h in allowed_hosts.split(",")]
-        if host not in allowed:
-            raise ValueError(f"Host '{host}' is not in the allowed hosts list")
+    if not allowed_hosts:
+        raise ValueError(
+            "Import is disabled: PRICING_IMPORT_ALLOWED_HOSTS is not configured"
+        )
+    allowed = [h.strip() for h in allowed_hosts.split(",")]
+    if host not in allowed:
+        raise ValueError(f"Host '{host}' is not in the allowed hosts list")
 
     try:
-        ip = ipaddress.ip_address(host)
+        addrinfo = socket.getaddrinfo(host, 80)
+    except socket.gaierror:
+        raise ValueError(f"Could not resolve host: {host}")
+
+    for entry in addrinfo:
+        ip_str = entry[4][0]
+        ip = ipaddress.ip_address(ip_str)
         if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_unspecified:
-            raise ValueError(f"Private IP address not allowed: {host}")
-    except ValueError:
-        pass
+            raise ValueError(
+                f"Host {host} resolves to private/reserved address: {ip_str}"
+            )
 
     max_size = settings.PRICING_IMPORT_MAX_FILE_SIZE
     response = requests.get(url, stream=True, timeout=30)
     response.raise_for_status()
 
-    content_length = response.headers.get("Content-Length")
-    if content_length and int(content_length) > max_size:
-        raise ValueError(f"File too large: {content_length} bytes (max {max_size})")
+    chunks = []
+    total = 0
+    for chunk in response.iter_content(chunk_size=65536):
+        total += len(chunk)
+        if total > max_size:
+            raise ValueError(
+                f"File too large: exceeded {max_size} bytes during streaming"
+            )
+        chunks.append(chunk)
 
-    content = response.content
-    if len(content) > max_size:
-        raise ValueError(f"File too large: {len(content)} bytes (max {max_size})")
-
-    return content  # type: ignore[no-any-return]
+    return b"".join(chunks)
 
 
 async def import_price_row(
