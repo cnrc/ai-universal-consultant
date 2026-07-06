@@ -47,7 +47,7 @@ class KnowledgeService:
             file_data.extend(chunk)
             if len(file_data) > self.max_file_size:
                 raise HTTPException(
-                    status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                    status_code=status.HTTP_413_CONTENT_TOO_LARGE,
                     detail="Файл слишком большой. Максимальный размер: 10 МБ.",
                 )
 

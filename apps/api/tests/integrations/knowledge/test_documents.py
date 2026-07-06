@@ -290,7 +290,7 @@ class TestKnowledgeBaseFlow:
             files=files,
             headers=tenant_a_headers,
         )
-        assert response.status_code == status.HTTP_413_REQUEST_ENTITY_TOO_LARGE
+        assert response.status_code == status.HTTP_413_CONTENT_TOO_LARGE
         assert "Файл слишком большой" in response.json()["detail"]
         mock_put.assert_not_called()
 

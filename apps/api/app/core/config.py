@@ -346,6 +346,11 @@ class Settings(BaseSettings):
         description="API-ключ для сервиса эмбеддингов",
     )
 
+    EMBEDDING_MAX_CONCURRENCY: int = Field(
+        default=5,
+        description="Максимум одновременных запросов к embedding API",
+    )
+
     @field_validator("EMBEDDING_PROVIDER", mode="after")
     @classmethod
     def validate_embedding_provider(cls, v: str, info) -> str:
@@ -356,6 +361,13 @@ class Settings(BaseSettings):
                 "Use a real embedding provider (e.g., openai)."
             )
         return v
+
+    # RAG
+
+    RAG_TOP_K: int = Field(
+        default=5,
+        description="Количество результатов по умолчанию для семантического поиска (top-k)",
+    )
 
     # Логирование
 
