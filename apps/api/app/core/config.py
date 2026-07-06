@@ -346,6 +346,11 @@ class Settings(BaseSettings):
         description="API-ключ для сервиса эмбеддингов",
     )
 
+    EMBEDDING_MAX_CONCURRENCY: int = Field(
+        default=5,
+        description="Максимум одновременных запросов к embedding API",
+    )
+
     @field_validator("EMBEDDING_PROVIDER", mode="after")
     @classmethod
     def validate_embedding_provider(cls, v: str, info) -> str:

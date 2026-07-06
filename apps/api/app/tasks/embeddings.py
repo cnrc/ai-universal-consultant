@@ -17,12 +17,20 @@ class EmbeddingAdapter(ABC):
 
 
 class EmbeddingAdapterImpl(EmbeddingAdapter):
+    def __init__(self) -> None:
+        self._semaphore = asyncio.Semaphore(settings.EMBEDDING_MAX_CONCURRENCY)
+
     async def embed(self, texts: list[str]) -> list[list[float]]:
-        tasks = [embed_text(t) for t in texts]
+        async def _limited(t: str) -> list[float]:
+            async with self._semaphore:
+                return await embed_text(t)
+
+        tasks = [_limited(t) for t in texts]
         return await asyncio.gather(*tasks)
 
     async def embed_one(self, text: str) -> list[float]:
-        return await embed_text(text)
+        async with self._semaphore:
+            return await embed_text(text)
 
 
 def create_embedding_adapter() -> EmbeddingAdapter:
