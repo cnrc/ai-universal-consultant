@@ -33,3 +33,17 @@ class AgentResponse(BaseModel):
     updated_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class AgentReplyRequest(BaseModel):
+    message: str
+    dialog_history: list[dict] = Field(default_factory=list)
+
+
+class AgentReplyResponse(BaseModel):
+    answer: str
+    used_chunks: list[dict] = Field(default_factory=list)
+    confidence: float = Field(ge=0.0, le=1.0)
+    intent: str = ""
+    need_escalation: bool = False
+    suggested_order_items: list[dict] = Field(default_factory=list)

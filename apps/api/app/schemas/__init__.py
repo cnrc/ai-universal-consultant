@@ -7,6 +7,8 @@ from app.schemas.agent import (
     AgentCreate,
     AgentUpdate,
     AgentResponse,
+    AgentReplyRequest,
+    AgentReplyResponse,
 )
 from app.schemas.prompt_template import (
     PromptTemplateCreate,
@@ -26,6 +28,8 @@ __all__ = [
     "AgentCreate",
     "AgentUpdate",
     "AgentResponse",
+    "AgentReplyRequest",
+    "AgentReplyResponse",
     "PromptTemplateCreate",
     "PromptTemplateUpdate",
     "PromptTemplateResponse",
