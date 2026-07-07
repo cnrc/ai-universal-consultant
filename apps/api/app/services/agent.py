@@ -10,7 +10,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.repositories.agent import AgentRepository
 from app.repositories.prompt_template import PromptTemplateRepository
 from app.repositories.llm_provider_config import LlmProviderConfigRepository
-from app.schemas.agent import AgentCreate, AgentUpdate, AgentReplyResponse, DialogMessage
+from app.schemas.agent import (
+    AgentCreate,
+    AgentUpdate,
+    AgentReplyResponse,
+    DialogMessage,
+)
 from app.models.phase2 import Agent
 from app.core.crypto import decrypt_value
 from app.integrations.llm import LLMProvider, LLMConfig, LLMMessage
@@ -62,12 +67,8 @@ def _extract_relevant_prices(
 
     if not matches:
         matches = [
-            {"type": "product", **p}
-            for p in (pricelist.get("products") or [])[:3]
-        ] + [
-            {"type": "service", **s}
-            for s in (pricelist.get("services") or [])[:2]
-        ]
+            {"type": "product", **p} for p in (pricelist.get("products") or [])[:3]
+        ] + [{"type": "service", **s} for s in (pricelist.get("services") or [])[:2]]
 
     return {"items": matches[:max_items]}
 
@@ -100,9 +101,7 @@ def _safe_parse_llm_response(raw: str) -> dict:
             else raw
         ),
         "intent": (
-            str(parsed["intent"])
-            if isinstance(parsed.get("intent"), str)
-            else "other"
+            str(parsed["intent"]) if isinstance(parsed.get("intent"), str) else "other"
         ),
         "need_escalation": bool(parsed.get("need_escalation", False)),
         "confidence": (
