@@ -379,6 +379,110 @@ class TestAgentReply:
         assert call_roles.count("user") == 2
         assert call_roles.count("assistant") == 1
 
+    async def test_reply_invalid_dialog_history_skipped(
+        self,
+        service: AgentService,
+        mock_agent,
+        mock_provider_config,
+        mock_prompt_template,
+        mock_chunks,
+    ):
+        history = [
+            {"role": "user", "content": "Привет"},
+            {"role": "invalid_role", "content": "should be skipped"},
+            {"role": "", "content": "also skipped"},
+            {"role": "assistant", "content": "Здравствуйте!"},
+        ]
+
+        with (
+            patch.object(service._repo, "get", return_value=mock_agent),
+            patch.object(
+                service._provider_repo, "get", return_value=mock_provider_config
+            ),
+            patch.object(
+                service._prompt_repo, "get", return_value=mock_prompt_template
+            ),
+            patch("app.services.agent.decrypt_value", return_value="sk-test-key"),
+            patch(
+                "app.services.agent.RagService.similarity_search",
+                return_value=mock_chunks,
+            ),
+            patch(
+                "app.services.agent.PriceLookupService.get_full_pricelist",
+                return_value={"products": [], "services": []},
+            ),
+            patch("app.services.agent._create_llm_provider") as mock_provider_factory,
+        ):
+            mock_llm = AsyncMock()
+            mock_llm.generate.return_value = (
+                '{"answer": "Привет!", '
+                '"intent": "greeting", '
+                '"need_escalation": false, '
+                '"confidence": 0.9, '
+                '"suggested_order_items": []}'
+            )
+            mock_provider_factory.return_value = mock_llm
+
+            await service.reply(
+                agent_id=mock_agent.id,
+                message="Как дела?",
+                dialog_history=history,
+            )
+
+        call_msg = mock_llm.generate.call_args[0][0]
+        call_roles = [m.role for m in call_msg]
+        assert call_roles.count("user") == 2
+        assert call_roles.count("assistant") == 1
+        assert call_roles.count("invalid_role") == 0
+
+    async def test_reply_json_edge_cases(
+        self,
+        service: AgentService,
+        mock_agent,
+        mock_provider_config,
+        mock_prompt_template,
+        mock_chunks,
+    ):
+        with (
+            patch.object(service._repo, "get", return_value=mock_agent),
+            patch.object(
+                service._provider_repo, "get", return_value=mock_provider_config
+            ),
+            patch.object(
+                service._prompt_repo, "get", return_value=mock_prompt_template
+            ),
+            patch("app.services.agent.decrypt_value", return_value="sk-test-key"),
+            patch(
+                "app.services.agent.RagService.similarity_search",
+                return_value=mock_chunks,
+            ),
+            patch(
+                "app.services.agent.PriceLookupService.get_full_pricelist",
+                return_value={"products": [], "services": []},
+            ),
+            patch("app.services.agent._create_llm_provider") as mock_provider_factory,
+        ):
+            mock_llm = AsyncMock()
+            mock_llm.generate.return_value = (
+                '{"answer": 123, '
+                '"intent": null, '
+                '"need_escalation": "maybe", '
+                '"confidence": 99.9, '
+                '"suggested_order_items": "not_a_list"}'
+            )
+            mock_provider_factory.return_value = mock_llm
+
+            result = await service.reply(
+                agent_id=mock_agent.id,
+                message="test",
+            )
+
+        assert result.answer == "123"
+        assert result.intent == "other"
+        assert result.need_escalation is True
+        assert result.confidence == 1.0
+        assert result.suggested_order_items == []
+
     async def test_reply_agent_not_found(
         self,
         service: AgentService,
@@ -392,6 +496,31 @@ class TestAgentReply:
                     message="test",
                 )
             assert exc_info.value.status_code == 404
+
+    async def test_reply_agent_disabled(
+        self,
+        service: AgentService,
+        mock_agent,
+    ):
+        disabled_agent = MagicMock(spec=Agent)
+        disabled_agent.id = mock_agent.id
+        disabled_agent.customer_id = mock_agent.customer_id
+        disabled_agent.name = mock_agent.name
+        disabled_agent.is_active = False
+        disabled_agent.tone_of_voice = mock_agent.tone_of_voice
+        disabled_agent.provider_config_id = mock_agent.provider_config_id
+        disabled_agent.prompt_template_id = mock_agent.prompt_template_id
+
+        with patch.object(service._repo, "get", return_value=disabled_agent):
+            from fastapi import HTTPException
+
+            with pytest.raises(HTTPException) as exc_info:
+                await service.reply(
+                    agent_id=mock_agent.id,
+                    message="test",
+                )
+            assert exc_info.value.status_code == 403
+            assert "disabled" in exc_info.value.detail.lower()
 
     async def test_reply_no_provider_configured(
         self,
