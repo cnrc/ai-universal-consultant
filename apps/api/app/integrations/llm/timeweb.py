@@ -7,7 +7,7 @@ from app.integrations.llm import LLMProvider, LLMConfig, LLMMessage
 
 logger = logging.getLogger(__name__)
 
-TIMEWEB_BASE_URL = "https://api.timeweb.cloud/llm/v1"
+TIMEWEB_BASE_URL = "https://api.timeweb.ai/v1"
 
 MAX_RETRIES = 3
 INITIAL_BACKOFF = 1.0
