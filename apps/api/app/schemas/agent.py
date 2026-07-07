@@ -2,7 +2,7 @@ from datetime import datetime
 from typing import Optional
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class AgentCreate(BaseModel):
@@ -40,10 +40,32 @@ class AgentReplyRequest(BaseModel):
     dialog_history: list[dict] = Field(default_factory=list)
 
 
+class DialogMessage(BaseModel):
+    role: str = Field(pattern=r"^(system|user|assistant)$")
+    content: str = Field(max_length=4096)
+
+    @field_validator("role")
+    @classmethod
+    def validate_role(cls, v: str) -> str:
+        allowed = {"system", "user", "assistant"}
+        if v not in allowed:
+            raise ValueError(f"role must be one of {allowed}")
+        return v
+
+
 class AgentReplyResponse(BaseModel):
     answer: str
     used_chunks: list[dict] = Field(default_factory=list)
-    confidence: float = Field(ge=0.0, le=1.0)
+    confidence: float = Field(default=0.5)
     intent: str = ""
     need_escalation: bool = False
     suggested_order_items: list[dict] = Field(default_factory=list)
+
+    @field_validator("confidence", mode="before")
+    @classmethod
+    def clamp_confidence(cls, v: object) -> float:
+        try:
+            val = float(v)  # type: ignore[arg-type]
+        except (TypeError, ValueError):
+            return 0.5
+        return max(0.0, min(1.0, val))

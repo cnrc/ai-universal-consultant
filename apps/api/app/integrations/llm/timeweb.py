@@ -7,7 +7,7 @@ from app.integrations.llm import LLMProvider, LLMConfig, LLMMessage
 
 logger = logging.getLogger(__name__)
 
-TIMEWEB_BASE_URL = "https://api.timeweb.ai/v1"
+DEFAULT_BASE_URL = "https://api.timeweb.ai/v1"
 
 MAX_RETRIES = 3
 INITIAL_BACKOFF = 1.0
@@ -23,7 +23,7 @@ def _is_retryable(status_code: int | None) -> bool:
 class TimewebLLMProvider(LLMProvider):
     def __init__(self, config: LLMConfig) -> None:
         super().__init__(config)
-        self._base_url = (config.base_url or TIMEWEB_BASE_URL).rstrip("/")
+        self._base_url = (config.base_url or DEFAULT_BASE_URL).rstrip("/")
 
     async def generate(
         self,
