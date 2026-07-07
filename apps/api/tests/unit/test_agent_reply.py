@@ -62,7 +62,7 @@ def mock_provider_config(provider_config_id, customer_id) -> MagicMock:
     cfg.id = provider_config_id
     cfg.customer_id = customer_id
     cfg.provider_type = "timeweb"
-    cfg.model_name = "gpt-4o-mini"
+    cfg.model_name = "deepseek/deepseek-v4-flash"
     cfg.api_key_encrypted = b"v1:encrypted_key"
     cfg.settings = None
     return cfg
@@ -473,7 +473,7 @@ class TestAgentReply:
         mock_provider_config_with_url.id = mock_provider_config.id
         mock_provider_config_with_url.customer_id = mock_provider_config.customer_id
         mock_provider_config_with_url.provider_type = "timeweb"
-        mock_provider_config_with_url.model_name = "gpt-4o-mini"
+        mock_provider_config_with_url.model_name = "deepseek/deepseek-v4-flash"
         mock_provider_config_with_url.api_key_encrypted = b"v1:encrypted_key"
         mock_provider_config_with_url.settings = {
             "base_url": "https://custom.api.example.com/v1"
