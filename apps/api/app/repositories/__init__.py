@@ -5,6 +5,11 @@ from app.repositories.agent import AgentRepository
 from app.repositories.prompt_template import PromptTemplateRepository
 from app.repositories.llm_provider_config import LlmProviderConfigRepository
 from app.repositories.rag import RagRepository
+from app.repositories.chat import (
+    LeadRepository,
+    DialogRepository,
+    DialogMessageRepository,
+)
 
 __all__ = [
     "BaseRepository",
@@ -14,4 +19,7 @@ __all__ = [
     "PromptTemplateRepository",
     "LlmProviderConfigRepository",
     "RagRepository",
+    "LeadRepository",
+    "DialogRepository",
+    "DialogMessageRepository",
 ]
