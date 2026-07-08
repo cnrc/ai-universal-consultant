@@ -1,4 +1,7 @@
-from typing import Optional
+from __future__ import annotations
+
+import json
+from typing import Dict, List, Optional
 from uuid import UUID
 
 from fastapi import HTTPException, status
@@ -7,8 +10,115 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.repositories.agent import AgentRepository
 from app.repositories.prompt_template import PromptTemplateRepository
 from app.repositories.llm_provider_config import LlmProviderConfigRepository
-from app.schemas.agent import AgentCreate, AgentUpdate
+from app.schemas.agent import (
+    AgentCreate,
+    AgentUpdate,
+    AgentReplyResponse,
+    DialogMessage,
+)
 from app.models.phase2 import Agent
+from app.core.crypto import decrypt_value
+from app.integrations.llm import LLMProvider, LLMConfig, LLMMessage
+from app.integrations.llm.timeweb import TimewebLLMProvider
+from app.services.knowledge.rag import RagService
+from app.services.pricing import PriceLookupService
+
+_MAX_HISTORY_MESSAGES = 20
+_MAX_PRICE_ITEMS = 15
+
+_REPLY_SYSTEM_PROMPT_SUFFIX = """
+Ты — ИИ-консультант. Отвечай полезно, точно и по делу.
+
+Ниже приведён контекст из базы знаний и прайс-лист.
+Используй их для ответа. Если информации недостаточно — не выдумывай.
+
+Верни ТОЛЬКО JSON-объект (без markdown-обёртки) с полями:
+  "answer": str — твой ответ пользователю,
+  "intent": str — классификация запроса (greeting, product_inquiry, pricing, support, escalation, other),
+  "need_escalation": bool — true если запрос требует подключения менеджера,
+  "confidence": float — уверенность в ответе от 0.0 до 1.0,
+  "suggested_order_items": list[{"sku_or_name": str, "quantity": int}] — что пользователь хочет заказать (пустой список если ничего).
+""".strip()
+
+
+def _create_llm_provider(provider_type: str, config: LLMConfig) -> LLMProvider:
+    if provider_type == "timeweb":
+        return TimewebLLMProvider(config)
+    raise ValueError(f"Unsupported LLM provider type: {provider_type}")
+
+
+def _extract_relevant_prices(
+    message: str,
+    pricelist: dict,
+    max_items: int = _MAX_PRICE_ITEMS,
+) -> dict:
+    keywords = message.lower().split()
+    matches: List[dict] = []
+
+    for item in pricelist.get("products", []):
+        text = f"{item.get('name', '')} {item.get('sku', '')} {item.get('category', '')}".lower()
+        if any(kw in text for kw in keywords):
+            matches.append({"type": "product", **item})
+
+    for item in pricelist.get("services", []):
+        text = f"{item.get('name', '')} {item.get('category', '')}".lower()
+        if any(kw in text for kw in keywords):
+            matches.append({"type": "service", **item})
+
+    if not matches:
+        matches = [
+            {"type": "product", **p} for p in (pricelist.get("products") or [])[:3]
+        ] + [{"type": "service", **s} for s in (pricelist.get("services") or [])[:2]]
+
+    return {"items": matches[:max_items]}
+
+
+def _safe_parse_llm_response(raw: str) -> dict:
+    try:
+        parsed = json.loads(raw)
+    except (json.JSONDecodeError, TypeError):
+        return {
+            "answer": raw,
+            "intent": "other",
+            "need_escalation": False,
+            "confidence": 0.5,
+            "suggested_order_items": [],
+        }
+
+    if not isinstance(parsed, dict):
+        return {
+            "answer": raw,
+            "intent": "other",
+            "need_escalation": False,
+            "confidence": 0.5,
+            "suggested_order_items": [],
+        }
+
+    return {
+        "answer": (
+            str(parsed.get("answer", raw))
+            if isinstance(parsed.get("answer"), (str, int, float))
+            else raw
+        ),
+        "intent": (
+            str(parsed["intent"]) if isinstance(parsed.get("intent"), str) else "other"
+        ),
+        "need_escalation": (
+            parsed["need_escalation"]
+            if isinstance(parsed.get("need_escalation"), bool)
+            else False
+        ),
+        "confidence": (
+            max(0.0, min(1.0, float(parsed["confidence"])))
+            if isinstance(parsed.get("confidence"), (int, float))
+            else 0.5
+        ),
+        "suggested_order_items": (
+            list(parsed["suggested_order_items"])
+            if isinstance(parsed.get("suggested_order_items"), list)
+            else []
+        ),
+    }
 
 
 class AgentService:
@@ -70,3 +180,114 @@ class AgentService:
         if result:
             await self._session.commit()
         return result
+
+    async def reply(
+        self,
+        agent_id: UUID,
+        message: str,
+        dialog_history: Optional[List[Dict]] = None,
+    ) -> AgentReplyResponse:
+        agent = await self._repo.get(agent_id)
+        if agent is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Agent not found",
+            )
+
+        if not agent.is_active:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Agent is disabled",
+            )
+
+        if agent.provider_config_id is None:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Agent has no LLM provider configured",
+            )
+
+        provider_config = await self._provider_repo.get(agent.provider_config_id)
+        if provider_config is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="LLM provider config not found",
+            )
+
+        prompt_template = None
+        if agent.prompt_template_id is not None:
+            prompt_template = await self._prompt_repo.get(agent.prompt_template_id)
+
+        api_key = decrypt_value(provider_config.api_key_encrypted)
+
+        rag_service = RagService(self._session, self._customer_id)
+        pricing_service = PriceLookupService(self._session)
+
+        chunks = await rag_service.similarity_search(message)
+        pricelist = await pricing_service.get_full_pricelist(self._customer_id)
+        relevant_prices = _extract_relevant_prices(message, pricelist)
+
+        system_parts = []
+        if prompt_template is not None:
+            system_parts.append(prompt_template.template_text)
+        if agent.tone_of_voice:
+            system_parts.append(f"Тон общения: {agent.tone_of_voice}.")
+
+        if chunks:
+            context_lines = []
+            for i, c in enumerate(chunks, 1):
+                context_lines.append(f"[Чанк {i}] {c.content}")
+            system_parts.append(
+                "Контекст из базы знаний:\n" + "\n\n".join(context_lines)
+            )
+
+        if relevant_prices.get("items"):
+            system_parts.append(
+                "Прайс-лист (релевантные позиции):\n"
+                + json.dumps(relevant_prices, ensure_ascii=False, indent=2)
+            )
+
+        system_parts.append(_REPLY_SYSTEM_PROMPT_SUFFIX)
+
+        system_prompt = "\n\n".join(system_parts)
+
+        llm_config = LLMConfig(
+            api_key=api_key,
+            model=provider_config.model_name,
+            base_url=(
+                provider_config.settings.get("base_url")
+                if provider_config.settings
+                else None
+            ),
+        )
+        provider = _create_llm_provider(provider_config.provider_type, llm_config)
+
+        messages = [LLMMessage(role="system", content=system_prompt)]
+        if dialog_history:
+            for entry in dialog_history[: _MAX_HISTORY_MESSAGES - 1]:
+                try:
+                    dm = DialogMessage(**entry)
+                    messages.append(LLMMessage(role=dm.role, content=dm.content))
+                except Exception:
+                    pass
+        messages.append(LLMMessage(role="user", content=message))
+
+        raw_response = await provider.generate(messages)
+        parsed = _safe_parse_llm_response(raw_response)
+
+        used_chunks = [
+            {
+                "id": str(c.id),
+                "content": c.content,
+                "chunk_index": c.chunk_index,
+            }
+            for c in chunks
+        ]
+
+        return AgentReplyResponse(
+            answer=parsed["answer"],
+            used_chunks=used_chunks,
+            confidence=parsed["confidence"],
+            intent=parsed["intent"],
+            need_escalation=parsed["need_escalation"],
+            suggested_order_items=parsed["suggested_order_items"],
+        )
