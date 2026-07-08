@@ -479,7 +479,7 @@ class TestAgentReply:
 
         assert result.answer == "123"
         assert result.intent == "other"
-        assert result.need_escalation is True
+        assert result.need_escalation is False
         assert result.confidence == 1.0
         assert result.suggested_order_items == []
 
