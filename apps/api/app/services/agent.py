@@ -103,7 +103,11 @@ def _safe_parse_llm_response(raw: str) -> dict:
         "intent": (
             str(parsed["intent"]) if isinstance(parsed.get("intent"), str) else "other"
         ),
-        "need_escalation": bool(parsed.get("need_escalation", False)),
+        "need_escalation": (
+            parsed["need_escalation"]
+            if isinstance(parsed.get("need_escalation"), bool)
+            else False
+        ),
         "confidence": (
             max(0.0, min(1.0, float(parsed["confidence"])))
             if isinstance(parsed.get("confidence"), (int, float))
