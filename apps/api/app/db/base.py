@@ -64,3 +64,4 @@ class BaseModelNoUpdate(Base, _CreatedAtMixin):
 from app.models import foundation as _foundation_models  # noqa: F401, E402
 from app.models import phase2 as _phase2_models  # noqa: F401, E402
 from app.models import pricing as _pricing_models  # noqa: F401, E402
+from app.models import chat as _chat_models  # noqa: F401, E402
