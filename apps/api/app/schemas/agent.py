@@ -41,13 +41,13 @@ class AgentReplyRequest(BaseModel):
 
 
 class DialogMessage(BaseModel):
-    role: str = Field(pattern=r"^(system|user|assistant)$")
+    role: str = Field(pattern=r"^(user|assistant)$")
     content: str = Field(max_length=4096)
 
     @field_validator("role")
     @classmethod
     def validate_role(cls, v: str) -> str:
-        allowed = {"system", "user", "assistant"}
+        allowed = {"user", "assistant"}
         if v not in allowed:
             raise ValueError(f"role must be one of {allowed}")
         return v
