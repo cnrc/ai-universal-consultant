@@ -69,8 +69,10 @@ class DialogRepository(BaseTenantRepository[Dialog]):
         return list(result.scalars().all())
 
     async def count(self, **filters: Any) -> int:
-        stmt = select(func.count()).select_from(Dialog).where(
-            Dialog.customer_id == self.current_customer_id
+        stmt = (
+            select(func.count())
+            .select_from(Dialog)
+            .where(Dialog.customer_id == self.current_customer_id)
         )
         if filters:
             stmt = stmt.where(*[getattr(Dialog, k) == v for k, v in filters.items()])

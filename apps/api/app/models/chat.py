@@ -14,7 +14,6 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import BaseModel, BaseModelNoUpdate
 
-
 _ALLOWED_ROLES = ("user", "assistant")
 
 
@@ -30,7 +29,9 @@ class Lead(BaseModelNoUpdate):
 
     __table_args__ = (
         UniqueConstraint(
-            "customer_id", "platform", "external_id",
+            "customer_id",
+            "platform",
+            "external_id",
             name="uq_lead_customer_platform_external_id",
         ),
         Index("ix_lead_customer_platform", "customer_id", "platform"),

@@ -59,7 +59,9 @@ def _create_lead() -> None:
         _ts("created_at"),
         sa.PrimaryKeyConstraint("id"),
         sa.UniqueConstraint(
-            "customer_id", "platform", "external_id",
+            "customer_id",
+            "platform",
+            "external_id",
             name="uq_lead_customer_platform_external_id",
         ),
     )
