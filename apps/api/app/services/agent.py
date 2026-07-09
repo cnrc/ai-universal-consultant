@@ -22,6 +22,7 @@ from app.integrations.llm import LLMProvider, LLMConfig, LLMMessage
 from app.integrations.llm.timeweb import TimewebLLMProvider
 from app.services.knowledge.rag import RagService
 from app.services.pricing import PriceLookupService
+from app.services.chat import ChatService
 
 _MAX_HISTORY_MESSAGES = 20
 _MAX_PRICE_ITEMS = 15
@@ -122,12 +123,18 @@ def _safe_parse_llm_response(raw: str) -> dict:
 
 
 class AgentService:
-    def __init__(self, session: AsyncSession, customer_id: UUID) -> None:
+    def __init__(
+        self,
+        session: AsyncSession,
+        customer_id: UUID,
+        chat_service: ChatService | None = None,
+    ) -> None:
         self._repo = AgentRepository(session, customer_id)
         self._prompt_repo = PromptTemplateRepository(session, customer_id)
         self._provider_repo = LlmProviderConfigRepository(session, customer_id)
         self._session = session
         self._customer_id = customer_id
+        self._chat = chat_service
 
     async def _validate_references(
         self,
@@ -291,3 +298,60 @@ class AgentService:
             need_escalation=parsed["need_escalation"],
             suggested_order_items=parsed["suggested_order_items"],
         )
+
+    async def reply_with_chat(
+        self,
+        agent_id: UUID,
+        message: str,
+        lead_external_id: str,
+        platform: str,
+        lead_name: str | None = None,
+    ) -> AgentReplyResponse:
+        if self._chat is None:
+            raise RuntimeError("ChatService not provided to AgentService")
+
+        lead = await self._chat.get_or_create_lead(
+            external_id=lead_external_id,
+            platform=platform,
+            name=lead_name,
+        )
+        dialog = await self._chat.get_or_create_active_dialog(
+            agent_id=agent_id,
+            lead_id=lead.id,
+            platform=platform,
+        )
+
+        dialog_history = await self._chat.get_dialog_history_dicts(dialog.id)
+
+        await self._chat.append_message(
+            dialog_id=dialog.id,
+            role="user",
+            content=message,
+        )
+
+        response = await self.reply(
+            agent_id=agent_id,
+            message=message,
+            dialog_history=dialog_history,
+        )
+
+        assistant_metadata = {
+            "confidence": response.confidence,
+            "intent": response.intent,
+            "need_escalation": response.need_escalation,
+            "suggested_order_items": response.suggested_order_items,
+            "used_chunks": response.used_chunks,
+        }
+        await self._chat.append_message(
+            dialog_id=dialog.id,
+            role="assistant",
+            content=response.answer,
+            message_metadata=assistant_metadata,
+        )
+
+        if response.need_escalation:
+            await self._chat.escalate_dialog(dialog.id)
+
+        await self._chat.commit()
+
+        return response
