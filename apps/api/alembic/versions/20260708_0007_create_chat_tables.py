@@ -59,7 +59,8 @@ def _create_lead() -> None:
         _ts("created_at"),
         sa.PrimaryKeyConstraint("id"),
         sa.UniqueConstraint(
-            "customer_id", "external_id", name="uq_lead_customer_external_id"
+            "customer_id", "platform", "external_id",
+            name="uq_lead_customer_platform_external_id",
         ),
     )
     op.create_index("ix_lead_customer_id", "lead", ["customer_id"])
@@ -110,6 +111,10 @@ def _create_dialog_message() -> None:
         sa.Column("message_metadata", JSONB, nullable=True),
         _ts("created_at"),
         sa.PrimaryKeyConstraint("id"),
+        sa.CheckConstraint(
+            "role IN ('user', 'assistant')",
+            name="ck_dialog_message_role",
+        ),
     )
     op.create_index("ix_dialog_message_customer_id", "dialog_message", ["customer_id"])
     op.create_index("ix_dialog_message_dialog_id", "dialog_message", ["dialog_id"])
