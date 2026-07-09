@@ -321,13 +321,13 @@ class AgentService:
             platform=platform,
         )
 
+        dialog_history = await self._chat.get_dialog_history_dicts(dialog.id)
+
         await self._chat.append_message(
             dialog_id=dialog.id,
             role="user",
             content=message,
         )
-
-        dialog_history = await self._chat.get_dialog_history_dicts(dialog.id)
 
         response = await self.reply(
             agent_id=agent_id,
@@ -349,9 +349,9 @@ class AgentService:
             message_metadata=assistant_metadata,
         )
 
-        await self._chat.commit()
-
         if response.need_escalation:
             await self._chat.escalate_dialog(dialog.id)
+
+        await self._chat.commit()
 
         return response
