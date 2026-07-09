@@ -89,5 +89,11 @@ async def get_dialog_messages(
     _: User = Depends(require_manager_or_admin),
 ) -> list[DialogMessageResponse]:
     service = ChatService(db, customer_id)
+    dialog = await service.get_dialog(dialog_id)
+    if dialog is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Dialog not found",
+        )
     messages = await service.get_dialog_messages(dialog_id)
     return [DialogMessageResponse.model_validate(m) for m in messages]
