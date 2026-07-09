@@ -2,6 +2,7 @@ from typing import Optional
 from uuid import UUID
 
 from sqlalchemy import (
+    CheckConstraint,
     ForeignKey,
     Index,
     String,
@@ -12,6 +13,9 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import BaseModel, BaseModelNoUpdate
+
+
+_ALLOWED_ROLES = ("user", "assistant")
 
 
 class Lead(BaseModelNoUpdate):
@@ -26,7 +30,8 @@ class Lead(BaseModelNoUpdate):
 
     __table_args__ = (
         UniqueConstraint(
-            "customer_id", "external_id", name="uq_lead_customer_external_id"
+            "customer_id", "platform", "external_id",
+            name="uq_lead_customer_platform_external_id",
         ),
         Index("ix_lead_customer_platform", "customer_id", "platform"),
     )
@@ -73,6 +78,10 @@ class DialogMessage(BaseModelNoUpdate):
     message_metadata: Mapped[Optional[dict]] = mapped_column(JSONB, nullable=True)
 
     __table_args__ = (
+        CheckConstraint(
+            "role IN ('user', 'assistant')",
+            name="ck_dialog_message_role",
+        ),
         Index(
             "ix_dialog_message_customer_dialog",
             "customer_id",

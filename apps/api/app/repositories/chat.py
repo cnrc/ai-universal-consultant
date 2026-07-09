@@ -1,7 +1,7 @@
 from typing import Any, Optional
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.repositories.tenant import BaseTenantRepository
@@ -12,9 +12,14 @@ class LeadRepository(BaseTenantRepository[Lead]):
     def __init__(self, session: AsyncSession, current_customer_id: UUID) -> None:
         super().__init__(session, current_customer_id, Lead)
 
-    async def get_by_external_id(self, external_id: str) -> Optional[Lead]:
+    async def get_by_external_id(
+        self, external_id: str, platform: str
+    ) -> Optional[Lead]:
         stmt = self._apply_tenant_filter(
-            select(Lead).where(Lead.external_id == external_id)
+            select(Lead).where(
+                Lead.external_id == external_id,
+                Lead.platform == platform,
+            )
         )
         result = await self._session.execute(stmt)
         return result.scalar_one_or_none()  # type: ignore[no-any-return]
@@ -64,11 +69,13 @@ class DialogRepository(BaseTenantRepository[Dialog]):
         return list(result.scalars().all())
 
     async def count(self, **filters: Any) -> int:
-        stmt = self._apply_tenant_filter(select(Dialog))
+        stmt = select(func.count()).select_from(Dialog).where(
+            Dialog.customer_id == self.current_customer_id
+        )
         if filters:
             stmt = stmt.where(*[getattr(Dialog, k) == v for k, v in filters.items()])
         result = await self._session.execute(stmt)
-        return len(result.scalars().all())
+        return result.scalar_one()
 
 
 class DialogMessageRepository(BaseTenantRepository[DialogMessage]):

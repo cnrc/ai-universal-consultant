@@ -8,7 +8,7 @@ from app.repositories.chat import (
     DialogRepository,
     DialogMessageRepository,
 )
-from app.models.chat import Lead, Dialog, DialogMessage
+from app.models.chat import Lead, Dialog, DialogMessage, _ALLOWED_ROLES
 
 
 class ChatService:
@@ -31,13 +31,15 @@ class ChatService:
         )
         return lead
 
-    async def get_lead_by_external_id(self, external_id: str) -> Optional[Lead]:
-        return await self._lead_repo.get_by_external_id(external_id)
+    async def get_lead_by_external_id(
+        self, external_id: str, platform: str
+    ) -> Optional[Lead]:
+        return await self._lead_repo.get_by_external_id(external_id, platform)
 
     async def get_or_create_lead(
         self, external_id: str, platform: str, name: Optional[str] = None
     ) -> Lead:
-        lead = await self._lead_repo.get_by_external_id(external_id)
+        lead = await self._lead_repo.get_by_external_id(external_id, platform)
         if lead is not None:
             return lead
         return await self._lead_repo.create(
@@ -91,6 +93,8 @@ class ChatService:
         content: str,
         message_metadata: Optional[dict] = None,
     ) -> DialogMessage:
+        if role not in _ALLOWED_ROLES:
+            raise ValueError(f"Invalid role: '{role}'. Must be one of {_ALLOWED_ROLES}")
         return await self._message_repo.create(
             {
                 "dialog_id": dialog_id,
