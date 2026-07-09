@@ -99,14 +99,14 @@ class TestChatService:
             name="Test",
         )
         with patch.object(service._lead_repo, "get_by_external_id", return_value=lead):
-            result = await service.get_lead_by_external_id("ext-001")
+            result = await service.get_lead_by_external_id("ext-001", "widget")
 
         assert result is not None
         assert result.id == lead.id
 
     async def test_get_lead_by_external_id_not_found(self, service: ChatService):
         with patch.object(service._lead_repo, "get_by_external_id", return_value=None):
-            result = await service.get_lead_by_external_id("nonexistent")
+            result = await service.get_lead_by_external_id("nonexistent", "telegram")
 
         assert result is None
 
@@ -121,7 +121,9 @@ class TestChatService:
             name="Existing",
         )
         with patch.object(
-            service._lead_repo, "get_by_external_id", return_value=existing
+            service._lead_repo,
+            "get_by_external_id",
+            return_value=existing,
         ):
             result = await service.get_or_create_lead(
                 external_id="ext-001",
@@ -141,7 +143,11 @@ class TestChatService:
             platform="telegram",
             name="New Lead",
         )
-        with patch.object(service._lead_repo, "get_by_external_id", return_value=None):
+        with patch.object(
+            service._lead_repo,
+            "get_by_external_id",
+            return_value=None,
+        ):
             with patch.object(service._lead_repo, "create", return_value=new_lead):
                 result = await service.get_or_create_lead(
                     external_id="ext-003",
@@ -266,6 +272,16 @@ class TestChatService:
         assert result.id == msg.id
         assert result.role == "user"
         assert result.content == "Hello"
+
+    async def test_append_message_invalid_role(
+        self, service: ChatService, dialog_id: UUID
+    ):
+        with pytest.raises(ValueError, match="Invalid role"):
+            await service.append_message(
+                dialog_id=dialog_id,
+                role="system",
+                content="should fail",
+            )
 
     async def test_append_message_with_metadata(
         self, service: ChatService, customer_id: UUID, dialog_id: UUID
@@ -511,6 +527,11 @@ class TestAgentReplyWithChat:
                     suggested_order_items=[],
                 ),
             ),
+            patch.object(
+                chat_service._dialog_repo,
+                "escalate_dialog",
+                wraps=chat_service._dialog_repo.escalate_dialog,
+            ),
         ):
             result = await agent_service.reply_with_chat(
                 agent_id=agent_id,
@@ -523,6 +544,7 @@ class TestAgentReplyWithChat:
         assert result.answer == "Hi there!"
         assert result.confidence == 0.95
         assert result.need_escalation is False
+        assert mock_session.commit.called
 
     async def test_reply_with_chat_escalation(
         self, mock_session, customer_id, agent_id
@@ -616,6 +638,7 @@ class TestAgentReplyWithChat:
             )
 
         assert result.need_escalation is True
+        assert mock_session.commit.called
 
     async def test_reply_with_chat_raises_without_chat_service(
         self, mock_session, customer_id, agent_id
