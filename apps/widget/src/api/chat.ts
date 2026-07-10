@@ -1,7 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { z } from 'zod'
 
-// 1. Zod-схемы для строгой валидации ответов от backend API
 export const MessageSchema = z.object({
   id: z.string().uuid(),
   role: z.enum(['user', 'assistant', 'system']),
@@ -11,15 +10,27 @@ export const MessageSchema = z.object({
 
 export const ChatInitSchema = z.object({
   dialog_id: z.string().uuid(),
+  status: z.enum(['active', 'escalated', 'closed']),
   history: z.array(MessageSchema),
 })
 
 export type Message = z.infer<typeof MessageSchema>
 
-// Базовый URL берется динамически из .env
-const BASE_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api/v1"
+const getBaseUrl = (): string => {
+  if (typeof window === 'undefined') return 'http://localhost:8000/api/v1'
 
-// 2. Вспомогательная функция для работы с localStorage (Visitor ID)
+  const scriptTag = document.currentScript || document.querySelector('script[data-api-url]')
+  const productionApiUrl = scriptTag?.getAttribute('data-api-url')
+
+  if (productionApiUrl) {
+    return productionApiUrl
+  }
+
+  return 'http://localhost:8000/api/v1'
+}
+
+const BASE_URL = getBaseUrl()
+
 export function getOrCreateVisitorId(): string {
   if (typeof window === 'undefined') return ''
   let id = localStorage.getItem('widget_visitor_id')
@@ -30,18 +41,16 @@ export function getOrCreateVisitorId(): string {
   return id
 }
 
-// 3. Базовый fetcher (теперь принимает apiKey аргументом)
 async function fetchWithAuth(endpoint: string, apiKey: string, options: RequestInit = {}) {
   const headers = {
     'Content-Type': 'application/json',
-    'X-Widget-API-Key': apiKey, // Динамически передаем API Key в заголовках
+    'X-Widget-API-Key': apiKey, 
     ...options.headers,
   }
 
   const response = await fetch(`${BASE_URL}${endpoint}`, { ...options, headers })
 
   if (response.status === 401 || response.status === 403) {
-    // Бэкенд выкинет 401/403, если не совпал хэш ключа или домен не в белом списке
     throw new Error('Невалидный API ключ или домен не добавлен в белый список.')
   }
   if (!response.ok) {
@@ -51,12 +60,10 @@ async function fetchWithAuth(endpoint: string, apiKey: string, options: RequestI
   return response.json()
 }
 
-// 4. TanStack Query Хуки
 export function useChatInit(apiKey: string) {
   const visitorId = getOrCreateVisitorId()
 
   return useQuery({
-    // Добавляем apiKey в queryKey, чтобы при смене ключа кэш сбрасывался
     queryKey: ['chat-init', visitorId, apiKey],
     queryFn: async () => {
       const data = await fetchWithAuth('/widget/chat/init', apiKey, {
@@ -68,8 +75,8 @@ export function useChatInit(apiKey: string) {
       })
       return ChatInitSchema.parse(data)
     },
-    enabled: !!visitorId && !!apiKey, // Запрос пойдет только когда есть и visitorId, и apiKey
-    staleTime: Infinity,  // Инициализируем сессию один раз за сессию приложения
+    enabled: !!visitorId && !!apiKey, 
+    staleTime: Infinity,  
   })
 }
 
@@ -90,17 +97,48 @@ export function useSendMessage(dialogId: string | undefined, apiKey: string) {
           content: text,
         }),
       })
-      return MessageSchema.parse(data) // Возвращает сохраненный ответ агента
+      return MessageSchema.parse(data) 
     },
-    // Декларативно обновляем кэш сообщений при успешном ответе бэкенда
+
+    onMutate: async (newText: string) => {
+      const queryKey = ['chat-init', visitorId, apiKey]
+      
+      await queryClient.cancelQueries({ queryKey })
+      
+      const previousChatData = queryClient.getQueryData(queryKey)
+
+      queryClient.setQueryData(queryKey, (oldData: any) => {
+        if (!oldData) return oldData
+        return {
+          ...oldData,
+          history: [
+            ...oldData.history,
+            { 
+              id: crypto.randomUUID(), 
+              role: 'user', 
+              content: newText 
+            }
+          ]
+        }
+      })
+
+      return { previousChatData }
+    },
+
     onSuccess: (botMessage) => {
       queryClient.setQueryData(['chat-init', visitorId, apiKey], (oldData: any) => {
         if (!oldData) return oldData
         return {
           ...oldData,
-          history: [...oldData.history, botMessage]
+          history: [...oldData.history, botMessage] 
         }
       })
+    },
+
+    onError: (_err, _newText, context) => {
+      if (context?.previousChatData) {
+        queryClient.setQueryData(['chat-init', visitorId, apiKey], context.previousChatData)
+      }
     }
   })
 }
