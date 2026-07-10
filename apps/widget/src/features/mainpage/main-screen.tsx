@@ -1,6 +1,7 @@
 'use client'
 
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
+import { useQueryClient } from '@tanstack/react-query' // ➕ Добавили для управления кэшем TanStack
 import { useChatInit, useSendMessage } from '@/api/chat'
 import { Button } from '@/shared/components/ui/button'
 import { ChatMessages } from './components/chat-messages'
@@ -11,10 +12,49 @@ interface MainScreenProps {
 }
 
 export function MainScreen({ apiKey }: MainScreenProps) {
+  const [isMounted, setIsMounted] = useState(false)
   const [isChatStarted, setIsChatStarted] = useState(false)
+  const [isDialogEscalated, setIsDialogEscalated] = useState(false)
+  const queryClient = useQueryClient()
+  
+  useEffect(() => {
+    setIsMounted(true)
+  }, [])
 
   const { data: chatData, isLoading: isInitLoading, error: initError, refetch: retryInit } = useChatInit(apiKey)
   const { mutate: sendMessage, isPending: isSendLoading, error: sendError } = useSendMessage(chatData?.dialog_id, apiKey)
+
+  useEffect(() => {
+    if (chatData && 'status' in chatData && chatData.status === 'escalated') {
+      setIsDialogEscalated(true)
+    }
+  }, [chatData])
+  const handleSendMessage = (text: string) => {
+    sendMessage(text, {
+      onSuccess: (botMessage: any) => {
+        const content = botMessage?.content || ''
+        if (content.includes("Переключаю вас на специалиста") || content.includes("подождите")) {
+          setIsDialogEscalated(true)
+          
+          if (typeof window !== 'undefined') {
+            const visitorId = localStorage.getItem('widget_visitor_id') || ''
+            queryClient.setQueryData(['chat-init', visitorId, apiKey], (oldData: any) => {
+              if (!oldData) return oldData
+              return { ...oldData, status: 'escalated' }
+            })
+          }
+        }
+      }
+    })
+  }
+
+  if (!isMounted) {
+    return (
+      <main className="flex-1 p-4 flex items-center justify-center">
+        <div className="animate-pulse text-xs text-muted-foreground">Инициализация...</div>
+      </main>
+    )
+  }
 
   if (initError) {
     return (
@@ -41,7 +81,7 @@ export function MainScreen({ apiKey }: MainScreenProps) {
 
   if (!isChatStarted) {
     return (
-      <main className="flex-1 p-4 min-h-[400px] flex items-center justify-center text-center">
+      <main className="flex-1 p-4 min-h-100 flex items-center justify-center text-center">
         <div className="space-y-4 w-full max-w-xs">
           <p className="text-muted-foreground text-sm">Добро пожаловать! Чем я могу вам помочь?</p>
           <Button onClick={() => setIsChatStarted(true)} className="w-full">Начать чат</Button>
@@ -51,16 +91,27 @@ export function MainScreen({ apiKey }: MainScreenProps) {
   }
 
   return (
-    <div className="flex flex-col flex-1 h-full bg-background overflow-hidden">
+    <div className="flex flex-col flex-1 h-full w-full bg-background overflow-hidden">
       <ChatMessages 
         history={chatData?.history || []} 
         isSendLoading={isSendLoading} 
         sendError={sendError} 
       />
-      <ChatInput 
-        onSend={sendMessage} 
-        disabled={isSendLoading} 
-      />
+      {isDialogEscalated ? (
+        <div className="p-4 border-t bg-amber-50/50 dark:bg-amber-950/10 text-center space-y-1 animate-fade-in">
+          <p className="text-xs font-medium text-amber-700 dark:text-amber-400">
+            ИИ-ассистент передал диалог оператору
+          </p>
+          <p className="text-[11px] text-muted-foreground animate-pulse">
+            Менеджер поддержки скоро подключится к чату...
+          </p>
+        </div>
+      ) : (
+        <ChatInput 
+          onSend={handleSendMessage} 
+          disabled={isSendLoading} 
+        />
+      )}
     </div>
   )
 }
