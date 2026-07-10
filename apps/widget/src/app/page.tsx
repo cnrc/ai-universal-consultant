@@ -1,16 +1,35 @@
 'use client'
 
+import { useState, useEffect } from 'react'
 import { MainScreen } from "@/features/mainpage/main-screen"
 import { Header } from "@/features/mainpage/components/header";
 
 export default function HomePage() {
-  // 1. Получаем ключ (сейчас из переменных окружения, в будущем — из БД/конфига)
-  const apiKey = process.env.NEXT_PUBLIC_WIDGET_API_KEY || "your-test-api-key-from-db";
+  const [apiKey, setApiKey] = useState<string | null>(null)
+
+  useEffect(() => {
+    const scriptTag = document.currentScript || document.querySelector('script[data-api-key]');
+    const productionKey = scriptTag?.getAttribute('data-api-key');
+
+    if (productionKey) {
+      setApiKey(productionKey);
+    } else {
+      // Хардкод (для локальных тестов) — если тега скрипта нет, берем наш валидный дев-ключ
+      setApiKey("wgt_live_a1b2c3d4e5f6g7h8_securetokenforwebwidget32bytes");
+    }
+  }, [])
+
+  if (!apiKey) {
+    return (
+      <div className="flex items-center justify-center h-full bg-background">
+        <div className="animate-pulse text-xs text-muted-foreground">Инициализация...</div>
+      </div>
+    );
+  }
 
   return (
-    <div className="flex flex-col h-full bg-background border-border border-2 overflow-hidden mx-2 my-4 max-w-200">
+    <div className="flex flex-col h-150 w-95 bg-background border-2 border-border rounded-2xl overflow-hidden shadow-2xl mx-auto my-8">
       <Header />
-      {/* 2. Пробрасываем ключ в основной экран фичи */}
       <MainScreen apiKey={apiKey} />
     </div>
   )
