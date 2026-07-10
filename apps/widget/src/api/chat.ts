@@ -15,6 +15,7 @@ export const ChatInitSchema = z.object({
 })
 
 export type Message = z.infer<typeof MessageSchema>
+export type ChatInitData = z.infer<typeof ChatInitSchema>
 
 const getBaseUrl = (): string => {
   if (typeof window === 'undefined') return 'http://localhost:8000/api/v1'
@@ -102,12 +103,9 @@ export function useSendMessage(dialogId: string | undefined, apiKey: string) {
 
     onMutate: async (newText: string) => {
       const queryKey = ['chat-init', visitorId, apiKey]
-      
       await queryClient.cancelQueries({ queryKey })
-      
-      const previousChatData = queryClient.getQueryData(queryKey)
-
-      queryClient.setQueryData(queryKey, (oldData: any) => {
+      const previousChatData = queryClient.getQueryData<ChatInitData>(queryKey)
+      queryClient.setQueryData<ChatInitData>(queryKey, (oldData) => {
         if (!oldData) return oldData
         return {
           ...oldData,
@@ -126,7 +124,7 @@ export function useSendMessage(dialogId: string | undefined, apiKey: string) {
     },
 
     onSuccess: (botMessage) => {
-      queryClient.setQueryData(['chat-init', visitorId, apiKey], (oldData: any) => {
+      queryClient.setQueryData<ChatInitData>(['chat-init', visitorId, apiKey], (oldData) => {
         if (!oldData) return oldData
         return {
           ...oldData,

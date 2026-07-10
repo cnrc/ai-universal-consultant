@@ -1,8 +1,8 @@
 'use client'
 
 import { useState, useEffect } from 'react'
-import { useQueryClient } from '@tanstack/react-query' // ➕ Добавили для управления кэшем TanStack
-import { useChatInit, useSendMessage } from '@/api/chat'
+import { useQueryClient } from '@tanstack/react-query' 
+import { useChatInit, useSendMessage, Message, ChatInitData } from '@/api/chat'
 import { Button } from '@/shared/components/ui/button'
 import { ChatMessages } from './components/chat-messages'
 import { ChatInput } from './components/chat-input'
@@ -31,14 +31,14 @@ export function MainScreen({ apiKey }: MainScreenProps) {
   }, [chatData])
   const handleSendMessage = (text: string) => {
     sendMessage(text, {
-      onSuccess: (botMessage: any) => {
+      onSuccess: (botMessage: Message) => {
         const content = botMessage?.content || ''
         if (content.includes("Переключаю вас на специалиста") || content.includes("подождите")) {
           setIsDialogEscalated(true)
           
           if (typeof window !== 'undefined') {
             const visitorId = localStorage.getItem('widget_visitor_id') || ''
-            queryClient.setQueryData(['chat-init', visitorId, apiKey], (oldData: any) => {
+            queryClient.setQueryData(['chat-init', visitorId, apiKey], (oldData: ChatInitData | undefined) => {
               if (!oldData) return oldData
               return { ...oldData, status: 'escalated' }
             })
@@ -107,10 +107,12 @@ export function MainScreen({ apiKey }: MainScreenProps) {
           </p>
         </div>
       ) : (
-        <ChatInput 
-          onSend={handleSendMessage} 
-          disabled={isSendLoading} 
-        />
+        <div className="p-4 border-t bg-background">
+          <ChatInput 
+            onSend={handleSendMessage} 
+            disabled={isSendLoading} 
+          />
+        </div>
       )}
     </div>
   )

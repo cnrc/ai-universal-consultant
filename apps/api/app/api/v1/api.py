@@ -20,7 +20,7 @@ from app.api.v1.routers import products
 from app.api.v1.routers import services
 from app.api.v1.routers import prices
 from app.api.v1.routers import dialogs
-from app.api.v1.routers import widget 
+from app.api.v1.routers import widget
 
 api_router = APIRouter()
 

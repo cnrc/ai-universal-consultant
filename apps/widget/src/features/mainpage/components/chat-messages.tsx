@@ -6,7 +6,7 @@ import { Message } from '@/api/chat'
 interface ChatMessagesProps {
   history: Message[]
   isSendLoading: boolean
-  sendError: any
+  sendError: Error | null
 }
 
 export function ChatMessages({ history, isSendLoading, sendError }: ChatMessagesProps) {
