@@ -17,7 +17,30 @@ export function ChatMessages({ history, isSendLoading, sendError }: ChatMessages
   }, [history, isSendLoading])
 
   return (
-    <div className="flex-1 p-4 overflow-y-auto space-y-4 flex flex-col bg-slate-50/30 dark:bg-zinc-950/10">
+    <div 
+      className="flex-1 p-4 overflow-y-auto space-y-4 flex flex-col bg-slate-50/30 dark:bg-zinc-950/10 custom-scrollbar-container"
+    >
+      {}
+      <style>{`
+        .custom-scrollbar-container::-webkit-scrollbar {
+          width: 5px; /* Очень тонкий, всего 5 пикселей */
+        }
+        .custom-scrollbar-container::-webkit-scrollbar-track {
+          background: transparent; 
+        }
+        .custom-scrollbar-container::-webkit-scrollbar-thumb {
+          background-color: rgba(156, 163, 175, 0.5); /* Полупрозрачный серый цвет (Тailwind gray-400) */
+          border-radius: 9999px; /* Идеально круглые края */
+        }
+        .custom-scrollbar-container::-webkit-scrollbar-thumb:hover {
+          background-color: rgba(156, 163, 175, 0.8);
+        }
+        .custom-scrollbar-container {
+          scrollbar-width: thin;
+          scrollbar-color: rgba(156, 163, 175, 0.5) transparent;
+        }
+      `}</style>
+
       {history.length === 0 && (
         <p className="text-center text-muted-foreground text-xs m-auto">
           История пуста. Напишите первое сообщение ассистенту.
@@ -30,7 +53,7 @@ export function ChatMessages({ history, isSendLoading, sendError }: ChatMessages
             msg.role === 'user' 
               ? 'bg-primary text-primary-foreground rounded-br-none' 
               : 'bg-muted text-foreground rounded-bl-none border'
-          }`}>
+          } wrap-break-word whitespace-pre-wrap`}>
             {msg.content}
           </div>
         </div>
