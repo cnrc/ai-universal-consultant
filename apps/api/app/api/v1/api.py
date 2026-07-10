@@ -20,6 +20,7 @@ from app.api.v1.routers import products
 from app.api.v1.routers import services
 from app.api.v1.routers import prices
 from app.api.v1.routers import dialogs
+from app.api.v1.routers import widget 
 
 api_router = APIRouter()
 
@@ -43,3 +44,4 @@ api_router.include_router(keys.router, prefix="/widget-access/keys")
 api_router.include_router(domains.router, prefix="/widget-access/domains")
 
 api_router.include_router(dialogs.router)
+api_router.include_router(widget.router)
