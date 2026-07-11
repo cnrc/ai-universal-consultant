@@ -2,22 +2,35 @@
 
 import { useState, useEffect } from 'react'
 import { MainScreen } from "@/features/mainpage/main-screen"
-import { Header } from "@/features/mainpage/components/header";
+import { Header } from "@/features/mainpage/components/header"
 
 export default function HomePage() {
   const [apiKey, setApiKey] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
     const scriptTag = document.currentScript || document.querySelector('script[data-api-key]');
     const productionKey = scriptTag?.getAttribute('data-api-key');
-
     if (productionKey) {
       setApiKey(productionKey);
-    } else {
-      // Хардкод (для локальных тестов) — если тега скрипта нет, берем наш валидный дев-ключ
-      setApiKey("wgt_live_a1b2c3d4e5f6g7h8_securetokenforwebwidget32bytes");
+      return;
     }
+    const devKey = process.env.NEXT_PUBLIC_WIDGET_API_KEY;
+    if (devKey) {
+      setApiKey(devKey);
+      return;
+    }
+    setError("Критическая ошибка конфигурации: Widget API Key не найден.");
   }, [])
+  if (error) {
+    return (
+      <div className="flex items-center justify-center h-full min-h-100 bg-destructive/5 p-4 text-center">
+        <div className="p-4 bg-background border border-destructive/20 rounded-xl shadow-sm">
+          <p className="text-xs font-semibold text-destructive">{error}</p>
+        </div>
+      </div>
+    );
+  }
 
   if (!apiKey) {
     return (
