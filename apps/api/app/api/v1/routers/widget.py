@@ -17,7 +17,9 @@ router = APIRouter(prefix="/widget", tags=["Widget Public API"])
 
 
 class WidgetInitIn(BaseModel):
-    visitor_id: str = Field(..., max_length=64, description="ID посетителя из localStorage виджета")
+    visitor_id: str = Field(
+        ..., max_length=64, description="ID посетителя из localStorage виджета"
+    )
 
 
 class WidgetMessageOut(BaseModel):
@@ -36,10 +38,10 @@ class WidgetMessageIn(BaseModel):
     dialog_id: UUID
     visitor_id: str = Field(..., max_length=64)
     content: str = Field(
-        ..., 
-        min_length=1, 
-        max_length=2000, 
-        description="Текст сообщения пользователя (до 2000 символов)"
+        ...,
+        min_length=1,
+        max_length=2000,
+        description="Текст сообщения пользователя (до 2000 символов)",
     )
 
 
@@ -147,14 +149,16 @@ async def handle_message(
 
     except (RuntimeError, ValueError, AttributeError) as integration_err:
         logger.warning(f"Ошибка внешнего ИИ-провайдера: {str(integration_err)}")
-        reply_text = "Извините, возникли временные трудности при связи с ИИ-провайдером."
+        reply_text = (
+            "Извините, возникли временные трудности при связи с ИИ-провайдером."
+        )
         is_escalated = False
-        
-    except Exception as server_err:
+
+    except Exception:
         logger.exception("Критическая ошибка бэкенда во время генерации ответа")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Внутренняя ошибка сервера при обработке сообщения."
+            detail="Внутренняя ошибка сервера при обработке сообщения.",
         )
     if is_escalated:
         await chat_service.escalate_dialog(payload.dialog_id)
