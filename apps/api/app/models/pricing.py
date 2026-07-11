@@ -77,10 +77,10 @@ class PriceItem(BaseModel):
         ForeignKey("customer_account.id"), nullable=False, index=True
     )
     product_id: Mapped[Optional[UUID]] = mapped_column(
-        ForeignKey("product.id", ondelete="CASCADE"), nullable=True, index=True
+        ForeignKey("product.id", ondelete="CASCADE"), nullable=True
     )
     service_id: Mapped[Optional[UUID]] = mapped_column(
-        ForeignKey("service.id", ondelete="CASCADE"), nullable=True, index=True
+        ForeignKey("service.id", ondelete="CASCADE"), nullable=True
     )
     price: Mapped[float] = mapped_column(Numeric(12, 2), nullable=False)
     currency: Mapped[str] = mapped_column(
