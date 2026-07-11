@@ -337,6 +337,10 @@ class Settings(BaseSettings):
         ),
     )
 
+    TELEGRAM_WEBHOOK_BASE_URL: str = Field(
+        default="", description="Базовый URL для установки webhook."
+    )
+
     # Embeddings
 
     EMBEDDING_PROVIDER: str = Field(
