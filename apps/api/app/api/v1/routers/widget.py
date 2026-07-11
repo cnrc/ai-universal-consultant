@@ -1,20 +1,23 @@
+import logging
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from uuid import UUID
 from pydantic import BaseModel, Field
-from typing import List, Literal, cast  # <-- Добавлен cast
+from typing import List, Literal, cast
 
 from app.db.session import SessionLocal
 from app.services.chat import ChatService
 from app.services.agent import AgentService
 from app.api.dependencies import get_widget_context, WidgetAuthContext
 
+# Настраиваем логгер для логирования непредвиденных ошибок бэкенда
+logger = logging.getLogger(__name__)
+
 router = APIRouter(prefix="/widget", tags=["Widget Public API"])
 
 
 class WidgetInitIn(BaseModel):
-    visitor_id: str = Field(..., description="ID посетителя из localStorage виджета")
-    platform: str = "web_widget"
+    visitor_id: str = Field(..., max_length=64, description="ID посетителя из localStorage виджета")
 
 
 class WidgetMessageOut(BaseModel):
@@ -31,8 +34,13 @@ class WidgetInitOut(BaseModel):
 
 class WidgetMessageIn(BaseModel):
     dialog_id: UUID
-    visitor_id: str
-    content: str
+    visitor_id: str = Field(..., max_length=64)
+    content: str = Field(
+        ..., 
+        min_length=1, 
+        max_length=2000, 
+        description="Текст сообщения пользователя (до 2000 символов)"
+    )
 
 
 async def get_db_session():
@@ -48,14 +56,17 @@ async def initialize_chat(
 ):
     service = ChatService(session, context.customer_id)
 
+    # Исправление: Строго хардкодим платформу как "web_widget", защищая лида от подмены
+    WIDGET_PLATFORM = "web_widget"
+
     lead = await service.get_or_create_lead(
         external_id=payload.visitor_id,
-        platform=payload.platform,
+        platform=WIDGET_PLATFORM,
         name=f"Visitor {payload.visitor_id[:8]}",
     )
 
     dialog = await service.get_or_create_active_dialog(
-        agent_id=context.agent_id, lead_id=lead.id, platform=payload.platform
+        agent_id=context.agent_id, lead_id=lead.id, platform=WIDGET_PLATFORM
     )
 
     messages = await service.get_dialog_messages(dialog.id)
@@ -88,42 +99,66 @@ async def handle_message(
         session, context.customer_id, chat_service=chat_service
     )
 
-    await chat_service.append_message(
-        dialog_id=payload.dialog_id, role="user", content=payload.content
-    )
-
     dialog = await chat_service.get_dialog(payload.dialog_id)
-    if dialog and dialog.status == "escalated":
+    if not dialog:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Диалог не найден.",
+        )
+
+    if dialog.agent_id != context.agent_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Доступ к чужому диалогу заблокирован.",
+        )
+
+    lead = await chat_service.get_lead(dialog.lead_id)
+    if not lead:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Посетитель для данного диалога не найден.",
+        )
+    if lead.external_id != payload.visitor_id or lead.platform != "web_widget":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Идентификатор или площадка посетителя не соответствуют владельцу диалога.",
+        )
+    if dialog.status == "escalated":
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Диалог переведен на оператора. Отправка сообщений заблокирована.",
         )
-
     history_dicts = await chat_service.get_dialog_history_dicts(
         payload.dialog_id, max_messages=20
     )
-
+    await chat_service.append_message(
+        dialog_id=payload.dialog_id, role="user", content=payload.content
+    )
     try:
         ai_response = await agent_service.reply(
             agent_id=context.agent_id,
             message=payload.content,
             dialog_history=history_dicts,
         )
-
         reply_text = getattr(
             ai_response, "answer", getattr(ai_response, "content", str(ai_response))
         )
         is_escalated = getattr(ai_response, "need_escalation", False)
 
-        if is_escalated:
-            await chat_service.escalate_dialog(payload.dialog_id)
-            reply_text = "Переключаю вас на специалиста поддержки. Пожалуйста, подождите, менеджер уже изучает ваш вопрос."
-
-    except Exception as e:
-        print(f"[AGENT SERVICE ERROR] Ошибка генерации: {str(e)}")
-        reply_text = (
-            "Извините, возникли временные трудности при связи с ИИ-провайдером."
+    except (RuntimeError, ValueError, AttributeError) as integration_err:
+        logger.warning(f"Ошибка внешнего ИИ-провайдера: {str(integration_err)}")
+        reply_text = "Извините, возникли временные трудности при связи с ИИ-провайдером."
+        is_escalated = False
+        
+    except Exception as server_err:
+        logger.exception("Критическая ошибка бэкенда во время генерации ответа")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Внутренняя ошибка сервера при обработке сообщения."
         )
+    if is_escalated:
+        await chat_service.escalate_dialog(payload.dialog_id)
+        reply_text = "Переключаю вас на специалиста поддержки. Пожалуйста, подождите, менеджер уже изучает ваш вопрос."
 
     bot_msg = await chat_service.append_message(
         dialog_id=payload.dialog_id, role="assistant", content=reply_text
