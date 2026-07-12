@@ -1,15 +1,19 @@
 import { dirname } from "path";
 import { fileURLToPath } from "url";
-import nextPlugin from "@next/eslint-plugin-next";
+import { FlatCompat } from "@eslint/eslintrc";
 import tsPlugin from "@typescript-eslint/eslint-plugin";
 import tsParser from "@typescript-eslint/parser";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
+const compat = new FlatCompat({
+  baseDirectory: __dirname,
+});
 
 const eslintConfig = [
   {
     ignores: [".next/**", "node_modules/**", "next-env.d.ts"],
   },
+  ...compat.extends("next/core-web-vitals"),
   {
     files: ["**/*.ts", "**/*.tsx"],
     languageOptions: {
@@ -17,25 +21,9 @@ const eslintConfig = [
     },
     plugins: {
       "@typescript-eslint": tsPlugin,
-      "@next/next": nextPlugin,
     },
     rules: {
       ...tsPlugin.configs.recommended.rules,
-      ...nextPlugin.flatConfig.coreWebVitals.rules,
-    },
-    settings: {
-      next: {
-        rootDir: __dirname,
-      },
-    },
-  },
-  {
-    files: ["**/*.js", "**/*.jsx", "**/*.mjs"],
-    plugins: {
-      "@next/next": nextPlugin,
-    },
-    rules: {
-      ...nextPlugin.flatConfig.coreWebVitals.rules,
     },
     settings: {
       next: {
