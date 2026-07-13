@@ -54,7 +54,11 @@ class TelegramClient:
             response = await self._client.post(webhook_url, json=payload)
             response.raise_for_status()
             return True
-        except httpx.HTTPStatusError:
+        except (httpx.RequestError, httpx.HTTPError):
+            logger.error(
+                "telegram_set_webhook_error",
+                url=url,
+            )
             return False
 
     async def close(self) -> None:
