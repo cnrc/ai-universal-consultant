@@ -2,8 +2,6 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from sqlalchemy import select
-
 from app.core.crypto import decrypt_value
 from app.core.logging import get_logger
 from app.integrations.telegram.client import TelegramClient
@@ -20,20 +18,17 @@ class TelegramService:
 
     async def handle_webhook(
         self,
-        bot_id: UUID,
+        bot_config: TelegramBotConfig,
         chat_id: int,
         text: str,
         from_id: int,
         from_name: str | None,
     ) -> None:
-        stmt = select(TelegramBotConfig).where(TelegramBotConfig.id == bot_id)
-        result = await self._session.execute(stmt)
-        bot_config = result.scalar_one_or_none()
-        if bot_config is None:
-            logger.error("telegram_bot_not_found", bot_id=str(bot_id))
-            return
         if not bot_config.is_active:
-            logger.warning("telegram_bot_disabled", bot_id=str(bot_id))
+            logger.warning(
+                "telegram_bot_disabled",
+                bot_id=str(bot_config.id),
+            )
             return
 
         customer_id = bot_config.customer_id
@@ -45,7 +40,7 @@ class TelegramService:
             self._session, customer_id, chat_service=chat_service
         )
 
-        lead_external_id = str(from_id)
+        lead_external_id = f"{from_id}:{chat_id}"
         lead_name = from_name or str(from_id)
         platform = "telegram"
 
@@ -60,7 +55,7 @@ class TelegramService:
         except Exception:
             logger.exception(
                 "telegram_reply_error",
-                bot_id=str(bot_id),
+                bot_id=str(bot_config.id),
                 chat_id=chat_id,
             )
             raise
@@ -74,7 +69,7 @@ class TelegramService:
             if not success:
                 logger.error(
                     "telegram_send_failed",
-                    bot_id=str(bot_id),
+                    bot_id=str(bot_config.id),
                     chat_id=chat_id,
                 )
         finally:
