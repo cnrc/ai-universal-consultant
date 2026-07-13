@@ -1,16 +1,24 @@
+import asyncio
 from unittest.mock import AsyncMock, patch
 from uuid import UUID
 
 import pytest
 from sqlalchemy import select
 
+from app.api.v1.routers.telegram import telegram_webhook
 from app.core.crypto import encrypt_value
 from app.models.phase2 import CustomerAccount
-from app.models.telegram import TelegramBotConfig
+from app.models.telegram import TelegramBotConfig, TelegramProcessedUpdate
 from app.repositories.base import BaseRepository
 from app.schemas.agent import AgentCreate, AgentReplyResponse
 from app.schemas.llm_provider_config import LlmProviderConfigCreate
 from app.schemas.prompt_template import PromptTemplateCreate
+from app.schemas.telegram import (
+    TelegramChat,
+    TelegramMessage,
+    TelegramUpdate,
+    TelegramUser,
+)
 from app.services.agent import AgentService
 from app.services.llm_provider_config import LlmProviderConfigService
 from app.services.prompt_template import PromptTemplateService
@@ -173,3 +181,84 @@ class TestTelegramWebhook:
                         from_id=22222,
                         from_name=None,
                     )
+
+
+class TestTelegramWebhookConcurrency:
+    """Тесты конкурентного доступа к telegram_webhook."""
+
+    async def test_concurrent_deduplication(self, session_factory):
+        """Два параллельных запроса с одинаковым update_id."""
+        async with session_factory() as session:
+            cid = await _create_tenant(session)
+            agent_id = await _create_agent(session, cid)
+            bot_id = await _create_bot_config(session, cid, agent_id)
+
+            result = await session.execute(
+                select(TelegramBotConfig).where(TelegramBotConfig.id == bot_id)
+            )
+            bot_config = result.scalar_one()
+
+            bot_config.webhook_secret_token = "test_secret"
+            await session.commit()
+
+        with (
+            patch(
+                "app.services.telegram.decrypt_value",
+                return_value="decrypted:token",
+            ),
+            patch("app.services.telegram.TelegramClient") as mock_tg_class,
+            patch.object(AgentService, "reply_with_chat") as mock_reply,
+        ):
+            mock_reply.return_value = AgentReplyResponse(
+                answer="Ответ",
+                used_chunks=[],
+                confidence=0.9,
+                intent="other",
+                need_escalation=False,
+                suggested_order_items=[],
+            )
+            mock_tg = AsyncMock()
+            mock_tg.send_message = AsyncMock(return_value=True)
+            mock_tg.close = AsyncMock()
+            mock_tg_class.return_value = mock_tg
+
+            user = TelegramUser(id=333, first_name="Concurrent")
+            chat = TelegramChat(id=444, type="private")
+            msg = TelegramMessage(
+                message_id=1,
+                **{"from": user},
+                chat=chat,
+                date=0,
+                text="concurrent test",
+            )
+            payload = TelegramUpdate(update_id=77777, message=msg)
+
+            async def call_webhook():
+                async with session_factory() as db:
+                    return await telegram_webhook(
+                        bot_id=bot_id,
+                        payload=payload,
+                        db=db,
+                        x_telegram_bot_api_secret_token="test_secret",
+                    )
+
+            results = await asyncio.gather(call_webhook(), call_webhook())
+
+            assert all(r.status == "ok" for r in results)
+            mock_reply.assert_called_once()
+            mock_tg.send_message.assert_called_once()
+
+        async with session_factory() as session:
+            dedup_rows = (
+                (
+                    await session.execute(
+                        select(TelegramProcessedUpdate).where(
+                            TelegramProcessedUpdate.bot_id == bot_id,
+                            TelegramProcessedUpdate.update_id == 77777,
+                        )
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            assert len(dedup_rows) == 1
