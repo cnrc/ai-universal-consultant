@@ -16,13 +16,11 @@ class TelegramClient:
         self,
         chat_id: int,
         text: str,
-        parse_mode: str = "Markdown",
     ) -> bool:
         url = f"{self._base_url}/sendMessage"
-        payload = {
+        payload: dict = {
             "chat_id": chat_id,
             "text": text,
-            "parse_mode": parse_mode,
         }
         try:
             response = await self._client.post(url, json=payload)
