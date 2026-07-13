@@ -4,9 +4,15 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Header, HTTPException
 from pydantic import BaseModel
 from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.dependencies import get_db
+from app.api.dependencies import (
+    get_current_customer_id,
+    get_db,
+    require_manager_or_admin,
+)
+from app.models.phase2 import User
 from app.core.config import settings
 from app.core.crypto import decrypt_value
 from app.integrations.telegram.client import TelegramClient
@@ -50,20 +56,14 @@ async def telegram_webhook(
     if bot_config is None:
         return TelegramWebhookResponse(status="ignored")
 
-    if (
-        bot_config.webhook_secret_token
-        and bot_config.webhook_secret_token != x_telegram_bot_api_secret_token
+    if bot_config.webhook_secret_token and not secrets.compare_digest(
+        bot_config.webhook_secret_token,
+        x_telegram_bot_api_secret_token or "",
     ):
         raise HTTPException(status_code=403)
 
-    existing = await db.execute(
-        select(TelegramProcessedUpdate).where(
-            TelegramProcessedUpdate.bot_id == bot_id,
-            TelegramProcessedUpdate.update_id == payload.update_id,
-        )
-    )
-    if existing.scalar_one_or_none() is not None:
-        return TelegramWebhookResponse(status="ok")
+    if not bot_config.is_active:
+        return TelegramWebhookResponse(status="ignored (bot disabled)")
 
     if payload.message is None:
         return TelegramWebhookResponse(status="ignored (no message)")
@@ -78,6 +78,18 @@ async def telegram_webhook(
     assert msg.text is not None
     assert msg.from_field is not None
 
+    stmt = (
+        pg_insert(TelegramProcessedUpdate)
+        .values(
+            bot_id=bot_id,
+            update_id=payload.update_id,
+        )
+        .on_conflict_do_nothing(index_elements=["bot_id", "update_id"])
+    )
+    result = await db.execute(stmt)
+    if result.rowcount == 0:
+        return TelegramWebhookResponse(status="ok")
+
     service = TelegramService(db)
     await service.handle_webhook(
         bot_config=bot_config,
@@ -87,7 +99,6 @@ async def telegram_webhook(
         from_name=msg.from_field.first_name,
     )
 
-    db.add(TelegramProcessedUpdate(bot_id=bot_id, update_id=payload.update_id))
     await db.commit()
 
     return TelegramWebhookResponse(status="ok")
@@ -100,10 +111,15 @@ async def telegram_webhook(
 )
 async def setup_telegram_webhook(
     bot_id: UUID,
+    customer_id: UUID = Depends(get_current_customer_id),
     db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_manager_or_admin),
 ) -> TelegramSetupResponse:
     result = await db.execute(
-        select(TelegramBotConfig).where(TelegramBotConfig.id == bot_id)
+        select(TelegramBotConfig).where(
+            TelegramBotConfig.id == bot_id,
+            TelegramBotConfig.customer_id == customer_id,
+        )
     )
     bot_config = result.scalar_one_or_none()
     if bot_config is None:
