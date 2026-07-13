@@ -94,6 +94,11 @@ class TestTelegramWebhook:
 
             bot_id = await _create_bot_config(session, cid, agent_id)
 
+            result = await session.execute(
+                select(TelegramBotConfig).where(TelegramBotConfig.id == bot_id)
+            )
+            bot_config = result.scalar_one()
+
             with (
                 patch(
                     "app.services.telegram.decrypt_value",
@@ -118,7 +123,7 @@ class TestTelegramWebhook:
 
                 service = TelegramService(session)
                 await service.handle_webhook(
-                    bot_id=bot_id,
+                    bot_config=bot_config,
                     chat_id=67890,
                     text="Привет",
                     from_id=67890,
@@ -132,7 +137,7 @@ class TestTelegramWebhook:
 
             leads = (await session.execute(select(Lead))).scalars().all()
             assert len(leads) == 1
-            assert leads[0].external_id == "67890"
+            assert leads[0].external_id == "67890:67890"
             assert leads[0].customer_id == cid
 
             dialogs = (await session.execute(select(Dialog))).scalars().all()
@@ -145,22 +150,16 @@ class TestTelegramWebhook:
             assert len(user_msgs) == 1
             assert "Привет" in user_msgs[0].content
 
-    async def test_webhook_bot_not_found(self, session_factory):
-        async with session_factory() as session:
-            service = TelegramService(session)
-            await service.handle_webhook(
-                bot_id=uuid4(),
-                chat_id=11111,
-                text="Hello?",
-                from_id=11111,
-                from_name=None,
-            )
-
     async def test_webhook_reply_error(self, session_factory):
         async with session_factory() as session:
             cid = await _create_tenant(session)
             agent_id = await _create_agent(session, cid)
             bot_id = await _create_bot_config(session, cid, agent_id)
+
+            result = await session.execute(
+                select(TelegramBotConfig).where(TelegramBotConfig.id == bot_id)
+            )
+            bot_config = result.scalar_one()
 
             with (
                 patch(
@@ -177,7 +176,7 @@ class TestTelegramWebhook:
                 service = TelegramService(session)
                 with pytest.raises(Exception):
                     await service.handle_webhook(
-                        bot_id=bot_id,
+                        bot_config=bot_config,
                         chat_id=22222,
                         text="Trigger error",
                         from_id=22222,

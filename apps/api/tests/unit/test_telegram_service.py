@@ -11,11 +11,6 @@ pytestmark = pytest.mark.unit
 
 
 @pytest.fixture
-def bot_id() -> UUID:
-    return uuid4()
-
-
-@pytest.fixture
 def customer_id() -> UUID:
     return uuid4()
 
@@ -26,9 +21,9 @@ def agent_id() -> UUID:
 
 
 @pytest.fixture
-def bot_config(customer_id: UUID, agent_id: UUID, bot_id: UUID) -> MagicMock:
+def bot_config(customer_id: UUID, agent_id: UUID) -> MagicMock:
     config = MagicMock(spec=TelegramBotConfig)
-    config.id = bot_id
+    config.id = uuid4()
     config.customer_id = customer_id
     config.agent_id = agent_id
     config.bot_token_encrypted = b"v1:encrypted_token"
@@ -51,10 +46,6 @@ class TestTelegramService:
         customer_id: UUID,
         agent_id: UUID,
     ):
-        scalar_mock = MagicMock()
-        scalar_mock.scalar_one_or_none = MagicMock(return_value=bot_config)
-        mock_session.execute.return_value = scalar_mock
-
         service = TelegramService(mock_session)
 
         with (
@@ -88,7 +79,7 @@ class TestTelegramService:
             mock_tg_client_class.return_value = mock_tg_client
 
             await service.handle_webhook(
-                bot_id=bot_config.id,
+                bot_config=bot_config,
                 chat_id=12345,
                 text="Привет!",
                 from_id=67890,
@@ -98,7 +89,7 @@ class TestTelegramService:
             mock_agent_service.reply_with_chat.assert_called_once_with(
                 agent_id=agent_id,
                 message="Привет!",
-                lead_external_id="67890",
+                lead_external_id="67890:12345",
                 platform="telegram",
                 lead_name="Test User",
             )
@@ -107,45 +98,18 @@ class TestTelegramService:
                 text="Привет! Чем могу помочь?",
             )
 
-    async def test_handle_webhook_bot_not_found(
-        self, mock_session: MagicMock, bot_id: UUID
-    ):
-        scalar_mock = MagicMock()
-        scalar_mock.scalar_one_or_none = MagicMock(return_value=None)
-        mock_session.execute.return_value = scalar_mock
-
-        service = TelegramService(mock_session)
-
-        with patch("app.services.telegram.logger") as mock_logger:
-            await service.handle_webhook(
-                bot_id=bot_id,
-                chat_id=12345,
-                text="Привет!",
-                from_id=67890,
-                from_name=None,
-            )
-
-            mock_logger.error.assert_called_once_with(
-                "telegram_bot_not_found",
-                bot_id=str(bot_id),
-            )
-
     async def test_handle_webhook_bot_disabled(
         self,
         mock_session: MagicMock,
         bot_config: MagicMock,
-        bot_id: UUID,
     ):
         bot_config.is_active = False
-        scalar_mock = MagicMock()
-        scalar_mock.scalar_one_or_none = MagicMock(return_value=bot_config)
-        mock_session.execute.return_value = scalar_mock
 
         service = TelegramService(mock_session)
 
         with patch("app.services.telegram.logger") as mock_logger:
             await service.handle_webhook(
-                bot_id=bot_id,
+                bot_config=bot_config,
                 chat_id=12345,
                 text="Привет!",
                 from_id=67890,
@@ -154,21 +118,16 @@ class TestTelegramService:
 
             mock_logger.warning.assert_called_once_with(
                 "telegram_bot_disabled",
-                bot_id=str(bot_id),
+                bot_id=str(bot_config.id),
             )
 
     async def test_handle_webhook_send_fails(
         self,
         mock_session: MagicMock,
         bot_config: MagicMock,
-        bot_id: UUID,
         customer_id: UUID,
         agent_id: UUID,
     ):
-        scalar_mock = MagicMock()
-        scalar_mock.scalar_one_or_none = MagicMock(return_value=bot_config)
-        mock_session.execute.return_value = scalar_mock
-
         service = TelegramService(mock_session)
 
         with (
@@ -201,7 +160,7 @@ class TestTelegramService:
             mock_tg_client_class.return_value = mock_tg_client
 
             await service.handle_webhook(
-                bot_id=bot_id,
+                bot_config=bot_config,
                 chat_id=12345,
                 text="Привет!",
                 from_id=67890,
@@ -210,6 +169,6 @@ class TestTelegramService:
 
             mock_logger.error.assert_any_call(
                 "telegram_send_failed",
-                bot_id=str(bot_id),
+                bot_id=str(bot_config.id),
                 chat_id=12345,
             )

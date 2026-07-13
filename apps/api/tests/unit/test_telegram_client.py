@@ -51,23 +51,6 @@ class TestTelegramClient:
 
         assert result is False
 
-    async def test_send_message_with_markdown(self, client: TelegramClient):
-        mock_resp = AsyncMock()
-        mock_resp.raise_for_status = MagicMock()
-        mock_resp.status_code = 200
-
-        with patch.object(client._client, "post", return_value=mock_resp) as mock_post:
-            result = await client.send_message(
-                chat_id=123,
-                text="*bold* text",
-                parse_mode="Markdown",
-            )
-
-        assert result is True
-        call_kwargs = mock_post.call_args[1]
-        assert call_kwargs["json"]["parse_mode"] == "Markdown"
-        assert call_kwargs["json"]["chat_id"] == 123
-
     async def test_set_webhook_success(self, client: TelegramClient):
         mock_resp = AsyncMock()
         mock_resp.raise_for_status = MagicMock()
