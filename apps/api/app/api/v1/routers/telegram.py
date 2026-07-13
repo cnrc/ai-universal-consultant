@@ -56,7 +56,7 @@ async def telegram_webhook(
     if bot_config is None:
         return TelegramWebhookResponse(status="ignored")
 
-    if bot_config.webhook_secret_token and not secrets.compare_digest(
+    if not bot_config.webhook_secret_token or not secrets.compare_digest(
         bot_config.webhook_secret_token,
         x_telegram_bot_api_secret_token or "",
     ):

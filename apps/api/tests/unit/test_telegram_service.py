@@ -194,6 +194,7 @@ class TestTelegramWebhookRouter:
         agent_id: UUID,
     ):
         """Два запроса с одинаковым update_id, агент и Telegram вызываются только один раз."""
+        bot_config.webhook_secret_token = "test_secret"
 
         user = TelegramUser(id=111, first_name="Test")
         chat = TelegramChat(id=222, type="private")
@@ -240,6 +241,7 @@ class TestTelegramWebhookRouter:
                 bot_id=bot_config.id,
                 payload=payload,
                 db=session1,
+                x_telegram_bot_api_secret_token="test_secret",
             )
             assert isinstance(result1, TelegramWebhookResponse)
             assert result1.status == "ok"
@@ -260,6 +262,7 @@ class TestTelegramWebhookRouter:
                 bot_id=bot_config.id,
                 payload=payload,
                 db=session2,
+                x_telegram_bot_api_secret_token="test_secret",
             )
             assert isinstance(result2, TelegramWebhookResponse)
             assert result2.status == "ok"
