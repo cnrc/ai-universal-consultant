@@ -1,7 +1,8 @@
 FROM node:24-alpine
 
 WORKDIR /app
-
+ARG NEXT_PUBLIC_WIDGET_API_KEY
+ENV NEXT_PUBLIC_WIDGET_API_KEY=$NEXT_PUBLIC_WIDGET_API_KEY
 COPY apps/widget/package.json ./package.json
 COPY apps/widget/package-lock.json ./package-lock.json
 
