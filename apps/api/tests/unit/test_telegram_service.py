@@ -3,8 +3,16 @@ from uuid import UUID, uuid4
 
 import pytest
 
+from app.api.v1.routers.telegram import telegram_webhook
 from app.models.telegram import TelegramBotConfig
 from app.schemas.agent import AgentReplyResponse
+from app.schemas.telegram import (
+    TelegramChat,
+    TelegramMessage,
+    TelegramUpdate,
+    TelegramUser,
+    TelegramWebhookResponse,
+)
 from app.services.telegram import TelegramService
 
 pytestmark = pytest.mark.unit
@@ -28,6 +36,7 @@ def bot_config(customer_id: UUID, agent_id: UUID) -> MagicMock:
     config.agent_id = agent_id
     config.bot_token_encrypted = b"v1:encrypted_token"
     config.is_active = True
+    config.webhook_secret_token = None
     return config
 
 
@@ -159,16 +168,100 @@ class TestTelegramService:
             mock_tg_client.close = AsyncMock()
             mock_tg_client_class.return_value = mock_tg_client
 
-            await service.handle_webhook(
-                bot_config=bot_config,
-                chat_id=12345,
-                text="Привет!",
-                from_id=67890,
-                from_name=None,
-            )
+            with pytest.raises(RuntimeError):
+                await service.handle_webhook(
+                    bot_config=bot_config,
+                    chat_id=12345,
+                    text="Привет!",
+                    from_id=67890,
+                    from_name=None,
+                )
 
             mock_logger.error.assert_any_call(
                 "telegram_send_failed",
                 bot_id=str(bot_config.id),
                 chat_id=12345,
             )
+
+
+class TestTelegramWebhookRouter:
+    """Тесты роутера telegram_webhook."""
+
+    async def test_webhook_deduplication(
+        self,
+        bot_config: MagicMock,
+        customer_id: UUID,
+        agent_id: UUID,
+    ):
+        """Два запроса с одинаковым update_id, агент и Telegram вызываются только один раз."""
+
+        user = TelegramUser(id=111, first_name="Test")
+        chat = TelegramChat(id=222, type="private")
+        msg = TelegramMessage(
+            message_id=1,
+            **{"from": user},
+            chat=chat,
+            date=0,
+            text="hello",
+        )
+
+        payload = TelegramUpdate(
+            update_id=99999,
+            message=msg,
+        )
+
+        async def bot_config_result():
+            r = MagicMock()
+            r.scalar_one_or_none.return_value = bot_config
+            return r
+
+        async def insert_result(rowcount: int):
+            r = MagicMock()
+            r.rowcount = rowcount
+            return r
+
+        mock_svc_instance = AsyncMock()
+
+        with (
+            patch(
+                "app.api.v1.routers.telegram.TelegramService",
+                return_value=mock_svc_instance,
+            ),
+        ):
+            session1 = AsyncMock()
+            session1.execute = AsyncMock(
+                side_effect=[
+                    await bot_config_result(),
+                    await insert_result(1),
+                ]
+            )
+
+            result1 = await telegram_webhook(
+                bot_id=bot_config.id,
+                payload=payload,
+                db=session1,
+            )
+            assert isinstance(result1, TelegramWebhookResponse)
+            assert result1.status == "ok"
+            mock_svc_instance.handle_webhook.assert_awaited_once()
+            session1.commit.assert_awaited_once()
+
+            mock_svc_instance.handle_webhook.reset_mock()
+
+            session2 = AsyncMock()
+            session2.execute = AsyncMock(
+                side_effect=[
+                    await bot_config_result(),
+                    await insert_result(0),
+                ]
+            )
+
+            result2 = await telegram_webhook(
+                bot_id=bot_config.id,
+                payload=payload,
+                db=session2,
+            )
+            assert isinstance(result2, TelegramWebhookResponse)
+            assert result2.status == "ok"
+            mock_svc_instance.handle_webhook.assert_not_awaited()
+            session2.commit.assert_not_awaited()

@@ -1,11 +1,10 @@
 from unittest.mock import AsyncMock, patch
-from uuid import UUID, uuid4
+from uuid import UUID
 
 import pytest
 from sqlalchemy import select
 
 from app.core.crypto import encrypt_value
-from app.models.chat import Lead, Dialog, DialogMessage
 from app.models.phase2 import CustomerAccount
 from app.models.telegram import TelegramBotConfig
 from app.repositories.base import BaseRepository
@@ -105,7 +104,7 @@ class TestTelegramWebhook:
                     return_value="decrypted:token",
                 ),
                 patch("app.services.telegram.TelegramClient") as mock_tg_class,
-                patch.object(AgentService, "reply") as mock_reply,
+                patch.object(AgentService, "reply_with_chat") as mock_reply,
             ):
                 mock_reply.return_value = AgentReplyResponse(
                     answer="Привет! Чем могу помочь?",
@@ -130,25 +129,17 @@ class TestTelegramWebhook:
                     from_name="Test User",
                 )
 
+                mock_reply.assert_called_once_with(
+                    agent_id=agent_id,
+                    message="Привет",
+                    lead_external_id="67890:67890",
+                    platform="telegram",
+                    lead_name="Test User",
+                )
                 mock_tg.send_message.assert_called_once_with(
                     chat_id=67890,
                     text="Привет! Чем могу помочь?",
                 )
-
-            leads = (await session.execute(select(Lead))).scalars().all()
-            assert len(leads) == 1
-            assert leads[0].external_id == "67890:67890"
-            assert leads[0].customer_id == cid
-
-            dialogs = (await session.execute(select(Dialog))).scalars().all()
-            assert len(dialogs) == 1
-            assert dialogs[0].platform == "telegram"
-
-            msgs = (await session.execute(select(DialogMessage))).scalars().all()
-            assert len(msgs) == 2
-            user_msgs = [m for m in msgs if m.role == "user"]
-            assert len(user_msgs) == 1
-            assert "Привет" in user_msgs[0].content
 
     async def test_webhook_reply_error(self, session_factory):
         async with session_factory() as session:
@@ -167,7 +158,7 @@ class TestTelegramWebhook:
                     return_value="decrypted:token",
                 ),
                 patch("app.services.telegram.TelegramClient") as mock_tg_class,
-                patch.object(AgentService, "reply") as mock_reply,
+                patch.object(AgentService, "reply_with_chat") as mock_reply,
             ):
                 mock_reply.side_effect = Exception("LLM provider unavailable")
 
