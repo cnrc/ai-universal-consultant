@@ -1,5 +1,3 @@
-from uuid import UUID
-
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.crypto import decrypt_value
@@ -71,6 +69,10 @@ class TelegramService:
                     "telegram_send_failed",
                     bot_id=str(bot_config.id),
                     chat_id=chat_id,
+                )
+                raise RuntimeError(
+                    f"Telegram send_message failed for bot {bot_config.id}, "
+                    f"chat {chat_id}"
                 )
         finally:
             await client.close()
