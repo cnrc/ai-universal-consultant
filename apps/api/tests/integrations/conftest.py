@@ -55,6 +55,11 @@ async def _integration_cleanup(
     """Очистка всех тестовых таблиц перед каждым тестом."""
     async with integration_session_factory() as session:
         tables = (
+            "telegram_processed_update",
+            "telegram_bot_config",
+            "dialog_message",
+            "dialog",
+            "lead",
             "price_item",
             "product",
             "service",

@@ -177,6 +177,7 @@ class Settings(BaseSettings):
             "app.tasks.prices",
             "app.tasks.analytics",
             "app.tasks.retry",
+            "app.tasks.cleanup",
         ],
         description="Список модулей с задачами Celery для автоимпорта",
     )
@@ -337,6 +338,14 @@ class Settings(BaseSettings):
         ),
     )
 
+    TELEGRAM_WEBHOOK_BASE_URL: str = Field(
+        default="", description="Базовый URL для установки webhook."
+    )
+
+    TELEGRAM_PROCESSED_UPDATE_TTL_DAYS: int = Field(
+        default=30, description="Дней хранить записи telegram_processed_update."
+    )
+
     # Embeddings
 
     EMBEDDING_PROVIDER: str = Field(
@@ -474,9 +483,16 @@ class Settings(BaseSettings):
             "include": self.CELERY_INCLUDE_MODULES,
             "task_default_queue": "default",
             "task_queues": None,
+            "beat_schedule": {
+                "cleanup_telegram_processed_updates": {
+                    "task": "tasks.cleanup_telegram_processed_updates",
+                    "schedule": 86400,
+                },
+            },
             "task_routes": {
                 "tasks.health_check": {"queue": "default"},
                 "tasks.index_knowledge_document": {"queue": "default"},
+                "tasks.cleanup_telegram_processed_updates": {"queue": "default"},
             },
         }
 
