@@ -200,17 +200,19 @@ class OrderService:
         """Получить заказ с позициями."""
         return await self._order_repo.get_with_items(order_id)
 
-    async def list_orders_by_status(
+    async def list_orders(
         self,
-        status: str,
+        status: Optional[str] = None,
         skip: int = 0,
         limit: int = 100,
     ) -> List[PreliminaryOrder]:
-        """Список заказов по статусу."""
-        return await self._order_repo.list_by_status(status, skip, limit)
+        """Список заказов."""
+        if status:
+            return await self._order_repo.list_by_status(status, skip, limit)
+        return await self._order_repo.list_all(skip, limit)
 
-    async def count_orders_by_status(self, status: str) -> int:
-        """Подсчитать заказы по статусу."""
+    async def count_orders(self, status: Optional[str] = None) -> int:
+        """Подсчитать заказы."""
         return await self._order_repo.count(status=status)
 
     async def confirm_order(

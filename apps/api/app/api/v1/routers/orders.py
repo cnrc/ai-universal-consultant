@@ -48,12 +48,8 @@ async def list_orders(
     _: User = Depends(require_manager_or_admin),
 ) -> PreliminaryOrderListResponse:
     service = OrderService(db, customer_id)
-    if status:
-        orders = await service.list_orders_by_status(status, skip, limit)
-        total = await service.count_orders_by_status(status)
-    else:
-        orders = []
-        total = 0
+    orders = await service.list_orders(status, skip, limit)
+    total = await service.count_orders(status)
     return PreliminaryOrderListResponse(
         orders=[PreliminaryOrderResponse.model_validate(o) for o in orders],
         total=total,
@@ -127,12 +123,8 @@ async def list_escalations(
     _: User = Depends(require_manager_or_admin),
 ) -> EscalationEventListResponse:
     service = EscalationService(db, customer_id)
-    if status:
-        escalations = await service.list_escalations_by_status(status, skip, limit)
-        total = await service.count_escalations_by_status(status)
-    else:
-        escalations = []
-        total = 0
+    escalations = await service.list_escalations(status, skip, limit)
+    total = await service.count_escalations(status)
     return EscalationEventListResponse(
         escalations=[EscalationEventResponse.model_validate(e) for e in escalations],
         total=total,

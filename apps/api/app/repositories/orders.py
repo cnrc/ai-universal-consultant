@@ -24,17 +24,34 @@ class PreliminaryOrderRepository(BaseTenantRepository[PreliminaryOrder]):
     def __init__(self, session: AsyncSession, customer_id: UUID) -> None:
         super().__init__(session, customer_id, PreliminaryOrder)
 
-    async def count(self, status: str) -> int:
+    async def count(self, status: Optional[str] = None) -> int:
         stmt = (
             select(func.count())
             .select_from(PreliminaryOrder)
             .where(
                 PreliminaryOrder.customer_id == self.current_customer_id,
-                PreliminaryOrder.status == status,
             )
         )
+        if status:
+            stmt = stmt.where(PreliminaryOrder.status == status)
         result = await self._session.execute(stmt)
         return result.scalar_one()
+
+    async def list_all(
+        self,
+        skip: int = 0,
+        limit: int = 100,
+    ) -> List[PreliminaryOrder]:
+        stmt = (
+            select(PreliminaryOrder)
+            .options(selectinload(PreliminaryOrder.items))
+            .where(PreliminaryOrder.customer_id == self.current_customer_id)
+            .order_by(PreliminaryOrder.created_at.desc())
+            .offset(skip)
+            .limit(limit)
+        )
+        result = await self._session.execute(stmt)
+        return list(result.scalars().all())
 
     async def get_with_items(self, order_id: UUID) -> Optional[PreliminaryOrder]:
         stmt = (
@@ -128,17 +145,33 @@ class EscalationEventRepository(BaseTenantRepository[EscalationEvent]):
     def __init__(self, session: AsyncSession, customer_id: UUID) -> None:
         super().__init__(session, customer_id, EscalationEvent)
 
-    async def count_by_status(self, status: str) -> int:
+    async def count_by_status(self, status: Optional[str] = None) -> int:
         stmt = (
             select(func.count())
             .select_from(EscalationEvent)
             .where(
                 EscalationEvent.customer_id == self.current_customer_id,
-                EscalationEvent.status == status,
             )
         )
+        if status:
+            stmt = stmt.where(EscalationEvent.status == status)
         result = await self._session.execute(stmt)
         return result.scalar_one()
+
+    async def list_all(
+        self,
+        skip: int = 0,
+        limit: int = 100,
+    ) -> List[EscalationEvent]:
+        stmt = (
+            select(EscalationEvent)
+            .where(EscalationEvent.customer_id == self.current_customer_id)
+            .order_by(EscalationEvent.created_at.desc())
+            .offset(skip)
+            .limit(limit)
+        )
+        result = await self._session.execute(stmt)
+        return list(result.scalars().all())
 
     async def get_by_dialog(self, dialog_id: UUID) -> Optional[EscalationEvent]:
         """Получить последнее событие эскалации для диалога."""
