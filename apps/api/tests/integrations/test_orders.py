@@ -12,6 +12,7 @@ from app.repositories.orders import (
     PreliminaryOrderRepository,
     EscalationEventRepository,
     NotificationTargetRepository,
+    NotificationLogRepository,
 )
 from app.services.orders import OrderService
 from app.services.escalation import EscalationService
@@ -196,7 +197,28 @@ class TestOrderService:
                 )
 
             service = OrderService(session, customer.id)
-            orders = await service.list_orders_by_status("draft")
+            orders = await service.list_orders("draft")
+            assert len(orders) == 3
+
+    async def test_list_all_orders(
+        self, session_factory, customer, agent, lead, dialog
+    ):
+        async with session_factory() as session:
+            repo = PreliminaryOrderRepository(session, customer.id)
+            for i in range(3):
+                await repo.create(
+                    {
+                        "customer_id": customer.id,
+                        "dialog_id": dialog.id,
+                        "lead_id": lead.id,
+                        "agent_id": agent.id,
+                        "status": "draft" if i < 2 else "confirmed",
+                        "total_amount": 100.0 * (i + 1),
+                    }
+                )
+
+            service = OrderService(session, customer.id)
+            orders = await service.list_orders()
             assert len(orders) == 3
 
     async def test_tenant_isolation_orders(
@@ -300,8 +322,29 @@ class TestEscalationService:
                 )
 
             service = EscalationService(session, customer.id)
-            escalations = await service.list_escalations_by_status("open")
+            escalations = await service.list_escalations("open")
             assert len(escalations) == 2
+
+    async def test_list_all_escalations(
+        self, session_factory, customer, agent, lead, dialog
+    ):
+        async with session_factory() as session:
+            repo = EscalationEventRepository(session, customer.id)
+            for i in range(3):
+                await repo.create(
+                    {
+                        "customer_id": customer.id,
+                        "dialog_id": dialog.id,
+                        "lead_id": lead.id,
+                        "agent_id": agent.id,
+                        "status": "open" if i < 2 else "resolved",
+                        "reason": f"Reason {i}",
+                    }
+                )
+
+            service = EscalationService(session, customer.id)
+            escalations = await service.list_escalations()
+            assert len(escalations) == 3
 
     async def test_tenant_isolation_escalations(
         self, session_factory, customer, agent, lead, dialog
@@ -368,3 +411,96 @@ class TestNotificationTarget:
             active = await repo.list_active()
             assert len(active) == 1
             assert active[0].target_value == "active@test.com"
+
+
+@pytest.mark.integration
+class TestEscalationNotifications:
+    async def test_notification_logs_created_on_escalation(
+        self, session_factory, customer, agent, lead, dialog
+    ):
+        async with session_factory() as session:
+            target_repo = NotificationTargetRepository(session, customer.id)
+            await target_repo.create(
+                {
+                    "customer_id": customer.id,
+                    "notification_type": "email",
+                    "target_value": "manager@test.com",
+                    "is_active": True,
+                }
+            )
+
+            service = EscalationService(session, customer.id)
+            escalation = await service.create_escalation(
+                dialog_id=dialog.id,
+                lead_id=lead.id,
+                agent_id=agent.id,
+                reason="Test escalation",
+            )
+
+            log_repo = NotificationLogRepository(session, customer.id)
+            logs = await log_repo.list_by_escalation(escalation.id)
+            assert len(logs) == 1
+            assert logs[0].notification_type == "email"
+            assert logs[0].target_value == "manager@test.com"
+            assert logs[0].status == "pending"
+
+    async def test_notification_log_status_update(
+        self, session_factory, customer, agent, lead, dialog
+    ):
+        async with session_factory() as session:
+            target_repo = NotificationTargetRepository(session, customer.id)
+            await target_repo.create(
+                {
+                    "customer_id": customer.id,
+                    "notification_type": "email",
+                    "target_value": "manager@test.com",
+                    "is_active": True,
+                }
+            )
+
+            service = EscalationService(session, customer.id)
+            escalation = await service.create_escalation(
+                dialog_id=dialog.id,
+                lead_id=lead.id,
+                agent_id=agent.id,
+            )
+
+            log_repo = NotificationLogRepository(session, customer.id)
+            logs = await log_repo.list_by_escalation(escalation.id)
+            assert len(logs) == 1
+            assert logs[0].status == "pending"
+
+            updated = await log_repo.mark_sent(logs[0].id)
+            assert updated is not None
+            assert updated.status == "sent"
+            assert updated.sent_at is not None
+
+    async def test_notification_log_mark_failed(
+        self, session_factory, customer, agent, lead, dialog
+    ):
+        async with session_factory() as session:
+            target_repo = NotificationTargetRepository(session, customer.id)
+            await target_repo.create(
+                {
+                    "customer_id": customer.id,
+                    "notification_type": "email",
+                    "target_value": "manager@test.com",
+                    "is_active": True,
+                }
+            )
+
+            service = EscalationService(session, customer.id)
+            escalation = await service.create_escalation(
+                dialog_id=dialog.id,
+                lead_id=lead.id,
+                agent_id=agent.id,
+            )
+
+            log_repo = NotificationLogRepository(session, customer.id)
+            logs = await log_repo.list_by_escalation(escalation.id)
+            assert len(logs) == 1
+
+            updated = await log_repo.mark_failed(logs[0].id, "SMTP timeout")
+            assert updated is not None
+            assert updated.status == "failed"
+            assert updated.error_message == "SMTP timeout"
