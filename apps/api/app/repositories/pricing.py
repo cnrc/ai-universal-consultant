@@ -81,6 +81,18 @@ class ProductRepository:
             return result
         return await self.create(customer_id=customer_id, sku=sku, **data)
 
+    async def get_active_price(
+        self, product_id: UUID, customer_id: UUID
+    ) -> Optional[PriceItem]:
+        """Получить активную цену для продукта."""
+        result = await self.db.execute(
+            select(PriceItem).where(
+                PriceItem.product_id == product_id,
+                PriceItem.customer_id == customer_id,
+            )
+        )
+        return result.scalars().first()
+
 
 class ServiceRepository:
     def __init__(self, db: AsyncSession):
@@ -150,6 +162,18 @@ class ServiceRepository:
             assert result is not None
             return result
         return await self.create(customer_id=customer_id, name=name, **data)
+
+    async def get_active_price(
+        self, service_id: UUID, customer_id: UUID
+    ) -> Optional[PriceItem]:
+        """Получить активную цену для услуги."""
+        result = await self.db.execute(
+            select(PriceItem).where(
+                PriceItem.service_id == service_id,
+                PriceItem.customer_id == customer_id,
+            )
+        )
+        return result.scalars().first()
 
 
 class PriceItemRepository:
