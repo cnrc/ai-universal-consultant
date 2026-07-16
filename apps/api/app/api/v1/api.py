@@ -22,6 +22,7 @@ from app.api.v1.routers import prices
 from app.api.v1.routers import dialogs
 from app.api.v1.routers import telegram
 from app.api.v1.routers import widget
+from app.api.v1.routers.orders import orders_router, escalations_router
 
 api_router = APIRouter()
 
@@ -48,3 +49,6 @@ api_router.include_router(dialogs.router)
 
 api_router.include_router(telegram.router)
 api_router.include_router(widget.router)
+
+api_router.include_router(orders_router)
+api_router.include_router(escalations_router)
