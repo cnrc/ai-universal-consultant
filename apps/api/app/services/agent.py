@@ -42,7 +42,7 @@ _REPLY_SYSTEM_PROMPT_SUFFIX = """
 
 Верни ТОЛЬКО JSON-объект (без markdown-обёртки) с полями:
   "answer": str — твой ответ пользователю,
-  "intent": str — классификация запроса (greeting, product_inquiry, pricing, support, escalation, other),
+  "intent": str — классификация запроса (greeting, product_inquiry, pricing, order, support, escalation, other),
   "need_escalation": bool — true если запрос требует подключения менеджера,
   "confidence": float — уверенность в ответе от 0.0 до 1.0,
   "suggested_order_items": list[{"sku_or_name": str, "quantity": int}] — что пользователь хочет заказать (пустой список если ничего).
@@ -356,24 +356,37 @@ class AgentService:
             message_metadata=assistant_metadata,
         )
 
-        if response.intent == "order" and response.suggested_order_items:
-            await self._create_preliminary_order(
-                dialog=dialog,
-                lead=lead,
-                agent_id=agent_id,
-                suggested_items=response.suggested_order_items,
-            )
+        escalation_id: Optional[UUID] = None
 
-        if response.need_escalation:
-            await self._chat.escalate_dialog(dialog.id)
-            await self._escalate_to_manager(
-                dialog_id=dialog.id,
-                lead_id=lead.id,
-                agent_id=agent_id,
-                reason=f"Client requested manager assistance. Intent: {response.intent}",
-            )
+        try:
+            if response.intent == "order" and response.suggested_order_items:
+                await self._create_preliminary_order(
+                    dialog=dialog,
+                    lead=lead,
+                    agent_id=agent_id,
+                    suggested_items=response.suggested_order_items,
+                )
 
-        await self._chat.commit()
+            if response.need_escalation:
+                await self._chat.escalate_dialog(dialog.id)
+                escalation_service = EscalationService(self._session, self._customer_id)
+                escalation = await escalation_service.create_escalation(
+                    dialog_id=dialog.id,
+                    lead_id=lead.id,
+                    agent_id=agent_id,
+                    reason=f"Client requested manager assistance. Intent: {response.intent}",
+                )
+                escalation_id = escalation.id
+
+            await self._session.commit()
+        except Exception:
+            await self._session.rollback()
+            raise
+
+        if escalation_id:
+            EscalationService(self._session, self._customer_id).schedule_notifications(
+                escalation_id
+            )
 
         return response
 
@@ -384,66 +397,59 @@ class AgentService:
         agent_id: UUID,
         suggested_items: List[dict],
     ) -> None:
-        try:
-            order_service = OrderService(self._session, self._customer_id)
+        order_service = OrderService(self._session, self._customer_id)
 
-            items = []
-            for item_dict in suggested_items:
-                sku_or_name = item_dict.get("sku_or_name", "")
-                quantity = item_dict.get("quantity", 1)
-                from app.repositories.pricing import (
-                    ProductRepository,
-                    ServiceRepository,
+        items = []
+        for item_dict in suggested_items:
+            sku_or_name = item_dict.get("sku_or_name", "")
+            quantity = item_dict.get("quantity", 1)
+            from app.repositories.pricing import (
+                ProductRepository,
+                ServiceRepository,
+            )
+
+            product_repo = ProductRepository(self._session)
+            service_repo = ServiceRepository(self._session)
+
+            product = await product_repo.get_by_sku(sku_or_name, self._customer_id)
+
+            if product:
+                items.append(
+                    OrderItemCreate(
+                        item_type="product",
+                        product_id=product.id,
+                        item_name=product.name,
+                        sku=product.sku,
+                        quantity=quantity,
+                        unit_price=Decimal(0),
+                        total_price=Decimal(0),
+                    )
                 )
-
-                product_repo = ProductRepository(self._session)
-                service_repo = ServiceRepository(self._session)
-
-                product = await product_repo.get_by_sku(sku_or_name, self._customer_id)
-
-                if product:
+            else:
+                service = await service_repo.get_by_name(sku_or_name, self._customer_id)
+                if service:
                     items.append(
                         OrderItemCreate(
-                            item_type="product",
-                            product_id=product.id,
-                            item_name=product.name,
-                            sku=product.sku,
+                            item_type="service",
+                            service_id=service.id,
+                            item_name=service.name,
+                            sku=None,
                             quantity=quantity,
                             unit_price=Decimal(0),
                             total_price=Decimal(0),
                         )
                     )
-                else:
-                    service = await service_repo.get_by_name(
-                        sku_or_name, self._customer_id
-                    )
-                    if service:
-                        items.append(
-                            OrderItemCreate(
-                                item_type="service",
-                                service_id=service.id,
-                                item_name=service.name,
-                                sku=None,
-                                quantity=quantity,
-                                unit_price=Decimal(0),
-                                total_price=Decimal(0),
-                            )
-                        )
 
-            if items:
-                order_data = PreliminaryOrderCreate(
-                    dialog_id=dialog.id,
-                    lead_id=lead.id,
-                    agent_id=agent_id,
-                    items=items,
-                    total_amount=Decimal(0),
-                    notes=f"Auto-created from dialog {dialog.id}",
-                )
-                await order_service.create_preliminary_order(order_data)
-                await order_service.commit()
-
-        except Exception:
-            logger.exception("Error creating preliminary order")
+        if items:
+            order_data = PreliminaryOrderCreate(
+                dialog_id=dialog.id,
+                lead_id=lead.id,
+                agent_id=agent_id,
+                items=items,
+                total_amount=Decimal(0),
+                notes=f"Auto-created from dialog {dialog.id}",
+            )
+            await order_service.create_preliminary_order(order_data)
 
     async def _escalate_to_manager(
         self,
@@ -452,14 +458,10 @@ class AgentService:
         agent_id: UUID,
         reason: str,
     ) -> None:
-        try:
-            escalation_service = EscalationService(self._session, self._customer_id)
-            await escalation_service.create_escalation(
-                dialog_id=dialog_id,
-                lead_id=lead_id,
-                agent_id=agent_id,
-                reason=reason,
-            )
-            await escalation_service.commit()
-        except Exception:
-            logger.exception("Error creating escalation")
+        escalation_service = EscalationService(self._session, self._customer_id)
+        await escalation_service.create_escalation(
+            dialog_id=dialog_id,
+            lead_id=lead_id,
+            agent_id=agent_id,
+            reason=reason,
+        )
