@@ -1,0 +1,153 @@
+"""Сервис для работы с эскалациями и уведомлениями."""
+
+from typing import List, Optional
+from uuid import UUID
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.repositories.orders import (
+    EscalationEventRepository,
+    NotificationTargetRepository,
+    NotificationLogRepository,
+)
+from app.models.orders import EscalationEvent
+from app.tasks.notifications import send_escalation_notification
+
+
+class EscalationService:
+    """Сервис эскалации диалогов на менеджера."""
+
+    def __init__(self, session: AsyncSession, customer_id: UUID) -> None:
+        self._session = session
+        self._customer_id = customer_id
+        self._escalation_repo = EscalationEventRepository(session, customer_id)
+        self._target_repo = NotificationTargetRepository(session, customer_id)
+        self._log_repo = NotificationLogRepository(session, customer_id)
+
+    async def create_escalation(
+        self,
+        dialog_id: UUID,
+        lead_id: UUID,
+        agent_id: UUID,
+        reason: Optional[str] = None,
+    ) -> EscalationEvent:
+        """
+        Создать событие эскалации.
+        """
+        existing = await self._escalation_repo.get_by_dialog(dialog_id)
+        if existing and existing.status in ("open", "in_progress"):
+            return existing
+
+        escalation_data = {
+            "customer_id": self._customer_id,
+            "dialog_id": dialog_id,
+            "lead_id": lead_id,
+            "agent_id": agent_id,
+            "reason": reason or "Client requested manager assistance",
+            "status": "open",
+        }
+        escalation = await self._escalation_repo.create(escalation_data)
+        await self._session.flush()
+
+        await self._create_notification_logs(escalation)
+
+        return escalation
+
+    async def _create_notification_logs(
+        self,
+        escalation: EscalationEvent,
+    ) -> List[UUID]:
+        """Создать записи notification_log для всех активных целей."""
+        targets = await self._target_repo.list_active()
+        log_ids: List[UUID] = []
+
+        for target in targets:
+            log_data = {
+                "customer_id": self._customer_id,
+                "notification_target_id": target.id,
+                "escalation_event_id": escalation.id,
+                "notification_type": target.notification_type,
+                "target_value": target.target_value,
+                "subject": f"New escalation: Dialog {escalation.dialog_id}",
+                "body": self._build_notification_body(escalation),
+                "status": "pending",
+            }
+            log = await self._log_repo.create(log_data)
+            log_ids.append(log.id)
+
+        if log_ids:
+            await self._session.flush()
+
+        return log_ids
+
+    def schedule_notifications(self, escalation_id: UUID) -> None:
+        """Запланировать отправку уведомлений после commit."""
+        send_escalation_notification.delay(
+            escalation_id=str(escalation_id),
+            customer_id=str(self._customer_id),
+        )
+
+    def _build_notification_body(self, escalation: EscalationEvent) -> str:
+        """Сформировать тело уведомления."""
+        return f"""
+New escalation event requires attention:
+
+Dialog ID: {escalation.dialog_id}
+Lead ID: {escalation.lead_id}
+Agent ID: {escalation.agent_id}
+Reason: {escalation.reason}
+Created: {escalation.created_at}
+
+Please review and respond to the customer.
+        """.strip()
+
+    async def get_escalation(self, escalation_id: UUID) -> Optional[EscalationEvent]:
+        """Получить эскалацию."""
+        return await self._escalation_repo.get(escalation_id)
+
+    async def list_escalations(
+        self,
+        status: Optional[str] = None,
+        skip: int = 0,
+        limit: int = 100,
+    ) -> List[EscalationEvent]:
+        """Список эскалаций."""
+        if status:
+            return await self._escalation_repo.list_by_status(status, skip, limit)
+        return await self._escalation_repo.list_all(skip, limit)
+
+    async def count_escalations(self, status: Optional[str] = None) -> int:
+        """Подсчитать эскалации."""
+        return await self._escalation_repo.count_by_status(status)
+
+    async def resolve_escalation(
+        self,
+        escalation_id: UUID,
+        user_id: UUID,
+        notes: Optional[str] = None,
+    ) -> Optional[EscalationEvent]:
+        """Закрыть эскалацию."""
+        escalation = await self._escalation_repo.resolve_escalation(
+            escalation_id, user_id, notes
+        )
+        if escalation:
+            await self._session.flush()
+        return escalation
+
+    async def update_escalation_status(
+        self,
+        escalation_id: UUID,
+        status: str,
+    ) -> Optional[EscalationEvent]:
+        """Обновить статус эскалации."""
+        escalation = await self._escalation_repo.get(escalation_id)
+        if not escalation:
+            return None
+
+        escalation.status = status
+        await self._session.flush()
+        return escalation
+
+    async def commit(self) -> None:
+        """Зафиксировать транзакцию."""
+        await self._session.commit()

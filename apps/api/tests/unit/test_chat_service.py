@@ -39,6 +39,7 @@ def mock_session() -> MagicMock:
     session.commit = AsyncMock()
     session.refresh = AsyncMock()
     session.delete = AsyncMock()
+    session.rollback = AsyncMock()
     return session
 
 
@@ -549,15 +550,17 @@ class TestAgentReplyWithChat:
     async def test_reply_with_chat_escalation(
         self, mock_session, customer_id, agent_id
     ):
+        from uuid import uuid4 as _uuid4
+
         lead = Lead(
-            id=uuid4(),
+            id=_uuid4(),
             customer_id=customer_id,
             external_id="ext-002",
             platform="widget",
             name="Test",
         )
         dialog = Dialog(
-            id=uuid4(),
+            id=_uuid4(),
             customer_id=customer_id,
             agent_id=agent_id,
             lead_id=lead.id,
@@ -573,7 +576,7 @@ class TestAgentReplyWithChat:
             platform="widget",
         )
         user_msg = DialogMessage(
-            id=uuid4(),
+            id=_uuid4(),
             customer_id=customer_id,
             dialog_id=dialog.id,
             role="user",
@@ -581,7 +584,7 @@ class TestAgentReplyWithChat:
             message_metadata=None,
         )
         assistant_msg = DialogMessage(
-            id=uuid4(),
+            id=_uuid4(),
             customer_id=customer_id,
             dialog_id=dialog.id,
             role="assistant",
@@ -596,6 +599,9 @@ class TestAgentReplyWithChat:
         agent_service = AgentService(
             mock_session, customer_id, chat_service=chat_service
         )
+
+        mock_escalation = MagicMock()
+        mock_escalation.id = _uuid4()
 
         with (
             patch.object(
@@ -628,6 +634,14 @@ class TestAgentReplyWithChat:
                     need_escalation=True,
                     suggested_order_items=[],
                 ),
+            ),
+            patch(
+                "app.services.agent.EscalationService.create_escalation",
+                return_value=mock_escalation,
+            ),
+            patch(
+                "app.services.agent.EscalationService.schedule_notifications",
+                return_value=None,
             ),
         ):
             result = await agent_service.reply_with_chat(
