@@ -49,82 +49,190 @@
 }
 
 :root {
-  --background: oklch(92.494% 0.00011 271.152);
-  --foreground: oklch(0.145 0 0);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.145 0 0);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.145 0 0);
-  --primary: oklch(0.205 0 0);
-  --primary-foreground: oklch(0.985 0 0);
-  --secondary: oklch(0.97 0 0);
-  --secondary-foreground: oklch(0.205 0 0);
-  --muted: oklch(0.97 0 0);
-  --muted-foreground: oklch(0.556 0 0);
-  --accent: oklch(0.97 0 0);
-  --accent-foreground: oklch(0.205 0 0);
-  --destructive: oklch(0.577 0.245 27.325);
-  --border: oklch(13.428% 0.06038 284.018);
-  --input: oklch(0.922 0 0);
-  --ring: oklch(0.708 0 0);
-  --chart-1: oklch(0.87 0 0);
-  --chart-2: oklch(0.556 0 0);
-  --chart-3: oklch(0.439 0 0);
-  --chart-4: oklch(0.371 0 0);
-  --chart-5: oklch(0.269 0 0);
+  /* ===== ЦВЕТА ИЗ ПРОТОТИПА ===== */
+  --background: #FFFFFF;
+  --foreground: #101317;
+  
+  --card: #FFFFFF;
+  --card-foreground: #101317;
+  
+  --popover: #FFFFFF;
+  --popover-foreground: #101317;
+  
+  /* Акцент (из прототипа) */
+  --primary: #0F6E6E;
+  --primary-foreground: #FFFFFF;
+  --primary-hover: #0B5757;
+  
+  --secondary: #F8F9FA;
+  --secondary-foreground: #101317;
+  
+  --muted: #F8F9FA;
+  --muted-foreground: #626873;
+  
+  --accent: #EAF5F4;
+  --accent-foreground: #0F6E6E;
+  
+  --destructive: #D64545;
+  --destructive-foreground: #FFFFFF;
+  
+  /* Статусы */
+  --success: #1A7F5A;
+  --success-bg: #EAF7F1;
+  --info: #2F6FE4;
+  --info-bg: #EAF1FD;
+  --warning: #D68A2E;
+  --warning-bg: #FDF5E6;
+  
+  /* Границы */
+  --border: #E4E7EC;
+  --input: #E4E7EC;
+  --ring: rgba(15,110,110,0.25);
+  
+  /* Радиусы */
   --radius: 0.625rem;
-  --sidebar: oklch(0.985 0 0);
-  --sidebar-foreground: oklch(0.145 0 0);
-  --sidebar-primary: oklch(0.205 0 0);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.97 0 0);
-  --sidebar-accent-foreground: oklch(0.205 0 0);
-  --sidebar-border: oklch(0.922 0 0);
-  --sidebar-ring: oklch(0.708 0 0);
+  
+  /* Чарты */
+  --chart-1: #0F6E6E;
+  --chart-2: #2F6FE4;
+  --chart-3: #D68A2E;
+  --chart-4: #D64545;
+  --chart-5: #1A7F5A;
+  
+  /* Сайдбар (из прототипа) */
+  --sidebar: #FFFFFF;
+  --sidebar-foreground: #626873;
+  --sidebar-primary: #0F6E6E;
+  --sidebar-primary-foreground: #FFFFFF;
+  --sidebar-accent: #EAF5F4;
+  --sidebar-accent-foreground: #0F6E6E;
+  --sidebar-border: #E4E7EC;
+  --sidebar-ring: rgba(15,110,110,0.25);
 }
 
 .dark {
-  --background: oklch(0.145 0 0);
-  --foreground: oklch(0.985 0 0);
-  --card: oklch(0.205 0 0);
-  --card-foreground: oklch(0.985 0 0);
-  --popover: oklch(0.205 0 0);
-  --popover-foreground: oklch(0.985 0 0);
-  --primary: oklch(0.922 0 0);
-  --primary-foreground: oklch(0.205 0 0);
-  --secondary: oklch(0.269 0 0);
-  --secondary-foreground: oklch(0.985 0 0);
-  --muted: oklch(0.269 0 0);
-  --muted-foreground: oklch(0.708 0 0);
-  --accent: oklch(0.269 0 0);
-  --accent-foreground: oklch(0.985 0 0);
-  --destructive: oklch(0.704 0.191 22.216);
-  --border: oklch(1 0 0 / 10%);
-  --input: oklch(1 0 0 / 15%);
-  --ring: oklch(0.556 0 0);
-  --chart-1: oklch(0.87 0 0);
-  --chart-2: oklch(0.556 0 0);
-  --chart-3: oklch(0.439 0 0);
-  --chart-4: oklch(0.371 0 0);
-  --chart-5: oklch(0.269 0 0);
-  --sidebar: oklch(0.205 0 0);
-  --sidebar-foreground: oklch(0.985 0 0);
-  --sidebar-primary: oklch(0.488 0.243 264.376);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.269 0 0);
-  --sidebar-accent-foreground: oklch(0.985 0 0);
-  --sidebar-border: oklch(1 0 0 / 10%);
-  --sidebar-ring: oklch(0.556 0 0);
+  /* ===== ТЕМНАЯ ТЕМА ИЗ ПРОТОТИПА ===== */
+  --background: #0B0D10;
+  --foreground: #EDEFF1;
+  
+  --card: #14171A;
+  --card-foreground: #EDEFF1;
+  
+  --popover: #14171A;
+  --popover-foreground: #EDEFF1;
+  
+  --primary: #37B7B4;
+  --primary-foreground: #FFFFFF;
+  --primary-hover: #4FCFCC;
+  
+  --secondary: #14171A;
+  --secondary-foreground: #EDEFF1;
+  
+  --muted: #1B1F23;
+  --muted-foreground: #9AA1AC;
+  
+  --accent: #0F2523;
+  --accent-foreground: #37B7B4;
+  
+  --destructive: #EF6D6D;
+  --destructive-foreground: #FFFFFF;
+  
+  /* Статусы (темные) */
+  --success: #3FC38B;
+  --success-bg: #0F2A20;
+  --info: #5C93F0;
+  --info-bg: #0F1F33;
+  --warning: #E8A545;
+  --warning-bg: #2A1F0F;
+  
+  --border: #262B30;
+  --input: #262B30;
+  --ring: rgba(55,183,180,0.25);
+  
+  --chart-1: #37B7B4;
+  --chart-2: #5C93F0;
+  --chart-3: #E8A545;
+  --chart-4: #EF6D6D;
+  --chart-5: #3FC38B;
+  
+  /* Сайдбар (темный) */
+  --sidebar: #0B0D10;
+  --sidebar-foreground: #9AA1AC;
+  --sidebar-primary: #37B7B4;
+  --sidebar-primary-foreground: #FFFFFF;
+  --sidebar-accent: #0F2523;
+  --sidebar-accent-foreground: #37B7B4;
+  --sidebar-border: #262B30;
+  --sidebar-ring: rgba(55,183,180,0.25);
 }
 
+/* Добавляем кастомные классы из прототипа */
 @layer base {
   * {
     @apply border-border outline-ring/50;
   }
+  
   body {
     @apply bg-background text-foreground;
+    font-family: 'Inter', system-ui, sans-serif;
   }
+  
   html {
     @apply font-sans;
+  }
+
+  /* Кастомные классы из прототипа */
+  .bg-surface {
+    background-color: var(--muted);
+  }
+  
+  .bg-surface-2 {
+    background-color: #F1F2F4;
+  }
+  
+  .dark .bg-surface-2 {
+    background-color: #1B1F23;
+  }
+  
+  .text-muted {
+    color: var(--muted-foreground);
+  }
+  
+  .text-muted-3 {
+    color: #9AA1AC;
+  }
+  
+  .border-border {
+    border-color: var(--border);
+  }
+  
+  /* Badge статусы из прототипа */
+  .badge-success {
+    background-color: var(--success-bg);
+    color: var(--success);
+  }
+  
+  .badge-info {
+    background-color: var(--info-bg);
+    color: var(--info);
+  }
+  
+  .badge-warning {
+    background-color: var(--warning-bg);
+    color: var(--warning);
+  }
+  
+  .badge-destructive {
+    background-color: #FDECEC;
+    color: var(--destructive);
+  }
+  
+  .dark .badge-destructive {
+    background-color: #2A1414;
+  }
+  
+  /* Акцентная рамка */
+  .tenant-accent {
+    border-left: 3px solid var(--primary);
   }
 }
