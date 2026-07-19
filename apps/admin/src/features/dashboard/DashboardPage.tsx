@@ -2,17 +2,32 @@
 
 import { useRouter } from 'next/navigation';
 import { Button } from '@/shared/components/ui';
+import { useDashboard } from './hooks/use-dashboard';
 import { StatsGrid } from './components/StatsGrid';
 import { QuickActions } from './components/QuickActions';
-import { SetupChecklist } from './components/SetupChecklist';
+import { QuickLinks } from './components/QuickLinks';
+import { AnalyticsPreview } from './components/AnalyticsPreview';
 
 export function DashboardPage() {
   const router = useRouter();
+  const { stats, actions, analytics, isLoading } = useDashboard();
 
   const handleLogout = () => {
     localStorage.removeItem('isAuthenticated');
+    localStorage.removeItem('currentOrgId');
     router.push('/login');
   };
+
+  if (isLoading) {
+    return <div>Загрузка...</div>;
+  }
+
+  const statItems = [
+    { label: 'Активные агенты', value: stats.activeAgents, sub: `из ${stats.totalAgents} созданных` },
+    { label: 'Документов в базе', value: stats.documents, sub: 'пексировано' },
+    { label: 'Позиций в прайсе', value: stats.pricingItems, sub: 'товары и услуги' },
+    { label: 'API-ключей', value: stats.apiKeys, sub: 'для виджета сайта' },
+  ];
 
   return (
     <div className="space-y-6">
@@ -33,11 +48,14 @@ export function DashboardPage() {
         </Button>
       </div>
 
-      <StatsGrid />
-      
+      <StatsGrid items={statItems} />
+      роинд
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-        <QuickActions />
-        <SetupChecklist />
+        <QuickActions items={actions} />
+        <div className="space-y-6">
+          <QuickLinks />
+          <AnalyticsPreview data={analytics} />
+        </div>
       </div>
     </div>
   );
