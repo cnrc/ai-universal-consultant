@@ -1,33 +1,41 @@
-// ============================================================
-// src/features/dashboard/components/StatsGrid.tsx
-// ============================================================
+import { Card, CardContent } from '@/shared/components/ui';
+import { Bot, Database, Tag, Key } from 'lucide-react';
 
-import { Card, CardContent, Icons } from '@/shared/components/ui';
+interface StatsGridProps {
+  items: {
+    label: string;
+    value: number;
+    sub?: string;
+  }[];
+}
 
-export function StatsGrid() {
-  const stats = [
-    { label: 'Активные агенты', value: '3', sub: 'из 4 созданных', icon: <Icons.Bot size={20} className="text-muted-foreground" /> },
-    { label: 'Документов в базе', value: '128', sub: 'проиндексировано', icon: <Icons.Db size={20} className="text-muted-foreground" /> },
-    { label: 'Позиций в прайсе', value: '342', sub: 'товары и услуги', icon: <Icons.Tag size={20} className="text-muted-foreground" /> },
-    { label: 'API-ключей', value: '1', sub: 'для виджета сайта', icon: <Icons.Cpu size={20} className="text-muted-foreground" /> },
-  ];
+const ICON_MAP = {
+  'Активные агенты': Bot,
+  'Документов в базе': Database,
+  'Позиций в прайсе': Tag,
+  'API-ключей': Key,
+};
 
+export function StatsGrid({ items }: StatsGridProps) {
   return (
     <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-      {stats.map((item, index) => (
-        <Card key={index}>
-          <CardContent className="pt-6">
-            <div className="flex justify-between items-start">
-              {item.icon}
-            </div>
-            <div className="text-3xl font-bold mt-2">{item.value}</div>
-            <div className="text-sm text-muted-foreground">{item.label}</div>
-            {item.sub && (
-              <div className="text-xs text-muted-foreground/70">{item.sub}</div>
-            )}
-          </CardContent>
-        </Card>
-      ))}
+      {items.map((item) => {
+        const Icon = ICON_MAP[item.label as keyof typeof ICON_MAP] || Bot;
+        return (
+          <Card key={item.label}>
+            <CardContent className="pt-6">
+              <div className="flex justify-between items-start">
+                <Icon className="w-5 h-5 text-muted-foreground" />
+              </div>
+              <div className="text-3xl font-bold mt-2">{item.value}</div>
+              <div className="text-sm text-muted-foreground">{item.label}</div>
+              {item.sub && (
+                <div className="text-xs text-muted-foreground/70">{item.sub}</div>
+              )}
+            </CardContent>
+          </Card>
+        );
+      })}
     </div>
   );
 }
