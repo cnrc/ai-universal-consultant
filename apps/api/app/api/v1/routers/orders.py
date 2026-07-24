@@ -6,7 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies import (
     get_db,
-    get_current_customer_id,
+    get_effective_customer_id,
     require_manager_or_admin,
 )
 from app.models.phase2 import User
@@ -44,7 +44,7 @@ async def list_orders(
     skip: int = Query(0, ge=0),
     limit: int = Query(100, ge=1, le=500),
     db: AsyncSession = Depends(get_db),
-    customer_id: UUID = Depends(get_current_customer_id),
+    customer_id: UUID = Depends(get_effective_customer_id),
     _: User = Depends(require_manager_or_admin),
 ) -> PreliminaryOrderListResponse:
     service = OrderService(db, customer_id)
@@ -67,7 +67,7 @@ async def list_orders(
 async def get_order(
     order_id: UUID,
     db: AsyncSession = Depends(get_db),
-    customer_id: UUID = Depends(get_current_customer_id),
+    customer_id: UUID = Depends(get_effective_customer_id),
     _: User = Depends(require_manager_or_admin),
 ) -> PreliminaryOrderResponse:
     service = OrderService(db, customer_id)
@@ -90,7 +90,7 @@ async def confirm_order(
     order_id: UUID,
     body: ConfirmOrderRequest,
     db: AsyncSession = Depends(get_db),
-    customer_id: UUID = Depends(get_current_customer_id),
+    customer_id: UUID = Depends(get_effective_customer_id),
     current_user: User = Depends(require_manager_or_admin),
 ) -> ConfirmOrderResponse:
     service = OrderService(db, customer_id)
@@ -119,7 +119,7 @@ async def list_escalations(
     skip: int = Query(0, ge=0),
     limit: int = Query(100, ge=1, le=500),
     db: AsyncSession = Depends(get_db),
-    customer_id: UUID = Depends(get_current_customer_id),
+    customer_id: UUID = Depends(get_effective_customer_id),
     _: User = Depends(require_manager_or_admin),
 ) -> EscalationEventListResponse:
     service = EscalationService(db, customer_id)
@@ -142,7 +142,7 @@ async def list_escalations(
 async def get_escalation(
     escalation_id: UUID,
     db: AsyncSession = Depends(get_db),
-    customer_id: UUID = Depends(get_current_customer_id),
+    customer_id: UUID = Depends(get_effective_customer_id),
     _: User = Depends(require_manager_or_admin),
 ) -> EscalationEventResponse:
     service = EscalationService(db, customer_id)
@@ -165,7 +165,7 @@ async def resolve_escalation(
     escalation_id: UUID,
     body: ResolveEscalationRequest,
     db: AsyncSession = Depends(get_db),
-    customer_id: UUID = Depends(get_current_customer_id),
+    customer_id: UUID = Depends(get_effective_customer_id),
     current_user: User = Depends(require_manager_or_admin),
 ) -> EscalationEventResponse:
     service = EscalationService(db, customer_id)

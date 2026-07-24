@@ -5,7 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies import (
     get_db,
-    get_current_customer_id,
+    get_effective_customer_id,
     require_manager_or_admin,
 )
 from app.schemas.agent import AgentCreate, AgentUpdate, AgentResponse
@@ -27,7 +27,7 @@ router = APIRouter(
 )
 async def list_agents(
     db: AsyncSession = Depends(get_db),
-    customer_id: UUID = Depends(get_current_customer_id),
+    customer_id: UUID = Depends(get_effective_customer_id),
 ) -> list[AgentResponse]:
     service = AgentService(db, customer_id)
     agents = await service.list()
@@ -44,7 +44,7 @@ async def list_agents(
 async def create_agent(
     data: AgentCreate,
     db: AsyncSession = Depends(get_db),
-    customer_id: UUID = Depends(get_current_customer_id),
+    customer_id: UUID = Depends(get_effective_customer_id),
     _: User = Depends(require_manager_or_admin),
 ) -> AgentResponse:
     service = AgentService(db, customer_id)
@@ -62,7 +62,7 @@ async def create_agent(
 async def get_agent(
     agent_id: UUID,
     db: AsyncSession = Depends(get_db),
-    customer_id: UUID = Depends(get_current_customer_id),
+    customer_id: UUID = Depends(get_effective_customer_id),
 ) -> AgentResponse:
     service = AgentService(db, customer_id)
     agent = await service.get(agent_id)
@@ -85,7 +85,7 @@ async def update_agent(
     agent_id: UUID,
     data: AgentUpdate,
     db: AsyncSession = Depends(get_db),
-    customer_id: UUID = Depends(get_current_customer_id),
+    customer_id: UUID = Depends(get_effective_customer_id),
     _: User = Depends(require_manager_or_admin),
 ) -> AgentResponse:
     service = AgentService(db, customer_id)
@@ -107,7 +107,7 @@ async def update_agent(
 async def delete_agent(
     agent_id: UUID,
     db: AsyncSession = Depends(get_db),
-    customer_id: UUID = Depends(get_current_customer_id),
+    customer_id: UUID = Depends(get_effective_customer_id),
     _: User = Depends(require_manager_or_admin),
 ) -> None:
     service = AgentService(db, customer_id)

@@ -5,7 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies import (
     get_db,
-    get_current_customer_id,
+    get_effective_customer_id,
     require_manager_or_admin,
 )
 from app.schemas.llm_provider_config import (
@@ -31,7 +31,7 @@ router = APIRouter(
 )
 async def list_llm_provider_configs(
     db: AsyncSession = Depends(get_db),
-    customer_id: UUID = Depends(get_current_customer_id),
+    customer_id: UUID = Depends(get_effective_customer_id),
 ) -> list[LlmProviderConfigResponse]:
     service = LlmProviderConfigService(db, customer_id)
     configs = await service.list()
@@ -48,7 +48,7 @@ async def list_llm_provider_configs(
 async def create_llm_provider_config(
     data: LlmProviderConfigCreate,
     db: AsyncSession = Depends(get_db),
-    customer_id: UUID = Depends(get_current_customer_id),
+    customer_id: UUID = Depends(get_effective_customer_id),
     _: User = Depends(require_manager_or_admin),
 ) -> LlmProviderConfigResponse:
     service = LlmProviderConfigService(db, customer_id)
@@ -66,7 +66,7 @@ async def create_llm_provider_config(
 async def get_llm_provider_config(
     config_id: UUID,
     db: AsyncSession = Depends(get_db),
-    customer_id: UUID = Depends(get_current_customer_id),
+    customer_id: UUID = Depends(get_effective_customer_id),
 ) -> LlmProviderConfigResponse:
     service = LlmProviderConfigService(db, customer_id)
     config = await service.get(config_id)
@@ -89,7 +89,7 @@ async def update_llm_provider_config(
     config_id: UUID,
     data: LlmProviderConfigUpdate,
     db: AsyncSession = Depends(get_db),
-    customer_id: UUID = Depends(get_current_customer_id),
+    customer_id: UUID = Depends(get_effective_customer_id),
     _: User = Depends(require_manager_or_admin),
 ) -> LlmProviderConfigResponse:
     service = LlmProviderConfigService(db, customer_id)
@@ -111,7 +111,7 @@ async def update_llm_provider_config(
 async def delete_llm_provider_config(
     config_id: UUID,
     db: AsyncSession = Depends(get_db),
-    customer_id: UUID = Depends(get_current_customer_id),
+    customer_id: UUID = Depends(get_effective_customer_id),
     _: User = Depends(require_manager_or_admin),
 ) -> None:
     service = LlmProviderConfigService(db, customer_id)

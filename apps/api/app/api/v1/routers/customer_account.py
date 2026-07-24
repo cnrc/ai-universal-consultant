@@ -3,7 +3,12 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.dependencies import get_db, get_current_user, require_admin
+from app.api.dependencies import (
+    get_db,
+    get_current_user,
+    require_admin,
+    get_effective_customer_id,
+)
 from app.schemas.customer_account import (
     CustomerAccountCreate,
     CustomerAccountUpdate,
@@ -83,7 +88,13 @@ async def get_customer(
     customer_id: UUID,
     db: AsyncSession = Depends(get_db),
     _: User = Depends(require_admin),
+    effective_customer_id: UUID = Depends(get_effective_customer_id),
 ) -> CustomerAccountResponse:
+    if customer_id != effective_customer_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Cannot access organization you are not currently viewing",
+        )
     service = CustomerAccountService(db)
     account = await service.get(customer_id)
     if account is None:
@@ -106,7 +117,13 @@ async def update_customer(
     data: CustomerAccountUpdate,
     db: AsyncSession = Depends(get_db),
     _: User = Depends(require_admin),
+    effective_customer_id: UUID = Depends(get_effective_customer_id),
 ) -> CustomerAccountResponse:
+    if customer_id != effective_customer_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Cannot update organization you are not currently viewing",
+        )
     service = CustomerAccountService(db)
     account = await service.update(customer_id, data)
     if account is None:
@@ -127,7 +144,13 @@ async def delete_customer(
     customer_id: UUID,
     db: AsyncSession = Depends(get_db),
     _: User = Depends(require_admin),
+    effective_customer_id: UUID = Depends(get_effective_customer_id),
 ) -> None:
+    if customer_id != effective_customer_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Cannot delete organization you are not currently viewing",
+        )
     service = CustomerAccountService(db)
     deleted = await service.delete(customer_id)
     if not deleted:

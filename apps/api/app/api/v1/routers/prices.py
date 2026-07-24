@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies import (
-    get_current_customer_id,
+    get_effective_customer_id,
     get_db,
     require_manager_or_admin,
 )
@@ -37,7 +37,7 @@ router = APIRouter(prefix="/prices", tags=["prices"])
 )
 async def create_price(
     price: PriceItemCreate,
-    customer_id: UUID = Depends(get_current_customer_id),
+    customer_id: UUID = Depends(get_effective_customer_id),
     db: AsyncSession = Depends(get_db),
     _: User = Depends(require_manager_or_admin),
 ) -> PriceItemResponse:
@@ -103,7 +103,7 @@ async def create_price(
 async def list_prices(
     skip: int = Query(0, ge=0, description="Сколько пропустить"),
     limit: int = Query(100, ge=1, le=1000, description="Сколько вернуть"),
-    customer_id: UUID = Depends(get_current_customer_id),
+    customer_id: UUID = Depends(get_effective_customer_id),
     db: AsyncSession = Depends(get_db),
 ) -> list[PriceItemResponse]:
     repo = PriceItemRepository(db)
@@ -119,7 +119,7 @@ async def list_prices(
 )
 async def import_price_list(
     request: PriceImportRequest,
-    customer_id: UUID = Depends(get_current_customer_id),
+    customer_id: UUID = Depends(get_effective_customer_id),
     _: User = Depends(require_manager_or_admin),
 ) -> PriceImportResponse:
     task = import_pricelist.delay(str(customer_id), request.file_url)
@@ -151,7 +151,7 @@ async def get_import_status(task_id: str) -> PriceImportStatus:
     summary="Получить полный прайс-лист",
 )
 async def get_full_pricelist(
-    customer_id: UUID = Depends(get_current_customer_id),
+    customer_id: UUID = Depends(get_effective_customer_id),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     service = PriceLookupService(db)
@@ -164,7 +164,7 @@ async def get_full_pricelist(
 )
 async def lookup_product_price(
     sku: str,
-    customer_id: UUID = Depends(get_current_customer_id),
+    customer_id: UUID = Depends(get_effective_customer_id),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     service = PriceLookupService(db)
@@ -183,7 +183,7 @@ async def lookup_product_price(
 )
 async def lookup_service_price(
     name: str,
-    customer_id: UUID = Depends(get_current_customer_id),
+    customer_id: UUID = Depends(get_effective_customer_id),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     service = PriceLookupService(db)
@@ -202,7 +202,7 @@ async def lookup_service_price(
 )
 async def search_price(
     query: str = Query(..., description="SKU товара или название услуги"),
-    customer_id: UUID = Depends(get_current_customer_id),
+    customer_id: UUID = Depends(get_effective_customer_id),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     service = PriceLookupService(db)
@@ -222,7 +222,7 @@ async def search_price(
 )
 async def get_price(
     price_id: UUID,
-    customer_id: UUID = Depends(get_current_customer_id),
+    customer_id: UUID = Depends(get_effective_customer_id),
     db: AsyncSession = Depends(get_db),
 ) -> PriceItemResponse:
     repo = PriceItemRepository(db)
@@ -243,7 +243,7 @@ async def get_price(
 async def update_price(
     price_id: UUID,
     price_update: PriceItemUpdate,
-    customer_id: UUID = Depends(get_current_customer_id),
+    customer_id: UUID = Depends(get_effective_customer_id),
     db: AsyncSession = Depends(get_db),
     _: User = Depends(require_manager_or_admin),
 ) -> PriceItemResponse:
@@ -270,7 +270,7 @@ async def update_price(
 )
 async def delete_price(
     price_id: UUID,
-    customer_id: UUID = Depends(get_current_customer_id),
+    customer_id: UUID = Depends(get_effective_customer_id),
     db: AsyncSession = Depends(get_db),
     _: User = Depends(require_manager_or_admin),
 ) -> None:

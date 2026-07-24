@@ -6,7 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies import (
     get_db,
-    get_current_customer_id,
+    get_effective_customer_id,
     require_manager_or_admin,
 )
 from app.models.phase2 import User
@@ -36,7 +36,7 @@ async def list_dialogs(
     limit: int = Query(100, ge=1, le=500),
     status: Optional[str] = Query(None, pattern=r"^(active|closed|escalated)?$"),
     db: AsyncSession = Depends(get_db),
-    customer_id: UUID = Depends(get_current_customer_id),
+    customer_id: UUID = Depends(get_effective_customer_id),
     _: User = Depends(require_manager_or_admin),
 ) -> DialogListResponse:
     service = ChatService(db, customer_id)
@@ -57,7 +57,7 @@ async def list_dialogs(
 async def get_dialog(
     dialog_id: UUID,
     db: AsyncSession = Depends(get_db),
-    customer_id: UUID = Depends(get_current_customer_id),
+    customer_id: UUID = Depends(get_effective_customer_id),
     _: User = Depends(require_manager_or_admin),
 ) -> DialogDetailResponse:
     service = ChatService(db, customer_id)
@@ -85,7 +85,7 @@ async def get_dialog(
 async def get_dialog_messages(
     dialog_id: UUID,
     db: AsyncSession = Depends(get_db),
-    customer_id: UUID = Depends(get_current_customer_id),
+    customer_id: UUID = Depends(get_effective_customer_id),
     _: User = Depends(require_manager_or_admin),
 ) -> list[DialogMessageResponse]:
     service = ChatService(db, customer_id)
