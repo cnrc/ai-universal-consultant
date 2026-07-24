@@ -4,24 +4,31 @@ import { useState } from 'react';
 import { Plus, Search } from 'lucide-react';
 import { useLLM, LLMProvider } from './hooks/use-llm';
 import { ProviderTable } from './components/ProviderTable';
+import { LLMFormModal } from './components/LLMFormModal';
 
 export function LLMPage() {
-  const { providers, isLoading } = useLLM();
+  const { providers, isLoading, deleteProvider } = useLLM();
   const [searchQuery, setSearchQuery] = useState('');
+  const [isCreateOpen, setIsCreateOpen] = useState(false);
+  const [editingProvider, setEditingProvider] = useState<LLMProvider | null>(null);
 
   const filtered = providers.filter(
     (provider) =>
       provider.provider_type.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      provider.model_name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      provider.organization_name.toLowerCase().includes(searchQuery.toLowerCase())
+      provider.model_name.toLowerCase().includes(searchQuery.toLowerCase())
   );
 
   const handleEdit = (provider: LLMProvider) => {
-    console.log('Edit provider:', provider);
+    setEditingProvider(provider);
   };
 
-  const handleDelete = (id: string) => {
-    console.log('Delete provider:', id);
+  const handleDelete = async (id: string) => {
+    if (!confirm('Удалить провайдера?')) return;
+    try {
+      await deleteProvider.mutateAsync(id);
+    } catch {
+      // error handled by mutation
+    }
   };
 
   const handleView = (provider: LLMProvider) => {
@@ -41,7 +48,10 @@ export function LLMPage() {
             Подключенные модели для генерации ответов
           </p>
         </div>
-        <button className="inline-flex items-center gap-2 px-4 py-2 bg-primary text-primary-foreground rounded-lg text-sm hover:bg-primary/90">
+        <button
+          onClick={() => setIsCreateOpen(true)}
+          className="inline-flex items-center gap-2 px-4 py-2 bg-primary text-primary-foreground rounded-lg text-sm hover:bg-primary/90"
+        >
           <Plus className="w-4 h-4" />
           Подключить провайдера
         </button>
@@ -51,7 +61,7 @@ export function LLMPage() {
         <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
         <input
           type="text"
-          placeholder="Поиск по провайдеру, модели или организации..."
+          placeholder="Поиск по провайдеру или модели..."
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
           className="w-full pl-9 pr-4 py-2 rounded-lg border bg-background text-sm focus:outline-none focus:ring-2 focus:ring-primary"
@@ -64,6 +74,21 @@ export function LLMPage() {
         onDelete={handleDelete}
         onView={handleView}
       />
+
+      <LLMFormModal
+        open={isCreateOpen}
+        onOpenChange={setIsCreateOpen}
+        mode="create"
+      />
+
+      {editingProvider && (
+        <LLMFormModal
+          open={!!editingProvider}
+          onOpenChange={() => setEditingProvider(null)}
+          mode="edit"
+          initialData={editingProvider}
+        />
+      )}
     </div>
   );
 }
