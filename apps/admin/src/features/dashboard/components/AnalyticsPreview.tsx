@@ -1,38 +1,82 @@
+'use client';
+
+import { useRouter } from 'next/navigation';
 import { Card, CardContent, CardHeader, CardTitle } from '@/shared/components/ui';
-import { TrendingUp, AlertCircle, ShoppingBag } from 'lucide-react';
+import { Icon, type IconName } from '@/shared/components/ui/Icons';
+import { useAuth } from '@/features/auth/hooks/use-auth';
 
 interface AnalyticsPreviewProps {
-  data: {
+  data?: {
     totalRequests: number;
     successRate: number;
     errorRate: number;
     conversions: number;
+    activeChats: number;
+    escalationChats: number;
+    totalOrders: number;
   };
 }
 
+interface AnalyticsItem {
+  label: string;
+  value: string | number;
+  icon: IconName;
+}
+
 export function AnalyticsPreview({ data }: AnalyticsPreviewProps) {
-  const items = [
-    { label: 'Запросов', value: data.totalRequests.toLocaleString(), icon: <TrendingUp className="w-4 h-4" /> },
-    { label: 'Успешность', value: `${data.successRate}%`, icon: <TrendingUp className="w-4 h-4 text-green-500" /> },
-    { label: 'Сбои', value: `${data.errorRate}%`, icon: <AlertCircle className="w-4 h-4 text-red-500" /> },
-    { label: 'Покупок', value: data.conversions.toLocaleString(), icon: <ShoppingBag className="w-4 h-4" /> },
+  const router = useRouter();
+  const { isAdmin } = useAuth();
+
+  const safeData = {
+    totalRequests: data?.totalRequests ?? 0,
+    successRate: data?.successRate ?? 0,
+    errorRate: data?.errorRate ?? 0,
+    conversions: data?.conversions ?? 0,
+    activeChats: data?.activeChats ?? 0,
+    escalationChats: data?.escalationChats ?? 0,
+    totalOrders: data?.totalOrders ?? 0,
+  };
+
+  // Для админа — показываем общую аналитику
+  const adminItems: AnalyticsItem[] = [
+    { label: 'Запросов', value: safeData.totalRequests.toLocaleString(), icon: 'TrendingUp' },
+    { label: 'Успешность', value: `${safeData.successRate}%`, icon: 'TrendingUp' },
+    { label: 'Сбои', value: `${safeData.errorRate}%`, icon: 'AlertCircle' },
+    { label: 'Покупок', value: safeData.conversions.toLocaleString(), icon: 'ShoppingBag' },
   ];
+
+  // Для менеджера — показываем метрики по его ботам
+  const managerItems: AnalyticsItem[] = [
+    { label: 'Активные чаты', value: safeData.activeChats, icon: 'MessageSquare' },
+    { label: 'Эскалации', value: safeData.escalationChats, icon: 'AlertCircle' },
+    { label: 'Заказов', value: safeData.totalOrders.toLocaleString(), icon: 'ShoppingBag' },
+    { label: 'Запросов', value: safeData.totalRequests.toLocaleString(), icon: 'TrendingUp' },
+  ];
+
+  const items = isAdmin ? adminItems : managerItems;
 
   return (
     <Card>
       <CardHeader className="flex flex-row items-center justify-between">
         <CardTitle className="text-sm font-medium text-muted-foreground uppercase tracking-wider">
-          Аналитика
+          {isAdmin ? 'Аналитика' : 'Статистика ботов'}
         </CardTitle>
-        <button className="text-xs text-primary hover:underline" onClick={() => window.location.href = '/analytics'}>
-          Подробнее →
-        </button>
+        {isAdmin && (
+          <button
+            className="text-xs text-primary hover:underline"
+            onClick={() => router.push('/analytics')}
+          >
+            Подробнее →
+          </button>
+        )}
       </CardHeader>
       <CardContent>
         <div className="grid grid-cols-2 gap-3">
           {items.map((item) => (
             <div key={item.label} className="flex items-center gap-2 p-2 rounded-lg bg-muted/30">
-              <div className="text-muted-foreground">{item.icon}</div>
+              <div className="text-muted-foreground">
+                <Icon name={item.icon} size={16} />
+              </div>
               <div>
                 <div className="text-sm font-semibold">{item.value}</div>
                 <div className="text-xs text-muted-foreground">{item.label}</div>
