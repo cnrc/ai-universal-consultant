@@ -1,0 +1,50 @@
+import { apiClient } from '@/api/client';
+
+export interface KnowledgeDocument {
+  id: string;
+  customer_id: string;
+  file_name: string;
+  file_path: string;
+  source_url?: string;
+  status: 'pending' | 'processing' | 'ready' | 'error';
+  created_at: string;
+  updated_at: string;
+  is_processed: boolean;
+}
+
+export interface SearchRequest {
+  query: string;
+  top_k?: number;
+}
+
+export interface SearchResult {
+  id: string;
+  document_id: string;
+  chunk_index: number;
+  content: string;
+}
+
+export const knowledgeApi = {
+  uploadDocument: (file: File) => {
+    const formData = new FormData();
+    formData.append('file', file);
+    return apiClient<KnowledgeDocument>('/knowledge/documents', {
+      method: 'POST',
+      body: formData,
+    });
+  },
+  
+  getDocuments: () => apiClient<KnowledgeDocument[]>('/knowledge/documents'),
+  getDocument: (id: string) => apiClient<KnowledgeDocument>(`/knowledge/documents/${id}`),
+  deleteDocument: (id: string) =>
+    apiClient<void>(`/knowledge/documents/${id}`, {
+      method: 'DELETE',
+    }),
+  
+  // Поиск
+  search: (data: SearchRequest) =>
+    apiClient<SearchResult[]>('/knowledge/search', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+};
