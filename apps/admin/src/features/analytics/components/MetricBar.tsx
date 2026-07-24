@@ -1,4 +1,3 @@
-// src/features/analytics/components/MetricBar.tsx
 import { cn } from '@/shared/lib/utils';
 
 interface MetricBarProps {
