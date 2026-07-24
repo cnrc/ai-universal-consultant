@@ -12,8 +12,12 @@ from app.models.phase2 import (
     ApiKey,
     ApiKeyDomain,
     LlmProviderConfig,
+    User,  # 👈 добавляем импорт User
 )
-from app.core.security import hash_widget_api_key
+from app.core.security import (
+    hash_widget_api_key,
+    hash_password,
+)  # 👈 добавляем hash_password
 from app.core.crypto import encrypt_value
 
 TIMEWEB_API_KEY_PLAIN = os.getenv("TIMEWEB_API_KEY_PLAIN", "")
@@ -30,9 +34,14 @@ async def run_seed() -> None:
         return
 
     CUSTOMER_ID = UUID("11111111-2222-3333-4444-555555555555")
+    CUSTOMER_ID2 = UUID("11111111-2222-4444-3333-555555555555")
     LLM_CONFIG_ID = UUID("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb")
     AGENT_ID = UUID("00000000-0000-0000-0000-000000000000")
     KEY_ID = UUID("22222222-3333-4444-5555-666666666666")
+
+    # 👈 Добавляем ID для пользователей
+    ADMIN_USER_ID = UUID("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")
+    MANAGER_USER_ID = UUID("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb")
 
     PUBLIC_ID = "a1b2c3d4e5f6g7h8"
     SECRET_PART = "securetokenforwebwidget32bytes"
@@ -56,7 +65,59 @@ async def run_seed() -> None:
             session.add(customer)
             print("✓ Организация создана.")
 
-        # 2. Провайдер LLM (LlmProviderConfig)
+            # 1. Организация (CustomerAccount)
+            customer_result = await session.execute(
+                select(CustomerAccount).where(CustomerAccount.id == CUSTOMER_ID2)
+            )
+            customer: Optional[CustomerAccount] = customer_result.scalar_one_or_none()
+            if not customer:
+                customer = CustomerAccount(
+                    id=CUSTOMER_ID2,
+                    name="ЕТстостсп",
+                    description="Организация для проверки сквозной работы виджета и DeepSeek",
+                    status="active",
+                    created_at=datetime.now(timezone.utc),
+                )
+                session.add(customer)
+                print("✓ Организация создана.")
+
+        # 👈 2. Администратор
+        admin_result = await session.execute(
+            select(User).where(User.id == ADMIN_USER_ID)
+        )
+        admin: Optional[User] = admin_result.scalar_one_or_none()
+        if not admin:
+            admin = User(
+                id=ADMIN_USER_ID,
+                customer_id=CUSTOMER_ID,
+                email="admin@ai-consultant.com",
+                password_hash=hash_password("admin123"),  # 👈 хешируем пароль
+                role="admin",
+                created_at=datetime.now(timezone.utc),
+                updated_at=datetime.now(timezone.utc),
+            )
+            session.add(admin)
+            print("✓ Администратор создан (admin@ai-consultant.com / admin123)")
+
+        # 👈 3. Менеджер
+        manager_result = await session.execute(
+            select(User).where(User.id == MANAGER_USER_ID)
+        )
+        manager: Optional[User] = manager_result.scalar_one_or_none()
+        if not manager:
+            manager = User(
+                id=MANAGER_USER_ID,
+                customer_id=CUSTOMER_ID2,
+                email="manager@romashka-retail.ru",
+                password_hash=hash_password("manager123"),  # 👈 хешируем пароль
+                role="manager",
+                created_at=datetime.now(timezone.utc),
+                updated_at=datetime.now(timezone.utc),
+            )
+            session.add(manager)
+            print("✓ Менеджер создан (manager@romashka-retail.ru / manager123)")
+
+        # 4. Провайдер LLM (LlmProviderConfig)
         llm_result = await session.execute(
             select(LlmProviderConfig).where(LlmProviderConfig.id == LLM_CONFIG_ID)
         )
@@ -78,7 +139,7 @@ async def run_seed() -> None:
             )
             print("✓ Конфигурация LLM (Timeweb) успешно зашифрована и создана из .env.")
 
-        # 3. ИИ-Агент (Agent)
+        # 5. ИИ-Агент (Agent)
         agent_result = await session.execute(select(Agent).where(Agent.id == AGENT_ID))
         agent: Optional[Agent] = agent_result.scalar_one_or_none()
         if not agent:
@@ -96,7 +157,7 @@ async def run_seed() -> None:
             session.add(agent)
             print("✓ ИИ-Агент успешно создан.")
 
-        # 4. API-ключ для виджета (ApiKey)
+        # 6. API-ключ для виджета (ApiKey)
         api_key_result = await session.execute(
             select(ApiKey).where(ApiKey.public_id == PUBLIC_ID)
         )
@@ -114,7 +175,7 @@ async def run_seed() -> None:
             session.add(api_key_record)
             print("✓ API-ключ для виджета успешно зарегистрирован напрямую.")
 
-        # 5. Добавляем localhost в белый список (ApiKeyDomain)
+        # 7. Добавляем localhost в белый список (ApiKeyDomain)
         domain_result = await session.execute(
             select(ApiKeyDomain).where(
                 ApiKeyDomain.api_key_id == KEY_ID,
@@ -140,6 +201,9 @@ async def run_seed() -> None:
         print(
             "Скопируйте строку выше целиком в ваш корневой .env в переменную NEXT_PUBLIC_WIDGET_API_KEY!\n"
         )
+        print("\n👤 ПОЛЬЗОВАТЕЛИ ДЛЯ ВХОДА В АДМИНКУ:")
+        print("  Админ:  admin@ai-consultant.com / admin123")
+        print("  Менеджер: manager@romashka-retail.ru / manager123")
         print("🎉 База данных успешно настроена!")
 
 
