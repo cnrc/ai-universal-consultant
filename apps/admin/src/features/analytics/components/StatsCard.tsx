@@ -1,4 +1,3 @@
-// src/features/analytics/components/StatsCard.tsx
 import { ReactNode } from 'react';
 import { Card, CardContent } from '@/shared/components/ui';
 import { cn } from '@/shared/lib/utils';
