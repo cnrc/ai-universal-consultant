@@ -1,4 +1,3 @@
-// src/features/agents/components/AgentCard.tsx
 import { Bot, Power, Edit, Trash2, MessageSquare } from 'lucide-react';
 import { Card, CardContent } from '@/shared/components/ui';
 import { Agent } from '../hooks/use-agents';
@@ -43,7 +42,9 @@ export function AgentCard({
           <div>
             LLM:{' '}
             <span className="text-foreground">
-              {agent.provider_type ? `${agent.provider_type} · ${agent.model_name}` : '—'}
+              {agent.provider_type && agent.model_name
+                ? `${agent.provider_type} · ${agent.model_name}`
+                : '—'}
             </span>
           </div>
           <div>
@@ -52,7 +53,7 @@ export function AgentCard({
           </div>
         </div>
 
-        <div className="flex gap-2 mt-4 pt-4 border-t">
+        <div className="flex flex-wrap gap-2 mt-4 pt-4 border-t">
           {onChats && (
             <button
               onClick={() => onChats(agent.id)}
