@@ -1,12 +1,13 @@
 import { useState, useRef } from 'react';
-import { Upload, X, FileText } from 'lucide-react';
+import { Upload, X, FileText, Loader2 } from 'lucide-react';
 import { cn } from '@/shared/lib/utils';
 
 interface UploadZoneProps {
   onUpload?: (files: File[]) => void;
+  isUploading?: boolean;
 }
 
-export function UploadZone({ onUpload }: UploadZoneProps) {
+export function UploadZone({ onUpload, isUploading = false }: UploadZoneProps) {
   const [isDragging, setIsDragging] = useState(false);
   const [files, setFiles] = useState<File[]>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -24,13 +25,15 @@ export function UploadZone({ onUpload }: UploadZoneProps) {
   const handleDrop = (e: React.DragEvent) => {
     e.preventDefault();
     setIsDragging(false);
-    const droppedFiles = Array.from(e.dataTransfer.files);
-    setFiles(droppedFiles);
-    onUpload?.(droppedFiles);
+    if (!isUploading) {
+      const droppedFiles = Array.from(e.dataTransfer.files);
+      setFiles(droppedFiles);
+      onUpload?.(droppedFiles);
+    }
   };
 
   const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (e.target.files) {
+    if (e.target.files && !isUploading) {
       const selectedFiles = Array.from(e.target.files);
       setFiles(selectedFiles);
       onUpload?.(selectedFiles);
@@ -38,7 +41,15 @@ export function UploadZone({ onUpload }: UploadZoneProps) {
   };
 
   const removeFile = (index: number) => {
-    setFiles((prev) => prev.filter((_, i) => i !== index));
+    if (!isUploading) {
+      setFiles((prev) => prev.filter((_, i) => i !== index));
+    }
+  };
+
+  const handleUpload = () => {
+    if (files.length > 0 && onUpload) {
+      onUpload(files);
+    }
   };
 
   const formatFileSize = (bytes: number) => {
@@ -55,12 +66,14 @@ export function UploadZone({ onUpload }: UploadZoneProps) {
         onDragLeave={handleDragLeave}
         onDrop={handleDrop}
         className={cn(
-          'border-2 border-dashed rounded-lg p-8 text-center transition-colors cursor-pointer',
+          'border-2 border-dashed rounded-lg p-8 text-center transition-colors',
+          isUploading && 'opacity-50 cursor-not-allowed pointer-events-none',
           isDragging
             ? 'border-primary bg-primary/5'
-            : 'border-muted hover:border-primary/50 hover:bg-muted/20'
+            : 'border-muted hover:border-primary/50 hover:bg-muted/20',
+          !isUploading && 'cursor-pointer'
         )}
-        onClick={() => fileInputRef.current?.click()}
+        onClick={() => !isUploading && fileInputRef.current?.click()}
       >
         <input
           ref={fileInputRef}
@@ -69,11 +82,18 @@ export function UploadZone({ onUpload }: UploadZoneProps) {
           accept=".pdf,.docx,.doc,.txt,.md,.csv,.xlsx,.xls"
           onChange={handleFileSelect}
           className="hidden"
+          disabled={isUploading}
         />
-        <Upload className="w-10 h-10 text-muted-foreground mx-auto mb-3" />
-        <p className="font-medium">Перетащите файлы сюда</p>
+        {isUploading ? (
+          <Loader2 className="w-10 h-10 text-primary mx-auto mb-3 animate-spin" />
+        ) : (
+          <Upload className="w-10 h-10 text-muted-foreground mx-auto mb-3" />
+        )}
+        <p className="font-medium">
+          {isUploading ? 'Загрузка...' : 'Перетащите файлы сюда'}
+        </p>
         <p className="text-sm text-muted-foreground">
-          или выберите вручную
+          {isUploading ? 'Пожалуйста, подождите...' : 'или выберите вручную'}
         </p>
         <p className="text-xs text-muted-foreground mt-2">
           PDF, DOCX, TXT, CSV, XLSX · до 25 МБ на файл
@@ -97,20 +117,26 @@ export function UploadZone({ onUpload }: UploadZoneProps) {
               </div>
               <button
                 onClick={() => removeFile(index)}
-                className="p-1 rounded hover:bg-muted transition-colors"
+                className="p-1 rounded hover:bg-muted transition-colors disabled:opacity-50"
+                disabled={isUploading}
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
           ))}
           <button
-            onClick={() => {
-              console.log('Upload files:', files);
-              setFiles([]);
-            }}
-            className="px-4 py-2 bg-primary text-primary-foreground rounded-lg text-sm hover:bg-primary/90 transition-colors"
+            onClick={handleUpload}
+            disabled={isUploading || files.length === 0}
+            className="px-4 py-2 bg-primary text-primary-foreground rounded-lg text-sm hover:bg-primary/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
           >
-            Загрузить файлы
+            {isUploading ? (
+              <>
+                <Loader2 className="w-4 h-4 animate-spin" />
+                Загрузка...
+              </>
+            ) : (
+              `Загрузить ${files.length} файл${files.length > 1 ? 'ов' : ''}`
+            )}
           </button>
         </div>
       )}
