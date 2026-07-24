@@ -5,6 +5,9 @@ import { useRouter, usePathname } from 'next/navigation';
 import { Header } from '@/shared/components/Header';
 import { Sidebar } from '@/shared/components/Sidebar';
 import { useAuth } from '@/features/auth/hooks/use-auth';
+import { Icon } from '@/shared/components/ui/Icons';
+
+const PUBLIC_FOR_ADMIN = ['/organizations', '/analytics', '/settings'];
 
 export default function DashboardLayout({
   children,
@@ -13,43 +16,60 @@ export default function DashboardLayout({
 }) {
   const router = useRouter();
   const pathname = usePathname();
-  const { user, isAuthenticated, isLoading } = useAuth();
+  const { user, isAuthenticated, isLoading, isAdmin, getCustomerId } = useAuth();
 
   useEffect(() => {
-    if (!isLoading && !isAuthenticated) {
+    if (isLoading) return;
+
+    if (!isAuthenticated) {
       router.push('/login');
       return;
     }
 
-    if (!isLoading && isAuthenticated && user?.role === 'admin') {
-      if (pathname === '/dashboard') {
-        const currentOrgId = localStorage.getItem('currentOrgId');
-        if (!currentOrgId) {
-          router.push('/organizations');
-          return;
-        }
+    if (!isAdmin) {
+      if (pathname === '/organizations') {
+        router.push('/dashboard');
+        return;
       }
-      if (pathname !== '/organizations' && pathname !== '/dashboard') {
-        const currentOrgId = localStorage.getItem('currentOrgId');
-        if (!currentOrgId) {
-          router.push('/organizations');
-          return;
-        }
+      const customerId = getCustomerId();
+      if (customerId) {
+        localStorage.setItem('tenant_id', customerId);
       }
+      return;
     }
 
-  }, [isLoading, isAuthenticated, user, pathname, router]);
+    if (isAdmin) {
+      const currentOrgId = typeof window !== 'undefined' 
+        ? localStorage.getItem('currentOrgId') 
+        : null;
+
+      if (pathname === '/organizations') {
+        return;
+      }
+
+      if (PUBLIC_FOR_ADMIN.includes(pathname)) {
+        return;
+      }
+
+      if (!currentOrgId) {
+        router.push('/organizations');
+        return;
+      }
+    }
+  }, [isLoading, isAuthenticated, user, isAdmin, pathname, router, getCustomerId]);
 
   if (isLoading) {
     return (
       <div className="flex items-center justify-center min-h-screen">
-        Загрузка...
+        <div className="flex items-center gap-2">
+          <Icon name="Loader2" className="h-5 w-5 animate-spin text-primary" />
+          <span>Загрузка...</span>
+        </div>
       </div>
     );
   }
 
-  // Если не залогинен — ничего не показываем (редирект уже сработал)
-  if (!isAuthenticated) {
+  if (!isAuthenticated || !user) {
     return null;
   }
 
