@@ -195,3 +195,41 @@ async def get_widget_context(
     return WidgetAuthContext(
         customer_id=api_key_record.customer_id, agent_id=api_key_record.agent_id
     )
+
+
+async def get_effective_customer_id(
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> UUID:
+    """
+    Получает customer_id с учетом tenant переключения для админа.
+
+    Проверки:
+    1. Аутентификация (через get_current_user)
+    2. Авторизация (только админ может переключать tenant)
+    3. Валидация UUID
+    4. Существование tenant в БД
+    """
+    if current_user.role != "admin":
+        return current_user.customer_id
+
+    tenant_id = request.headers.get("X-Tenant-ID")
+
+    if not tenant_id:
+        return current_user.customer_id
+
+    try:
+        tenant_uuid = UUID(tenant_id)
+    except ValueError:
+        return current_user.customer_id
+
+    from app.services.customer_account import CustomerAccountService
+
+    service = CustomerAccountService(db)
+    account = await service.get(tenant_uuid)
+
+    if account is None:
+        return current_user.customer_id
+
+    return tenant_uuid
