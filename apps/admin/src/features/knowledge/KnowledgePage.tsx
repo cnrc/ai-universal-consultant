@@ -5,58 +5,91 @@ import { Search, X } from 'lucide-react';
 import { useKnowledge, Document } from './hooks/use-knowledge';
 import { DocumentTable } from './components/DocumentTable';
 import { UploadZone } from './components/UploadZone';
+import { useToast } from '@/shared/hooks/use-toast';
 
 export function KnowledgePage() {
-  const { documents, isLoading } = useKnowledge();
+  const { success, error } = useToast();
+  const { 
+    documents, 
+    isLoading, 
+    uploadDocument, 
+    deleteDocument,
+    searchDocuments,
+    isSearching,
+    isUploading,
+  } = useKnowledge();
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState<Document[] | null>(null);
-  const [isSearching, setIsSearching] = useState(false);
 
-  // Фильтрация документов по названию
   const filteredDocs = documents.filter(
     (doc) =>
-      doc.file_name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      doc.organization_name.toLowerCase().includes(searchQuery.toLowerCase())
+      doc.file_name.toLowerCase().includes(searchQuery.toLowerCase())
   );
 
-  // Поиск по содержимому (имитация)
-  const handleSearch = () => {
+  const handleSearch = async () => {
     if (!searchQuery.trim()) {
       setSearchResults(null);
-      setIsSearching(false);
       return;
     }
 
-    setIsSearching(true);
-    
-    // Имитация поиска по содержимому
-    // В реальном приложении здесь был бы запрос к API
-    setTimeout(() => {
-      const results = documents.filter((doc) => {
-        // Ищем в названии
-        if (doc.file_name.toLowerCase().includes(searchQuery.toLowerCase())) {
-          return true;
-        }
-        // Имитация поиска в содержимом (для демо)
-        // В реальности здесь был бы поиск по chunks
-        return doc.file_name.toLowerCase().includes('catalog') || 
-               doc.file_name.toLowerCase().includes('faq');
+    try {
+      const results = await searchDocuments.mutateAsync({
+        query: searchQuery,
+        top_k: 10,
       });
-      setSearchResults(results.length > 0 ? results : []);
-      setIsSearching(false);
-    }, 500);
+
+      const formattedResults: Document[] = results.map((r) => ({
+        id: r.id,
+        file_name: `Результат поиска #${r.chunk_index + 1}`,
+        status: 'ready' as const,
+        organization_id: '',
+        organization_name: 'Организация',
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+        file_size: undefined,
+        source_url: undefined,
+      }));
+      setSearchResults(formattedResults);
+    } catch {
+      error('Ошибка при поиске');
+      setSearchResults([]);
+    }
   };
 
   const clearSearch = () => {
     setSearchQuery('');
     setSearchResults(null);
-    setIsSearching(false);
+  };
+
+  const handleUpload = async (files: File[]) => {
+    try {
+      for (const file of files) {
+        await uploadDocument.mutateAsync(file);
+      }
+      success(`Загружено ${files.length} файлов`);
+    } catch {
+      error('Ошибка при загрузке файлов');
+    }
+  };
+
+  const handleDelete = async (id: string) => {
+    if (!confirm('Удалить документ?')) return;
+    try {
+      await deleteDocument.mutateAsync(id);
+      success('Документ удален');
+    } catch {
+      error('Ошибка при удалении');
+    }
   };
 
   const displayedDocs = searchResults !== null ? searchResults : filteredDocs;
 
   if (isLoading) {
-    return <div className="text-center py-12">Загрузка...</div>;
+    return (
+      <div className="flex items-center justify-center min-h-[60vh]">
+        <div className="animate-pulse text-muted-foreground">Загрузка...</div>
+      </div>
+    );
   }
 
   return (
@@ -68,10 +101,8 @@ export function KnowledgePage() {
         </p>
       </div>
 
-      {/* Upload Zone */}
-      <UploadZone />
+      <UploadZone onUpload={handleUpload} isUploading={isUploading} />
 
-      {/* Поиск */}
       <div className="flex flex-col sm:flex-row gap-3">
         <div className="relative flex-1 max-w-2xl">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
@@ -101,7 +132,6 @@ export function KnowledgePage() {
         </button>
       </div>
 
-      {/* Результаты поиска */}
       {searchResults !== null && (
         <div className="flex items-center gap-2 text-sm">
           <span className="font-medium">
@@ -116,11 +146,11 @@ export function KnowledgePage() {
         </div>
       )}
 
-      {/* Таблица документов */}
       <DocumentTable
         documents={displayedDocs}
         searchQuery={searchQuery}
         isSearching={isSearching}
+        onDelete={handleDelete}
       />
     </div>
   );
