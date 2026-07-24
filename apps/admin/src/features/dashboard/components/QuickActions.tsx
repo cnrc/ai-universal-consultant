@@ -1,10 +1,14 @@
+// src/features/dashboard/components/QuickActions.tsx
+'use client';
+
 import Link from 'next/link';
 import { Card, CardContent, CardHeader, CardTitle } from '@/shared/components/ui';
+import { Icon, type IconName } from '@/shared/components/ui/Icons';
 
 interface QuickAction {
   label: string;
   desc: string;
-  icon: string;
+  icon: IconName;
   href: string;
 }
 
@@ -27,8 +31,8 @@ export function QuickActions({ items }: QuickActionsProps) {
             href={action.href}
             className="flex items-center gap-3 p-3 rounded-lg border hover:border-primary transition-colors"
           >
-            <div className="w-9 h-9 rounded-md bg-primary/10 text-primary flex items-center justify-center shrink-0 text-lg">
-              {action.icon}
+            <div className="w-9 h-9 rounded-md bg-primary/10 text-primary flex items-center justify-center shrink-0">
+              <Icon name={action.icon} size={18} />
             </div>
             <div className="text-left">
               <div className="font-medium text-sm">{action.label}</div>
