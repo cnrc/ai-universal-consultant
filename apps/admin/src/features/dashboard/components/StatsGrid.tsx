@@ -1,5 +1,7 @@
+'use client';
+
 import { Card, CardContent } from '@/shared/components/ui';
-import { Bot, Database, Tag, Key } from 'lucide-react';
+import { Icon, type IconName } from '@/shared/components/ui/Icons';
 
 interface StatsGridProps {
   items: {
@@ -9,23 +11,23 @@ interface StatsGridProps {
   }[];
 }
 
-const ICON_MAP = {
-  'Активные агенты': Bot,
-  'Документов в базе': Database,
-  'Позиций в прайсе': Tag,
-  'API-ключей': Key,
+const ICON_MAP: Record<string, IconName> = {
+  'Активные агенты': 'Bot',
+  'Документов в базе': 'Database',
+  'Позиций в прайсе': 'Tag',
+  'API-ключей': 'Key',
 };
 
 export function StatsGrid({ items }: StatsGridProps) {
   return (
     <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
       {items.map((item) => {
-        const Icon = ICON_MAP[item.label as keyof typeof ICON_MAP] || Bot;
+        const iconName = ICON_MAP[item.label] || 'Bot';
         return (
           <Card key={item.label}>
             <CardContent className="pt-6">
               <div className="flex justify-between items-start">
-                <Icon className="w-5 h-5 text-muted-foreground" />
+                <Icon name={iconName} size={20} className="text-muted-foreground" />
               </div>
               <div className="text-3xl font-bold mt-2">{item.value}</div>
               <div className="text-sm text-muted-foreground">{item.label}</div>
