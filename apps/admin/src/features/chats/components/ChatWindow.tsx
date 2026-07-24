@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from 'react';
-import { Send } from 'lucide-react';
+import { Send, Loader2 } from 'lucide-react';
 import { Chat } from '../hooks/use-chats';
 import { ChatMessage } from './ChatMessage';
 import { ChatStatusBadge } from './ChatStatusBadge';
@@ -7,9 +7,10 @@ import { ChatStatusBadge } from './ChatStatusBadge';
 interface ChatWindowProps {
   chat: Chat;
   onSendMessage?: (chatId: string, message: string) => void;
+  isLoading?: boolean;
 }
 
-export function ChatWindow({ chat, onSendMessage }: ChatWindowProps) {
+export function ChatWindow({ chat, onSendMessage, isLoading = false }: ChatWindowProps) {
   const [input, setInput] = useState('');
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
@@ -22,7 +23,7 @@ export function ChatWindow({ chat, onSendMessage }: ChatWindowProps) {
   }, [chat.messages]);
 
   const handleSend = () => {
-    if (input.trim()) {
+    if (input.trim() && !isLoading) {
       onSendMessage?.(chat.id, input.trim());
       setInput('');
     }
@@ -55,9 +56,19 @@ export function ChatWindow({ chat, onSendMessage }: ChatWindowProps) {
 
       {/* Messages */}
       <div className="flex-1 overflow-y-auto p-4 space-y-2">
-        {chat.messages.map((message) => (
-          <ChatMessage key={message.id} message={message} />
-        ))}
+        {isLoading ? (
+          <div className="flex items-center justify-center h-full text-muted-foreground">
+            <Loader2 className="w-6 h-6 animate-spin" />
+          </div>
+        ) : chat.messages.length === 0 ? (
+          <div className="flex items-center justify-center h-full text-muted-foreground text-sm">
+            Нет сообщений
+          </div>
+        ) : (
+          chat.messages.map((message) => (
+            <ChatMessage key={message.id} message={message} />
+          ))
+        )}
         <div ref={messagesEndRef} />
       </div>
 
@@ -65,15 +76,16 @@ export function ChatWindow({ chat, onSendMessage }: ChatWindowProps) {
       <div className="flex items-center gap-2 p-3 border-t shrink-0">
         <input
           type="text"
-          placeholder="Введите сообщение..."
+          placeholder={isLoading ? 'Загрузка...' : 'Введите сообщение...'}
           value={input}
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={handleKeyDown}
-          className="flex-1 px-3 py-2 border rounded-lg text-sm bg-background focus:outline-none focus:ring-2 focus:ring-primary"
+          disabled={isLoading}
+          className="flex-1 px-3 py-2 border rounded-lg text-sm bg-background focus:outline-none focus:ring-2 focus:ring-primary disabled:opacity-50"
         />
         <button
           onClick={handleSend}
-          disabled={!input.trim()}
+          disabled={!input.trim() || isLoading}
           className="p-2 bg-primary text-primary-foreground rounded-lg hover:bg-primary/90 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
         >
           <Send className="w-4 h-4" />
