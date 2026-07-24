@@ -144,6 +144,8 @@ services:
     build:
       context: ./
       dockerfile: Dockerfile.admin
+      args:
+        - NEXT_PUBLIC_API_URL=${NEXT_PUBLIC_API_URL}
     container_name: admin
     ports:
       - "${ADMIN_PORT:-3000}:3000"
