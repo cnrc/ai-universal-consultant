@@ -1,4 +1,4 @@
-import { Edit, Trash2, Eye } from 'lucide-react';
+import { Edit, Trash2 } from 'lucide-react';
 import { Card, CardContent } from '@/shared/components/ui';
 import { LLMProvider } from '../hooks/use-llm';
 import { ProviderStatusBadge } from './ProviderStatusBadge';
@@ -14,7 +14,6 @@ export function ProviderTable({
   providers,
   onEdit,
   onDelete,
-  onView,
 }: ProviderTableProps) {
   if (providers.length === 0) {
     return (
@@ -49,9 +48,6 @@ export function ProviderTable({
                   Настройки
                 </th>
                 <th className="text-left py-3 px-4 font-medium text-muted-foreground text-xs uppercase tracking-wider">
-                  Организация
-                </th>
-                <th className="text-left py-3 px-4 font-medium text-muted-foreground text-xs uppercase tracking-wider">
                   Обновлена
                 </th>
                 <th className="text-right py-3 px-4 font-medium text-muted-foreground text-xs uppercase tracking-wider">
@@ -66,26 +62,14 @@ export function ProviderTable({
                     <ProviderStatusBadge providerType={provider.provider_type} />
                   </td>
                   <td className="py-3 px-4 font-mono text-sm">{provider.model_name}</td>
-                  <td className="py-3 px-4 text-muted-foreground text-xs font-mono">
+                  <td className="py-3 px-4 text-muted-foreground text-xs font-mono max-w-50 truncate">
                     {JSON.stringify(provider.settings)}
-                  </td>
-                  <td className="py-3 px-4 text-muted-foreground text-sm">
-                    {provider.organization_name}
                   </td>
                   <td className="py-3 px-4 text-muted-foreground text-sm">
                     {formatDate(provider.updated_at)}
                   </td>
                   <td className="py-3 px-4 text-right">
                     <div className="flex justify-end gap-1">
-                      {onView && (
-                        <button
-                          onClick={() => onView(provider)}
-                          className="p-1 rounded hover:bg-muted transition-colors"
-                          aria-label="Просмотр"
-                        >
-                          <Eye className="w-4 h-4" />
-                        </button>
-                      )}
                       {onEdit && (
                         <button
                           onClick={() => onEdit(provider)}
