@@ -1,12 +1,17 @@
 'use client';
 
 import { useState } from 'react';
-import { usePricing } from './hooks/use-pricing';
+import { usePricing, Product, Service } from './hooks/use-pricing';
 import { ProductsTab } from './components/ProductsTab';
 import { ServicesTab } from './components/ServicesTab';
 import { PricesTab } from './components/PricesTab';
 import { ImportTab } from './components/ImportTab';
 import { LookupTab } from './components/LookupTab';
+import { ProductModal } from './components/ProductModal';
+import { ServiceModal } from './components/ServiceModal';
+import { Alert, AlertDescription } from '@/shared/components/ui/Alert';
+import { Button } from '@/shared/components/ui/Button';
+import { Icons } from '@/shared/components/ui/Icons';
 
 type TabType = 'products' | 'services' | 'prices' | 'import' | 'lookup';
 
@@ -18,20 +23,124 @@ const TABS: { id: TabType; label: string }[] = [
   { id: 'lookup', label: 'Поиск цены' },
 ];
 
+// ✅ Типизированные состояния модалок
+interface ProductModalState {
+  isOpen: boolean;
+  product?: Product;
+}
+
+interface ServiceModalState {
+  isOpen: boolean;
+  service?: Service;
+}
+
 export function PricingPage() {
-  const { products, services, prices, isLoading } = usePricing();
   const [activeTab, setActiveTab] = useState<TabType>('products');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [selectedCategory, setSelectedCategory] = useState('all');
+  
+  const [productModal, setProductModal] = useState<ProductModalState>({ isOpen: false });
+  const [serviceModal, setServiceModal] = useState<ServiceModalState>({ isOpen: false });
+
+  const {
+    products,
+    services,
+    prices,
+    allCategories,
+    isLoading,
+    isError,
+    createProduct,
+    updateProduct,
+    deleteProduct,
+    createService,
+    updateService,
+    deleteService,
+    refetch,
+  } = usePricing({
+    search: searchQuery,
+    category: selectedCategory === 'all' ? undefined : selectedCategory,
+  });
+
+  const handleSearch = (query: string) => {
+    setSearchQuery(query);
+  };
+
+  const handleFilterCategory = (category: string) => {
+    setSelectedCategory(category);
+  };
+
+  const handleDeleteProduct = (id: string) => {
+    if (window.confirm('Удалить товар?')) {
+      deleteProduct.mutate(id);
+    }
+  };
+
+  const handleDeleteService = (id: string) => {
+    if (window.confirm('Удалить услугу?')) {
+      deleteService.mutate(id);
+    }
+  };
 
   if (isLoading) {
-    return <div className="text-center py-12">Загрузка...</div>;
+    return (
+      <div className="flex items-center justify-center min-h-[60vh]">
+        <div className="animate-pulse text-muted-foreground">Загрузка...</div>
+      </div>
+    );
+  }
+
+  if (isError) {
+    return (
+      <div className="flex items-center justify-center min-h-[60vh]">
+        <Alert variant="destructive" className="max-w-md">
+          <Icons.AlertCircle className="h-4 w-4" />
+          <AlertDescription>
+            Ошибка загрузки данных
+            <Button
+              variant="outline"
+              size="sm"
+              className="mt-2"
+              onClick={() => refetch()}
+            >
+              <Icons.RefreshCw className="h-4 w-4 mr-1" />
+              Попробовать снова
+            </Button>
+          </AlertDescription>
+        </Alert>
+      </div>
+    );
   }
 
   const renderTab = () => {
     switch (activeTab) {
       case 'products':
-        return <ProductsTab products={products} />;
+        return (
+          <ProductsTab
+            products={products}
+            categories={allCategories}
+            onAdd={() => setProductModal({ isOpen: true, product: undefined })}
+            onEdit={(product) => setProductModal({ isOpen: true, product })}
+            onDelete={handleDeleteProduct}
+            onSearch={handleSearch}
+            onFilterCategory={handleFilterCategory}
+            searchQuery={searchQuery}
+            selectedCategory={selectedCategory}
+          />
+        );
       case 'services':
-        return <ServicesTab services={services} />;
+        return (
+          <ServicesTab
+            services={services}
+            categories={allCategories}
+            onAdd={() => setServiceModal({ isOpen: true, service: undefined })}
+            onEdit={(service) => setServiceModal({ isOpen: true, service })}
+            onDelete={handleDeleteService}
+            onSearch={handleSearch}
+            onFilterCategory={handleFilterCategory}
+            searchQuery={searchQuery}
+            selectedCategory={selectedCategory}
+          />
+        );
       case 'prices':
         return <PricesTab prices={prices} />;
       case 'import':
@@ -52,12 +161,12 @@ export function PricingPage() {
         </p>
       </div>
 
-      <div className="flex gap-6 border-b">
+      <div className="flex gap-6 border-b overflow-x-auto">
         {TABS.map((tab) => (
           <button
             key={tab.id}
             onClick={() => setActiveTab(tab.id)}
-            className={`pb-2 text-sm font-medium transition-colors border-b-2 ${
+            className={`pb-2 text-sm font-medium transition-colors border-b-2 whitespace-nowrap ${
               activeTab === tab.id
                 ? 'border-primary text-primary'
                 : 'border-transparent text-muted-foreground hover:text-foreground'
@@ -69,6 +178,35 @@ export function PricingPage() {
       </div>
 
       {renderTab()}
+
+      {/* Модалки */}
+      <ProductModal
+        isOpen={productModal.isOpen}
+        onClose={() => setProductModal({ isOpen: false, product: undefined })}
+        initialData={productModal.product}
+        onSave={async (data) => {
+          if (productModal.product) {
+            await updateProduct.mutateAsync({ id: productModal.product.id, data });
+          } else {
+            await createProduct.mutateAsync(data);
+          }
+          setProductModal({ isOpen: false, product: undefined });
+        }}
+      />
+
+      <ServiceModal
+        isOpen={serviceModal.isOpen}
+        onClose={() => setServiceModal({ isOpen: false, service: undefined })}
+        initialData={serviceModal.service}
+        onSave={async (data) => {
+          if (serviceModal.service) {
+            await updateService.mutateAsync({ id: serviceModal.service.id, data });
+          } else {
+            await createService.mutateAsync(data);
+          }
+          setServiceModal({ isOpen: false, service: undefined });
+        }}
+      />
     </div>
   );
 }
