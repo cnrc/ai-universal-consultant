@@ -1,35 +1,88 @@
-const BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
+import { getTenantId } from '@/shared/utils/tenant';
+
+interface RequestOptions extends RequestInit {
+  params?: Record<string, string | number | boolean>;
+}
 
 export async function apiClient<T>(
-  endpoint: string, 
-  options: RequestInit = {}
+  endpoint: string,
+  options: RequestOptions = {}
 ): Promise<T> {
-  const tenantId = typeof window !== 'undefined' ? localStorage.getItem('tenant_id') : null;
+  const baseUrl = process.env.NEXT_PUBLIC_API_URL || '';
+  const url = new URL(`${baseUrl}${endpoint}`);
 
-  const response = await fetch(`${BASE_URL}${endpoint}`, {
+  if (options.params) {
+    Object.entries(options.params).forEach(([key, value]) => {
+      if (value !== undefined && value !== null) {
+        url.searchParams.append(key, String(value));
+      }
+    });
+  }
+
+  const token = typeof window !== 'undefined' ? localStorage.getItem('access_token') : null;
+  const tenantId = getTenantId();
+
+  const headers: Record<string, string> = {};
+  const isFormData = options.body instanceof FormData;
+  
+  if (!isFormData) {
+    headers['Content-Type'] = 'application/json';
+  }
+
+  if (token) {
+    headers['Authorization'] = `Bearer ${token}`;
+  }
+
+  if (tenantId) {
+    headers['X-Tenant-ID'] = tenantId;
+  }
+
+  if (options.headers) {
+    if (options.headers instanceof Headers) {
+      options.headers.forEach((value, key) => {
+        headers[key] = value;
+      });
+    } else if (Array.isArray(options.headers)) {
+      options.headers.forEach(([key, value]) => {
+        headers[key] = value;
+      });
+    } else {
+      Object.entries(options.headers).forEach(([key, value]) => {
+        if (value !== undefined && value !== null) {
+          headers[key] = String(value);
+        }
+      });
+    }
+  }
+
+  const response = await fetch(url.toString(), {
     ...options,
-    headers: {
-      'Content-Type': 'application/json',
-      ...(tenantId && { 'X-Tenant-ID': tenantId }),
-      ...options.headers,
-    },
+    headers,
+    credentials: 'include',
   });
 
-  if (!response.ok) {
-    const body = await response.text().catch(() => "");
-    let detail: string | undefined;
-
-    try {
-      detail = body ? (JSON.parse(body) as { detail?: string }).detail : undefined;
-    } catch {
-      // ignore non-JSON bodies
+  if (response.status === 401) {
+    if (typeof window !== 'undefined') {
+      localStorage.removeItem('access_token');
+      localStorage.removeItem('user_data');
+      localStorage.removeItem('currentOrgId');
+      window.location.href = '/login';
     }
+    throw new Error('Session expired. Please login again.');
+  }
 
-    throw new Error(detail || body || `HTTP error! status: ${response.status}`);
+  if (!response.ok) {
+    let errorMessage = `API Error: ${response.status}`;
+    try {
+      const errorData = await response.json();
+      errorMessage = errorData.detail || errorData.message || errorMessage;
+    } catch {
+    }
+    throw new Error(errorMessage);
   }
 
   if (response.status === 204) {
-    return undefined as T;
+    return {} as T;
   }
 
   return response.json();
