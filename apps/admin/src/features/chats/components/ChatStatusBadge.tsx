@@ -1,4 +1,3 @@
-// src/features/chats/components/ChatStatusBadge.tsx
 import { cn } from '@/shared/lib/utils';
 
 interface ChatStatusBadgeProps {
