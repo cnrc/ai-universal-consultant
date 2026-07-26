@@ -13,7 +13,7 @@ export function ServiceModal({ isOpen, onClose, onSave, initialData }: ServiceMo
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [category, setCategory] = useState('');
-  const [durationMinutes, setDurationMinutes] = useState(30);
+  const [durationMinutes, setDurationMinutes] = useState<number | string>(30);
   const [isLoading, setIsLoading] = useState(false);
 
   useEffect(() => {
@@ -36,13 +36,28 @@ export function ServiceModal({ isOpen, onClose, onSave, initialData }: ServiceMo
     e.preventDefault();
     if (!name.trim()) return;
     
+    let duration: number | undefined = undefined;
+    if (durationMinutes !== '' && durationMinutes !== null && durationMinutes !== undefined) {
+      const parsed = typeof durationMinutes === 'string' ? parseInt(durationMinutes) : durationMinutes;
+      const MAX_INT = 2147483647;
+      if (parsed > MAX_INT) {
+        alert('Длительность не может превышать 2 147 483 647 минут');
+        return;
+      }
+      if (parsed < 0) {
+        alert('Длительность не может быть отрицательной');
+        return;
+      }
+      duration = parsed;
+    }
+    
     setIsLoading(true);
     try {
       await onSave({
         name: name.trim(),
         description: description.trim(),
         category: category.trim(),
-        duration_minutes: durationMinutes,
+        duration_minutes: duration,
       });
       onClose();
     } catch (error) {
@@ -91,10 +106,16 @@ export function ServiceModal({ isOpen, onClose, onSave, initialData }: ServiceMo
             <input
               type="number"
               value={durationMinutes}
-              onChange={(e) => setDurationMinutes(Number(e.target.value))}
-              min={1}
+              onChange={(e) => setDurationMinutes(e.target.value)}
+              min={0}
+              max={2147483647}
+              step={1}
+              placeholder="30"
               className="w-full px-3 py-2 border rounded-lg text-sm bg-background focus:outline-none focus:ring-2 focus:ring-primary"
             />
+            <div className="text-[10px] text-muted-foreground">
+              Максимальное значение: 2 147 483 647
+            </div>
           </div>
 
           <div className="space-y-2">
