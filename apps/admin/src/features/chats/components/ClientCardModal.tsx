@@ -1,4 +1,3 @@
-// src/features/chats/components/ClientCardModal.tsx
 import { X, Phone, Mail, User } from 'lucide-react';
 import { Chat } from '../hooks/use-chats';
 
@@ -70,19 +69,7 @@ export function ClientCardModal({ chat, onClose }: ClientCardModalProps) {
               </span>
             </div>
           </div>
-
-          <div className="pt-4 border-t">
-            <label className="text-sm font-medium">Заметки</label>
-            <textarea
-              placeholder="Добавить заметку о клиенте..."
-              className="w-full mt-1 `min-h-20 px-3 py-2 border rounded-lg text-sm bg-background focus:outline-none focus:ring-2 focus:ring-primary"
-            />
-            <button className="mt-2 px-4 py-2 bg-primary text-primary-foreground rounded-lg text-sm hover:bg-primary/90">
-              💾 Сохранить
-            </button>
-          </div>
         </div>
-
         <div className="flex justify-end p-4 border-t">
           <button
             onClick={onClose}
