@@ -1,4 +1,3 @@
-
 import { apiClient } from '@/api/client';
 
 export interface OrderItem {
@@ -7,17 +6,28 @@ export interface OrderItem {
   order_id: string;
   product_id?: string;
   service_id?: string;
+  item_type: 'product' | 'service';  
+  item_name: string;                  
+  sku?: string;
   quantity: number;
   unit_price: number;
+  total_price: number;              
+  currency: string;                 
   created_at: string;
 }
 
 export interface PreliminaryOrder {
   id: string;
   customer_id: string;
+  dialog_id: string;                 
   lead_id: string;
-  total_amount: number;
+  agent_id: string;                
   status: 'draft' | 'confirmed' | 'cancelled';
+  total_amount: number;
+  currency: string;                
+  notes?: string;                    
+  confirmed_at?: string;           
+  confirmed_by_user_id?: string;     
   created_at: string;
   updated_at: string;
   items: OrderItem[];
@@ -38,14 +48,47 @@ export interface GetOrdersParams {
 
 export interface ConfirmOrderResponse {
   order: PreliminaryOrder;
+  message?: string;
+}
+
+export interface OrderItemCreate {
+  item_type: 'product' | 'service';
+  product_id?: string;
+  service_id?: string;
+  item_name: string;
+  sku?: string;
+  quantity: number;
+  unit_price: number;
+  total_price: number;
+  currency?: string;
+}
+
+export interface OrderCreate {
+  dialog_id: string;
+  lead_id: string;
+  agent_id: string;
+  items: OrderItemCreate[];
+  total_amount: number;
+  currency?: string;
+  notes?: string;
+}
+
+export interface OrderUpdate {
+  status?: 'draft' | 'confirmed' | 'cancelled';
+  notes?: string;
 }
 
 export interface EscalationEvent {
   id: string;
   customer_id: string;
   dialog_id: string;
+  lead_id: string;
+  agent_id: string;
   reason?: string;
-  is_resolved: boolean;
+  status: 'open' | 'in_progress' | 'resolved' | 'cancelled';
+  resolved_at?: string;
+  resolved_by_user_id?: string;
+  resolution_notes?: string;    
   created_at: string;
   updated_at: string;
 }
@@ -68,7 +111,6 @@ export interface ResolveEscalationRequest {
 }
 
 export const ordersApi = {
-  // Orders
   getOrders: (params: GetOrdersParams = {}) => {
     const searchParams = new URLSearchParams();
     
@@ -90,13 +132,29 @@ export const ordersApi = {
 
   getOrder: (id: string) => apiClient<PreliminaryOrder>(`/orders/${id}`),
 
+  createOrder: (data: OrderCreate) =>
+    apiClient<PreliminaryOrder>('/orders/', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+
+  updateOrder: (id: string, data: OrderUpdate) =>
+    apiClient<PreliminaryOrder>(`/orders/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(data),
+    }),
+
   confirmOrder: (id: string) =>
     apiClient<ConfirmOrderResponse>(`/orders/${id}/confirm`, {
       method: 'POST',
       body: JSON.stringify({}),
     }),
 
-  // Escalations
+  deleteOrder: (id: string) =>
+    apiClient<void>(`/orders/${id}`, {
+      method: 'DELETE',
+    }),
+
   getEscalations: (params: GetEscalationsParams = {}) => {
     const searchParams = new URLSearchParams();
     
