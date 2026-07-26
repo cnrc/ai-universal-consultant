@@ -9,6 +9,7 @@ from app.db.session import SessionLocal
 from app.services.chat import ChatService
 from app.services.agent import AgentService
 from app.api.dependencies import get_widget_context, WidgetAuthContext
+from app.services.escalation import EscalationService
 
 # Настраиваем логгер для логирования непредвиденных ошибок бэкенда
 logger = logging.getLogger(__name__)
@@ -162,6 +163,16 @@ async def handle_message(
         )
     if is_escalated:
         await chat_service.escalate_dialog(payload.dialog_id)
+        escalation_service = EscalationService(session, context.customer_id)
+        escalation = await escalation_service.create_escalation(
+            dialog_id=payload.dialog_id,
+            lead_id=lead.id,
+            agent_id=context.agent_id,
+            reason=payload.content[:200],
+        )
+        await escalation_service.commit()
+        escalation_service.schedule_notifications(escalation.id)
+        
         reply_text = "Переключаю вас на специалиста поддержки. Пожалуйста, подождите, менеджер уже изучает ваш вопрос."
 
     bot_msg = await chat_service.append_message(
