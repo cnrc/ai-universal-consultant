@@ -1,4 +1,3 @@
-// src/features/chats/components/ChatList.tsx
 import { Chat } from '../hooks/use-chats';
 import { ChatStatusBadge } from './ChatStatusBadge';
 
