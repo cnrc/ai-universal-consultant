@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { usePricing, Product, Service } from './hooks/use-pricing';
+import { usePricing, Product, Service, PriceItem } from './hooks/use-pricing';
 import { ProductsTab } from './components/ProductsTab';
 import { ServicesTab } from './components/ServicesTab';
 import { PricesTab } from './components/PricesTab';
@@ -9,6 +9,7 @@ import { ImportTab } from './components/ImportTab';
 import { LookupTab } from './components/LookupTab';
 import { ProductModal } from './components/ProductModal';
 import { ServiceModal } from './components/ServiceModal';
+import { PriceModal } from './components/PriceModal';
 import { Alert, AlertDescription } from '@/shared/components/ui/Alert';
 import { Button } from '@/shared/components/ui/Button';
 import { Icons } from '@/shared/components/ui/Icons';
@@ -23,7 +24,6 @@ const TABS: { id: TabType; label: string }[] = [
   { id: 'lookup', label: 'Поиск цены' },
 ];
 
-// ✅ Типизированные состояния модалок
 interface ProductModalState {
   isOpen: boolean;
   product?: Product;
@@ -34,6 +34,11 @@ interface ServiceModalState {
   service?: Service;
 }
 
+interface PriceModalState {
+  isOpen: boolean;
+  price?: PriceItem | null;
+}
+
 export function PricingPage() {
   const [activeTab, setActiveTab] = useState<TabType>('products');
   const [searchQuery, setSearchQuery] = useState('');
@@ -41,11 +46,14 @@ export function PricingPage() {
   
   const [productModal, setProductModal] = useState<ProductModalState>({ isOpen: false });
   const [serviceModal, setServiceModal] = useState<ServiceModalState>({ isOpen: false });
+  const [priceModal, setPriceModal] = useState<PriceModalState>({ isOpen: false });
 
   const {
     products,
     services,
     prices,
+    allProducts,
+    allServices,
     allCategories,
     isLoading,
     isError,
@@ -55,6 +63,9 @@ export function PricingPage() {
     createService,
     updateService,
     deleteService,
+    createPrice,
+    updatePrice,
+    deletePrice,
     refetch,
   } = usePricing({
     search: searchQuery,
@@ -79,6 +90,26 @@ export function PricingPage() {
     if (window.confirm('Удалить услугу?')) {
       deleteService.mutate(id);
     }
+  };
+
+  const handleDeletePrice = (id: string) => {
+    if (window.confirm('Удалить цену?')) {
+      deletePrice.mutate(id);
+    }
+  };
+  
+  const handleSavePrice = async (data: {
+    product_id?: string;
+    service_id?: string;
+    price: number;
+    currency?: string;
+  }) => {
+    if (priceModal.price) {
+      await updatePrice.mutateAsync({ id: priceModal.price.id, data });
+    } else {
+      await createPrice.mutateAsync(data);
+    }
+    setPriceModal({ isOpen: false, price: null });
   };
 
   if (isLoading) {
@@ -142,7 +173,29 @@ export function PricingPage() {
           />
         );
       case 'prices':
-        return <PricesTab prices={prices} />;
+        return (
+          <PricesTab
+            prices={prices}
+            products={allProducts.map((p) => ({
+              id: p.id,
+              name: p.name,
+              sku: p.sku,
+            }))}
+            services={allServices.map((s) => ({
+              id: s.id,
+              name: s.name,
+            }))}
+            onAdd={async (data) => {
+              await createPrice.mutateAsync(data);
+            }}
+            onEdit={async (id, data) => {
+              await updatePrice.mutateAsync({ id, data });
+            }}
+            onDelete={handleDeletePrice}
+            isCreating={createPrice.isPending}
+            isUpdating={updatePrice.isPending}
+          />
+        );
       case 'import':
         return <ImportTab />;
       case 'lookup':
@@ -179,7 +232,7 @@ export function PricingPage() {
 
       {renderTab()}
 
-      {/* Модалки */}
+      {/* Модалка товаров */}
       <ProductModal
         isOpen={productModal.isOpen}
         onClose={() => setProductModal({ isOpen: false, product: undefined })}
@@ -194,6 +247,7 @@ export function PricingPage() {
         }}
       />
 
+      {/* Модалка услуг */}
       <ServiceModal
         isOpen={serviceModal.isOpen}
         onClose={() => setServiceModal({ isOpen: false, service: undefined })}
@@ -206,6 +260,24 @@ export function PricingPage() {
           }
           setServiceModal({ isOpen: false, service: undefined });
         }}
+      />
+
+      {/* Модалка цен */}
+      <PriceModal
+        isOpen={priceModal.isOpen}
+        onClose={() => setPriceModal({ isOpen: false, price: null })}
+        onSave={handleSavePrice}
+        initialData={priceModal.price}
+        products={allProducts.map((p) => ({
+          id: p.id,
+          name: p.name,
+          sku: p.sku,
+        }))}
+        services={allServices.map((s) => ({
+          id: s.id,
+          name: s.name,
+        }))}
+        isLoading={createPrice.isPending || updatePrice.isPending}
       />
     </div>
   );
