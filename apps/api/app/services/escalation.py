@@ -2,8 +2,8 @@
 
 from typing import List, Optional
 from uuid import UUID
-
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import select
 
 from app.repositories.orders import (
     EscalationEventRepository,
@@ -11,6 +11,7 @@ from app.repositories.orders import (
     NotificationLogRepository,
 )
 from app.models.orders import EscalationEvent
+from app.models.phase2 import User
 from app.tasks.notifications import send_escalation_notification
 
 
@@ -50,25 +51,28 @@ class EscalationService:
         await self._session.flush()
 
         await self._create_notification_logs(escalation)
-
         return escalation
 
-    async def _create_notification_logs(
-        self,
-        escalation: EscalationEvent,
-    ) -> List[UUID]:
-        """Создать записи notification_log для всех активных целей."""
-        targets = await self._target_repo.list_active()
-        log_ids: List[UUID] = []
-
-        for target in targets:
+    async def _create_notification_logs(self, escalation: EscalationEvent) -> List[UUID]:
+        """Создать уведомления для всех менеджеров с Telegram."""
+        result = await self._session.execute(
+            select(User).where(
+                User.customer_id == self._customer_id,
+                User.role.in_(["manager", "admin"]),
+                User.telegram_user_id.isnot(None),
+            )
+        )
+        managers = result.scalars().all()
+        
+        log_ids = []
+        for manager in managers:
             log_data = {
                 "customer_id": self._customer_id,
-                "notification_target_id": target.id,
+                "notification_target_id": None,
                 "escalation_event_id": escalation.id,
-                "notification_type": target.notification_type,
-                "target_value": target.target_value,
-                "subject": f"New escalation: Dialog {escalation.dialog_id}",
+                "notification_type": "telegram",
+                "target_value": str(manager.telegram_user_id),
+                "subject": f" Новая эскалация: Диалог {escalation.dialog_id}",
                 "body": self._build_notification_body(escalation),
                 "status": "pending",
             }
@@ -90,20 +94,22 @@ class EscalationService:
     def _build_notification_body(self, escalation: EscalationEvent) -> str:
         """Сформировать тело уведомления."""
         return f"""
-New escalation event requires attention:
+*Новая эскалация требует внимания!*
 
-Dialog ID: {escalation.dialog_id}
-Lead ID: {escalation.lead_id}
-Agent ID: {escalation.agent_id}
-Reason: {escalation.reason}
-Created: {escalation.created_at}
+*Диалог:* {escalation.dialog_id}
+*Клиент:* {escalation.lead_id}
+*Причина:* {escalation.reason}
 
-Please review and respond to the customer.
+*Ответьте в этом чате — сообщение уйдет клиенту.*
         """.strip()
 
     async def get_escalation(self, escalation_id: UUID) -> Optional[EscalationEvent]:
-        """Получить эскалацию."""
+        """Получить эскалацию по ID."""
         return await self._escalation_repo.get(escalation_id)
+
+    async def get_active_escalation_by_dialog(self, dialog_id: UUID) -> Optional[EscalationEvent]:
+        """Получить активную эскалацию по диалогу."""
+        return await self._escalation_repo.get_by_dialog(dialog_id)
 
     async def list_escalations(
         self,
