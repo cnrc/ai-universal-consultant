@@ -1,17 +1,28 @@
-import { useState, useRef, useEffect } from 'react';
-import { Send, Loader2 } from 'lucide-react';
+import { useRef, useEffect } from 'react';
+import { Loader2, ShoppingBag } from 'lucide-react';
 import { Chat } from '../hooks/use-chats';
 import { ChatMessage } from './ChatMessage';
 import { ChatStatusBadge } from './ChatStatusBadge';
+import { Button } from '@/shared/components/ui';
 
 interface ChatWindowProps {
   chat: Chat;
   onSendMessage?: (chatId: string, message: string) => void;
+  onShowClientCard?: () => void;
+  onOrdersToggle?: () => void;
+  showOrders?: boolean;
   isLoading?: boolean;
+  leadId?: string;
+  agentId?: string;
 }
 
-export function ChatWindow({ chat, onSendMessage, isLoading = false }: ChatWindowProps) {
-  const [input, setInput] = useState('');
+export function ChatWindow({ 
+  chat, 
+  onShowClientCard, 
+  onOrdersToggle,
+  showOrders = false,
+  isLoading = false,
+}: ChatWindowProps) {
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
   const scrollToBottom = () => {
@@ -22,36 +33,38 @@ export function ChatWindow({ chat, onSendMessage, isLoading = false }: ChatWindo
     scrollToBottom();
   }, [chat.messages]);
 
-  const handleSend = () => {
-    if (input.trim() && !isLoading) {
-      onSendMessage?.(chat.id, input.trim());
-      setInput('');
-    }
-  };
-
-  const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === 'Enter' && !e.shiftKey) {
-      e.preventDefault();
-      handleSend();
-    }
-  };
-
   return (
     <div className="flex flex-col h-full">
       {/* Header */}
       <div className="flex items-center justify-between px-4 py-3 border-b shrink-0">
-        <div className="flex items-center gap-3">
-          <div className="w-8 h-8 rounded-full bg-primary/10 text-primary flex items-center justify-center font-semibold text-sm">
-            {chat.lead_name.charAt(0).toUpperCase()}
-          </div>
-          <div>
-            <div className="font-medium text-sm">{chat.lead_name}</div>
-            <div className="text-xs text-muted-foreground">
-              {chat.lead_phone}
+        <div className="flex items-center gap-3 min-w-0">
+          <button
+            onClick={onShowClientCard}
+            className="flex items-center gap-3 hover:opacity-80 transition-opacity"
+          >
+            <div className="w-8 h-8 rounded-full bg-primary/10 text-primary flex items-center justify-center font-semibold text-sm shrink-0">
+              {chat.lead_name.charAt(0).toUpperCase()}
             </div>
-          </div>
+            <div className="min-w-0">
+              <div className="font-medium text-sm truncate">{chat.lead_name}</div>
+              <div className="text-xs text-muted-foreground truncate">
+                {chat.lead_phone}
+              </div>
+            </div>
+          </button>
         </div>
-        <ChatStatusBadge status={chat.status} />
+        <div className="flex items-center gap-2 shrink-0">
+          <Button
+            size="sm"
+            variant={showOrders ? 'default' : 'outline'}
+            onClick={onOrdersToggle}
+            className="gap-1.5"
+          >
+            <ShoppingBag className="w-4 h-4" />
+            <span className="hidden sm:inline">Заказы</span>
+          </Button>
+          <ChatStatusBadge status={chat.status} />
+        </div>
       </div>
 
       {/* Messages */}
@@ -70,26 +83,6 @@ export function ChatWindow({ chat, onSendMessage, isLoading = false }: ChatWindo
           ))
         )}
         <div ref={messagesEndRef} />
-      </div>
-
-      {/* Input */}
-      <div className="flex items-center gap-2 p-3 border-t shrink-0">
-        <input
-          type="text"
-          placeholder={isLoading ? 'Загрузка...' : 'Введите сообщение...'}
-          value={input}
-          onChange={(e) => setInput(e.target.value)}
-          onKeyDown={handleKeyDown}
-          disabled={isLoading}
-          className="flex-1 px-3 py-2 border rounded-lg text-sm bg-background focus:outline-none focus:ring-2 focus:ring-primary disabled:opacity-50"
-        />
-        <button
-          onClick={handleSend}
-          disabled={!input.trim() || isLoading}
-          className="p-2 bg-primary text-primary-foreground rounded-lg hover:bg-primary/90 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-        >
-          <Send className="w-4 h-4" />
-        </button>
       </div>
     </div>
   );
