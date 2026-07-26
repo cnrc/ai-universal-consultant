@@ -6,6 +6,7 @@ from app.integrations.telegram.client import TelegramClient
 from app.models.telegram import TelegramBotConfig
 from app.services.agent import AgentService
 from app.services.chat import ChatService
+from app.services.escalation import EscalationService
 
 logger = get_logger(__name__)
 
@@ -57,6 +58,22 @@ class TelegramService:
                 chat_id=chat_id,
             )
             raise
+
+        if getattr(response, "need_escalation", False):
+            lead = await chat_service.get_lead_by_external_id(lead_external_id, platform)
+            if lead:
+                dialog = await chat_service.get_active_dialog(lead.id, agent_id)
+                if dialog:
+                    escalation_service = EscalationService(self._session, customer_id)
+                    escalation = await escalation_service.create_escalation(
+                        dialog_id=dialog.id,
+                        lead_id=lead.id,
+                        agent_id=agent_id,
+                        reason=text[:200],
+                    )
+                    await escalation_service.commit()
+                    escalation_service.schedule_notifications(escalation.id)
+                    response.answer = "Переключаю вас на специалиста поддержки. Пожалуйста, подождите."
 
         client = TelegramClient(bot_token)
         try:
