@@ -18,6 +18,7 @@ from sqlalchemy import (
     text,
     ForeignKeyConstraint,
     Integer,
+    BigInteger
 )
 from sqlalchemy.dialects.postgresql import BYTEA, JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -57,6 +58,9 @@ class CustomerAccount(BaseModelNoUpdate):
     api_key_domains: Mapped[list["ApiKeyDomain"]] = relationship(
         back_populates="customer_account",
     )
+    allowed_import_urls: Mapped[Optional[list[str]]] = mapped_column(
+        JSONB, nullable=True, default=list
+    )
 
 
 class User(BaseModel):
@@ -72,6 +76,9 @@ class User(BaseModel):
     role: Mapped[str] = mapped_column(String(50), nullable=False)
     last_login: Mapped[Optional[datetime]] = mapped_column(
         DateTime(timezone=True), nullable=True
+    )
+    telegram_user_id: Mapped[Optional[int]] = mapped_column(
+        BigInteger, nullable=True, index=True
     )
 
     __table_args__ = (UniqueConstraint("email", name="uq_user_email"),)
