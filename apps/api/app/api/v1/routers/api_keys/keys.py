@@ -4,7 +4,12 @@ from fastapi import APIRouter, Depends, status
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.dependencies import get_db, get_current_user, get_effective_customer_id
+from app.api.dependencies import (
+    get_db,
+    get_current_user,
+    get_effective_customer_id,
+    require_manager_or_admin,
+)
 from app.models.phase2 import User, ApiKey
 from app.services.api_key import ApiKeyService
 
@@ -65,7 +70,7 @@ class KeyResponse(BaseModel):
 async def create_api_key(
     payload: KeyCreate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_manager_or_admin),
     customer_id: UUID = Depends(get_effective_customer_id),
 ) -> dict[str, Any]:
     service = ApiKeyService(db)
