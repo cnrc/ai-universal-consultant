@@ -120,8 +120,6 @@ services:
     command: python -m app.main
     ports:
       - "${BACKEND_PORT:-8000}:8000"
-    sysctls:
-      - net.ipv6.conf.all.disable_ipv6=1
     depends_on:
       postgresql:
         condition: service_healthy

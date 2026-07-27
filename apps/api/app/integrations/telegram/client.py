@@ -1,18 +1,16 @@
 import httpx
 
 from app.core.logging import get_logger
-from app.core.config import settings
 
 logger = get_logger(__name__)
 
 TELEGRAM_API_BASE = "https://api.telegram.org"
-TELEGRAM_PROXY  = settings.TELEGRAM_PROXY
 
 
 class TelegramClient:
     def __init__(self, bot_token: str) -> None:
         self._base_url = f"{TELEGRAM_API_BASE}/bot{bot_token}"
-        self._client = httpx.AsyncClient(timeout=10, proxy=TELEGRAM_PROXY if TELEGRAM_PROXY else None)
+        self._client = httpx.AsyncClient(timeout=10)
 
     async def send_message(
         self,
