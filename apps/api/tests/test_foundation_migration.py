@@ -7,8 +7,12 @@
 
 import pytest
 from sqlalchemy import text
+from sqlalchemy.ext.asyncio import create_async_engine
+from sqlalchemy.pool import NullPool
 
-from app.db import engine
+from app.core.config import settings
+
+engine = create_async_engine(settings.DATABASE_URL, poolclass=NullPool)
 
 
 @pytest.mark.integration
@@ -20,7 +24,6 @@ async def test_migration_creates_foundation_check_table():
     Примечание: Миграцию нужно применить вручную перед запуском теста:
     cd apps/api && alembic upgrade head
     """
-    # Проверяем, что таблица существует
     async with engine.connect() as conn:
         result = await conn.execute(
             text(
@@ -33,9 +36,6 @@ async def test_migration_creates_foundation_check_table():
             row is not None
         ), "Таблица foundation_check не создана. Примените миграцию: alembic upgrade head"
         assert row[0] == "foundation_check"
-
-    # Закрываем engine после теста
-    await engine.dispose()
 
 
 @pytest.mark.integration
@@ -51,8 +51,6 @@ async def test_pgvector_extension_enabled():
         row = result.fetchone()
         assert row is not None, "Расширение pgvector не установлено"
         assert row[0] == "vector"
-
-    await engine.dispose()
 
 
 @pytest.mark.integration
@@ -71,5 +69,3 @@ async def test_foundation_check_has_vector_column():
         row = result.fetchone()
         assert row is not None, "Колонка sample_embedding не найдена"
         assert row[0] == "sample_embedding"
-
-    await engine.dispose()
