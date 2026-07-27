@@ -24,34 +24,7 @@ from app.core.crypto import encrypt_value
 from app.models.telegram import TelegramBotConfig
 
 TIMEWEB_API_KEY_PLAIN = os.getenv("TIMEWEB_API_KEY_PLAIN", "")
-TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")  # ОДИН токен
-TELEGRAM_WEB_HOOK_URL = os.getenv("TELEGRAM_WEB_HOOK_URL", "")
-BACKEND_URL = os.getenv("BACKEND_URL", "http://localhost:8000")
-
-
-def setup_telegram_webhook(bot_id: UUID) -> bool:
-    """Настроить вебхук для Telegram бота через urllib"""
-    try:
-        url = f"{BACKEND_URL}/api/v1/telegram/setup-webhook/{bot_id}"
-        req = urllib.request.Request(url, method="POST")
-        req.add_header("Content-Type", "application/json")
-
-        with urllib.request.urlopen(req, timeout=10) as response:
-            if response.status == 200:
-                data = json.loads(response.read().decode())
-                print(f"   ✅ Вебхук настроен: {data.get('webhook_url')}")
-                return True
-            else:
-                print(f"   ❌ Ошибка: {response.status}")
-                return False
-    except urllib.error.URLError as e:
-        print(f"   ❌ Не удалось подключиться к бекенду: {e}")
-        print("   Убедитесь, что бекенд запущен: docker-compose up -d backend")
-        return False
-    except Exception as e:
-        print(f"   ❌ Ошибка: {e}")
-        return False
-
+TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")
 
 async def run_seed() -> None:
     print("🚀 Старт полной инициализации базы данных...")
@@ -271,36 +244,6 @@ async def run_seed() -> None:
         print("  Админ:  admin@ai-consultant.com / admin123")
         print("  Менеджер: manager@romashka-retail.ru / manager123")
         print("  📱 Telegram user_id менеджера: 123456789 (замените на реальный)")
-
-        # Настройка вебхука
-        print("\n🔧 НАСТРОЙКА ВЕБХУКА TELEGRAM:")
-
-        if not TELEGRAM_WEB_HOOK_URL:
-            print("⚠️ TELEGRAM_WEB_HOOK_URL не задан в .env")
-            print("   Добавьте: TELEGRAM_WEB_HOOK_URL=https://ваш-домен.ru")
-            if TELEGRAM_BOT_TOKEN:
-                print("   Или настройте вручную:")
-                print(
-                    f"   curl -X POST {BACKEND_URL}/api/v1/telegram/setup-webhook/{TELEGRAM_BOT_ID}"
-                )
-        elif TELEGRAM_BOT_TOKEN:
-            print(f"📡 Webhook URL: {TELEGRAM_WEB_HOOK_URL}")
-            print(f"\n🔄 Настройка вебхука для бота ({TELEGRAM_BOT_ID})...")
-            success = setup_telegram_webhook(TELEGRAM_BOT_ID)
-            if success:
-                print("   ✅ Бот готов к работе!")
-                print("\n📋 РЕЖИМЫ РАБОТЫ БОТА:")
-                print("   👤 Клиент пишет → ИИ-агент отвечает")
-                print("   🔄 Эскалация → уведомление менеджеру")
-                print("   👔 Менеджер отвечает → ответ клиенту")
-            else:
-                print("   ❌ Не удалось настроить вебхук")
-                print(
-                    f"   Попробуйте вручную: curl -X POST {BACKEND_URL}/api/v1/telegram/setup-webhook/{TELEGRAM_BOT_ID}"
-                )
-        else:
-            print("⚠️ Бот не создан (токен не задан)")
-
         print("\n🎉 База данных успешно настроена!")
 
 
