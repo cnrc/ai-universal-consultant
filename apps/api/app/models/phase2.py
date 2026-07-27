@@ -18,7 +18,7 @@ from sqlalchemy import (
     text,
     ForeignKeyConstraint,
     Integer,
-    BigInteger
+    BigInteger,
 )
 from sqlalchemy.dialects.postgresql import BYTEA, JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
