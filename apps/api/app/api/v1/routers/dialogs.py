@@ -98,6 +98,7 @@ async def get_dialog_messages(
     messages = await service.get_dialog_messages(dialog_id)
     return [DialogMessageResponse.model_validate(m) for m in messages]
 
+
 @router.post(
     "/{dialog_id}/close",
     summary="Закрыть диалог",
@@ -112,21 +113,22 @@ async def close_dialog(
 ) -> dict:
     """Закрыть диалог (только для менеджеров и админов)."""
     chat_service = ChatService(db, customer_id)
-    
+
     dialog = await chat_service.get_dialog(dialog_id)
     if not dialog:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Dialog not found",
         )
-    
+
     if dialog.status == "closed":
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Dialog already closed",
         )
-    
+
     from app.services.escalation import EscalationService
+
     escalation_service = EscalationService(db, customer_id)
     escalation = await escalation_service.get_active_escalation_by_dialog(dialog_id)
     if escalation and escalation.status in ("open", "in_progress"):
@@ -135,10 +137,10 @@ async def close_dialog(
             user_id=current_user.id,
             notes=f"Dialog closed by {current_user.email}",
         )
-    
+
     await chat_service.close_dialog(dialog_id)
     await db.commit()
-    
+
     return {
         "status": "closed",
         "dialog_id": str(dialog_id),

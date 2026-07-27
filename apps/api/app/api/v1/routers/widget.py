@@ -172,7 +172,7 @@ async def handle_message(
         )
         await escalation_service.commit()
         escalation_service.schedule_notifications(escalation.id)
-        
+
         reply_text = "Переключаю вас на специалиста поддержки. Пожалуйста, подождите, менеджер уже изучает ваш вопрос."
 
     bot_msg = await chat_service.append_message(

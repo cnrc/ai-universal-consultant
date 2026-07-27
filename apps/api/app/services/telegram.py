@@ -60,7 +60,9 @@ class TelegramService:
             raise
 
         if getattr(response, "need_escalation", False):
-            lead = await chat_service.get_lead_by_external_id(lead_external_id, platform)
+            lead = await chat_service.get_lead_by_external_id(
+                lead_external_id, platform
+            )
             if lead:
                 dialog = await chat_service.get_active_dialog(lead.id, agent_id)
                 if dialog:
