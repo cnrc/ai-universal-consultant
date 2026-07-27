@@ -341,7 +341,9 @@ class Settings(BaseSettings):
     TELEGRAM_WEBHOOK_BASE_URL: str = Field(
         default="", description="Базовый URL для установки webhook."
     )
-
+    TELEGRAM_PROXY: str = Field(
+        default="", description="Базовый URL для установки webhook."
+    )
     TELEGRAM_PROCESSED_UPDATE_TTL_DAYS: int = Field(
         default=30, description="Дней хранить записи telegram_processed_update."
     )
