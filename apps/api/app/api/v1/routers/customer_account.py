@@ -1,5 +1,4 @@
 from uuid import UUID
-from typing import List
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -14,13 +13,6 @@ from app.schemas.customer_account import (
     CustomerAccountCreate,
     CustomerAccountUpdate,
     CustomerAccountResponse,
-)
-from app.schemas.customer_account import (
-    CustomerAccountCreate,
-    CustomerAccountUpdate,
-    CustomerAccountResponse,
-    AllowedImportUrlCreate,
-    AllowedImportUrlDelete,
 )
 from app.services.customer_account import CustomerAccountService
 from app.models.phase2 import User
@@ -165,113 +157,4 @@ async def delete_customer(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Customer account not found",
-        )
-
-@router.get(
-    "/{customer_id}/allowed-import-urls",
-    summary="Получить список разрешенных URL для импорта",
-    description="Только для admin. Возвращает список URL, с которых разрешен импорт.",
-    status_code=status.HTTP_200_OK,
-)
-async def get_allowed_import_urls(
-    customer_id: UUID,
-    db: AsyncSession = Depends(get_db),
-    _: User = Depends(require_admin),
-    effective_customer_id: UUID = Depends(get_effective_customer_id),
-) -> List[str]:
-    """Получить список разрешенных URL для импорта"""
-    if customer_id != effective_customer_id:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Cannot access organization you are not currently viewing",
-        )
-    
-    service = CustomerAccountService(db)
-    
-    # Проверяем, существует ли организация
-    account = await service.get(customer_id)
-    if account is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Customer account not found",
-        )
-    
-    return await service.get_allowed_import_urls(customer_id)
-
-
-@router.post(
-    "/{customer_id}/allowed-import-urls",
-    summary="Добавить URL в список разрешенных",
-    description="Только для admin. Добавляет новый URL в список разрешенных для импорта.",
-    status_code=status.HTTP_201_CREATED,
-)
-async def add_allowed_import_url(
-    customer_id: UUID,
-    data: AllowedImportUrlCreate,
-    db: AsyncSession = Depends(get_db),
-    _: User = Depends(require_admin),
-    effective_customer_id: UUID = Depends(get_effective_customer_id),
-) -> dict:
-    """Добавить URL в список разрешенных"""
-    if customer_id != effective_customer_id:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Cannot access organization you are not currently viewing",
-        )
-    
-    service = CustomerAccountService(db)
-    
-    try:
-        added = await service.add_allowed_import_url(customer_id, data.url)
-        
-        if not added:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail=f"URL '{data.url}' already exists in allowed list",
-            )
-        
-        return {"url": data.url, "message": "URL added successfully"}
-    
-    except ValueError as e:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=str(e),
-        )
-
-
-@router.delete(
-    "/{customer_id}/allowed-import-urls",
-    summary="Удалить URL из списка разрешенных",
-    description="Только для admin. Удаляет URL из списка разрешенных для импорта.",
-    status_code=status.HTTP_204_NO_CONTENT,
-)
-async def delete_allowed_import_url(
-    customer_id: UUID,
-    data: AllowedImportUrlDelete,
-    db: AsyncSession = Depends(get_db),
-    _: User = Depends(require_admin),
-    effective_customer_id: UUID = Depends(get_effective_customer_id),
-) -> None:
-    """Удалить URL из списка разрешенных"""
-    if customer_id != effective_customer_id:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Cannot access organization you are not currently viewing",
-        )
-    
-    service = CustomerAccountService(db)
-    
-    try:
-        deleted = await service.delete_allowed_import_url(customer_id, data.url)
-        
-        if not deleted:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"URL '{data.url}' not found in allowed list",
-            )
-    
-    except ValueError as e:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=str(e),
         )
