@@ -26,6 +26,9 @@ from app.models.telegram import TelegramBotConfig
 TIMEWEB_API_KEY_PLAIN = os.getenv("TIMEWEB_API_KEY_PLAIN", "")
 TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")
 
+ADMIN_EMAIL = os.getenv("ADMIN_EMAIL", "admin@ai-consultant.com")
+ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", "admin123")
+
 async def run_seed() -> None:
     print("🚀 Старт полной инициализации базы данных...")
 
@@ -99,8 +102,8 @@ async def run_seed() -> None:
             admin = User(
                 id=ADMIN_USER_ID,
                 customer_id=CUSTOMER_ID,
-                email="admin@ai-consultant.com",
-                password_hash=hash_password("admin123"),
+                email=ADMIN_EMAIL,
+                password_hash=hash_password(ADMIN_PASSWORD),
                 role="admin",
                 telegram_user_id=None,  # Заполнится позже
                 created_at=datetime.now(timezone.utc),
