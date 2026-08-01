@@ -215,6 +215,30 @@ export function usePricing(filters?: PricingFilters) {
     mutationFn: pricingApi.getImportStatus,
   });
 
+  const whitelist = useQuery({
+  queryKey: [...PRICING_QUERY_KEY, 'whitelist', currentTenantId],
+  queryFn: pricingApi.getWhitelist,
+  enabled: !isAdmin || !!currentTenantId,
+});
+
+const addToWhitelist = useMutation({
+  mutationFn: pricingApi.addToWhitelist,
+  onSuccess: () => {
+    queryClient.invalidateQueries({ queryKey: [...PRICING_QUERY_KEY, 'whitelist'] });
+  },
+});
+
+const removeFromWhitelist = useMutation({
+  mutationFn: pricingApi.removeFromWhitelist,
+  onSuccess: () => {
+    queryClient.invalidateQueries({ queryKey: [...PRICING_QUERY_KEY, 'whitelist'] });
+  },
+});
+
+const refetchWhitelist = () => {
+  queryClient.invalidateQueries({ queryKey: [...PRICING_QUERY_KEY, 'whitelist'] });
+};
+
   const allCategories = [
     ...new Set([
       ...allProducts.map(p => p.category),
@@ -253,5 +277,9 @@ export function usePricing(filters?: PricingFilters) {
     isCreatingService: createService.isPending,
     isCreatingPrice: createPrice.isPending,
     isImporting: importPrices.isPending,
+    whitelist,
+    addToWhitelist,
+    removeFromWhitelist,
+    refetchWhitelist,
   };
 }
