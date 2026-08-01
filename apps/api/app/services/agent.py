@@ -81,9 +81,35 @@ def _extract_relevant_prices(
     return {"items": matches[:max_items]}
 
 
+def _extract_json_payload(raw: str) -> str:
+    """Достаёт JSON-объект из ответа модели.
+
+    LLM нередко игнорирует инструкцию "без markdown-обёртки" и всё равно
+    оборачивает ответ в ```json ... ``` (или просто ``` ... ```), либо
+    добавляет текст до/после JSON. Без этой очистки json.loads падает,
+    и сырой текст (вместе с обёрткой) уходит клиенту как есть.
+    """
+    text = raw.strip()
+
+    if text.startswith("```"):
+        text = text[3:]
+        if text.lower().startswith("json"):
+            text = text[4:]
+        if text.endswith("```"):
+            text = text[:-3]
+        text = text.strip()
+
+    first_brace = text.find("{")
+    last_brace = text.rfind("}")
+    if first_brace != -1 and last_brace != -1 and last_brace > first_brace:
+        text = text[first_brace : last_brace + 1]
+
+    return text
+
+
 def _safe_parse_llm_response(raw: str) -> dict:
     try:
-        parsed = json.loads(raw)
+        parsed = json.loads(_extract_json_payload(raw))
     except (json.JSONDecodeError, TypeError):
         return {
             "answer": raw,
