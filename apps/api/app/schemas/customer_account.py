@@ -15,10 +15,6 @@ class CustomerAccountUpdate(BaseModel):
     name: Optional[str] = Field(default=None, max_length=255)
     description: Optional[str] = Field(default=None)
     status: Optional[str] = Field(default=None, max_length=50)
-    allowed_import_urls: Optional[List[str]] = Field(
-        default=None,
-        description="Список URL, с которых разрешен импорт данных"
-    )
 
 
 class CustomerAccountResponse(BaseModel):
