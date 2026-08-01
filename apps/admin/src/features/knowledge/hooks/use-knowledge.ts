@@ -42,6 +42,13 @@ export function useKnowledge() {
       }));
     },
     enabled: !isAdmin || !!currentTenantId,
+    refetchInterval: (query) => {
+      const data = query.state.data as Document[] | undefined;
+      const hasPending = data?.some(
+        (doc) => doc.status === 'pending' || doc.status === 'processing'
+      );
+      return hasPending ? 3000 : false;
+    },
   });
 
   const uploadDocument = useMutation({
