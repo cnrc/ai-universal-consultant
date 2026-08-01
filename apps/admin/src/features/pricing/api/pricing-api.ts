@@ -217,18 +217,20 @@ export const pricingApi = {
   searchPrice: (query: string) =>
     apiClient<PriceSearchResult>(`/prices/lookup/search?query=${encodeURIComponent(query)}`),
   
-  getWhitelist: () =>
-    apiClient<string[]>('/prices/whitelist'),
+  getWhitelist: () => {
+    return apiClient<string[]>('/prices/whitelist');
+  },
 
-  addToWhitelist: (domain: string) =>
-    apiClient<void>('/prices/whitelist', {
+  addToWhitelist: (domain: string) => {
+    return apiClient<void>('/prices/whitelist', {
       method: 'POST',
-      body: JSON.stringify({ domain }),
-    }),
+      body: JSON.stringify({ url: domain }),
+    });
+  },
 
-  removeFromWhitelist: (domain: string) =>
-    apiClient<void>(`/prices/whitelist?domain=${encodeURIComponent(domain)}`, {
+  removeFromWhitelist: (domain: string) => {
+    return apiClient<void>(`/prices/whitelist?domain=${encodeURIComponent(domain)}`, {
       method: 'DELETE',
-    }),
-
+    });
+  },
 };
