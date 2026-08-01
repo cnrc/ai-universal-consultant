@@ -1,7 +1,6 @@
-// src/features/pricing/components/ProductsTab.tsx
 import { useState } from 'react';
 import { Plus, Edit, Trash2, Search, X } from 'lucide-react';
-import { Card, CardContent } from '@/shared/components/ui';
+import { Card, CardContent, Button } from '@/shared/components/ui';
 import { Product } from '../hooks/use-pricing';
 
 interface ProductsTabProps {
@@ -49,13 +48,10 @@ export function ProductsTab({
       <div className="text-center py-12 border rounded-lg">
         <p className="text-muted-foreground">Товары не добавлены</p>
         {onAdd && (
-          <button
-            onClick={onAdd}
-            className="mt-3 inline-flex items-center gap-2 px-4 py-2 bg-primary text-primary-foreground rounded-lg text-sm hover:bg-primary/90"
-          >
+          <Button onClick={onAdd} className="mt-3">
             <Plus className="w-4 h-4" />
             Добавить товар
-          </button>
+          </Button>
         )}
       </div>
     );
@@ -107,13 +103,10 @@ export function ProductsTab({
         </div>
 
         {onAdd && (
-          <button
-            onClick={onAdd}
-            className="px-4 py-2 bg-primary text-primary-foreground rounded-lg text-sm hover:bg-primary/90 transition-colors whitespace-nowrap"
-          >
-            <Plus className="w-4 h-4 inline mr-1" />
+          <Button onClick={onAdd} className="whitespace-nowrap">
+            <Plus className="w-4 h-4" />
             Добавить товар
-          </button>
+          </Button>
         )}
       </div>
 
