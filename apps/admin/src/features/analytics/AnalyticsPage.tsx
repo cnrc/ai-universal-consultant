@@ -4,20 +4,18 @@ import { useState } from 'react';
 import { useAnalytics } from './hooks/use-analytics';
 import { OverviewTab } from './components/OverviewTab';
 import { AgentsTab } from './components/AgentsTab';
-import { ErrorsTab } from './components/ErrorsTab';
-import { LayoutDashboard, Bot, AlertTriangle } from 'lucide-react';
+import { LayoutDashboard, Bot } from 'lucide-react';
 
-type TabType = 'overview' | 'agents' | 'errors';
+type TabType = 'overview' | 'agents';
 
 const TABS: { id: TabType; label: string; icon: React.ReactNode }[] = [
   { id: 'overview', label: 'Общая', icon: <LayoutDashboard className="w-4 h-4" /> },
   { id: 'agents', label: 'По агентам', icon: <Bot className="w-4 h-4" /> },
-  { id: 'errors', label: 'Ошибки', icon: <AlertTriangle className="w-4 h-4" /> },
 ];
 
 export function AnalyticsPage() {
   const [activeTab, setActiveTab] = useState<TabType>('overview');
-  const { overview, dailyData, agentsStats, errors, isLoading } = useAnalytics();
+  const { overview, dailyData, agentsStats, isLoading } = useAnalytics();
 
   if (isLoading) {
     return (
@@ -33,8 +31,6 @@ export function AnalyticsPage() {
         return <OverviewTab overview={overview} dailyData={dailyData} />;
       case 'agents':
         return <AgentsTab agents={agentsStats} />;
-      case 'errors':
-        return <ErrorsTab errors={errors} />;
       default:
         return null;
     }
