@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { analyticsApi, AnalyticsOverview, DailyData, AgentStats, ErrorStats } from '../api/analytics-api';
+import { analyticsApi, AnalyticsOverview, DailyData, AgentStats } from '../api/analytics-api';
 import { useTenant } from '@/providers/TenantProvider';
 import { useAuth } from '@/features/auth/hooks/use-auth';
 
@@ -73,7 +73,7 @@ export function useAnalytics() {
     }
     const entry = dailyMap.get(date)!;
     entry.requests += 1;
-    if (dialog.status === 'escalated' || dialog.status === 'closed') {
+    if (dialog.status === 'escalated') {
       entry.errors += 1;
     }
   });
@@ -108,33 +108,10 @@ export function useAnalytics() {
     };
   });
 
-  const errorMap = new Map<string, { code: string; count: number; description: string }>();
-  
-  const escalatedCount = dialogs.filter((d) => d.status === 'escalated').length;
-  if (escalatedCount > 0) {
-    errorMap.set('ESCALATION', {
-      code: 'ESCALATION',
-      count: escalatedCount,
-      description: 'Диалоги, переданные менеджеру',
-    });
-  }
-
-  const closedCount = dialogs.filter((d) => d.status === 'closed').length;
-  if (closedCount > 0) {
-    errorMap.set('CLOSED', {
-      code: 'CLOSED',
-      count: closedCount,
-      description: 'Завершенные диалоги',
-    });
-  }
-
-  const errors: ErrorStats[] = Array.from(errorMap.values());
-
   return {
     overview,
     dailyData,
     agentsStats: agentStats,
-    errors,
     isLoading,
     isError,
     refetch: () => {
