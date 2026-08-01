@@ -52,7 +52,7 @@ export function OverviewTab({ overview, dailyData }: OverviewTabProps) {
               </span>
               <span className="flex items-center gap-1">
                 <span className="w-3 h-3 bg-red-500 rounded-sm" />
-                Ошибки
+                Сбои
               </span>
               <span className="flex items-center gap-1">
                 <span className="w-3 h-3 bg-green-500 rounded-sm" />
