@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { Upload, Plus, X } from 'lucide-react';
 import { Card, CardContent, Button } from '@/shared/components/ui';
 import { useToast } from '@/shared/hooks/use-toast';
@@ -7,29 +7,69 @@ import { usePricing } from '../hooks/use-pricing';
 type ImportStatus = 'idle' | 'pending' | 'processing' | 'completed' | 'failed';
 
 export function ImportTab() {
-  const { importPrices, getImportStatus, isImporting } = usePricing();
+  const { 
+    importPrices, 
+    getImportStatus, 
+    isImporting,
+    whitelist,
+    addToWhitelist,
+    removeFromWhitelist,
+    refetchWhitelist,
+  } = usePricing();
+  
   const { error: toastError, success: toastSuccess } = useToast();
   
-  const [whitelist, setWhitelist] = useState<string[]>([
-    'https://pricelist.romashka-retail.ru',
-    'https://cdn.techservice-plus.com',
-    'https://files.sever-clinic.ru',
-  ]);
   const [newDomain, setNewDomain] = useState('');
   const [importUrl, setImportUrl] = useState('');
   const [taskId, setTaskId] = useState<string | null>(null);
   const [status, setStatus] = useState<ImportStatus>('idle');
   const [statusMessage, setStatusMessage] = useState('');
+  const [isAddingDomain, setIsAddingDomain] = useState(false);
+  const [isRemovingDomain, setIsRemovingDomain] = useState(false);
 
-  const addDomain = () => {
-    if (newDomain && !whitelist.includes(newDomain)) {
-      setWhitelist([...whitelist, newDomain]);
+  useEffect(() => {
+    refetchWhitelist();
+  }, []);
+
+  const addDomain = async () => {
+    if (!newDomain) return;
+    
+    try {
+      new URL(newDomain);
+    } catch {
+      toastError?.('Введите корректный URL (например, https://example.com)');
+      return;
+    }
+
+    if (whitelist.data?.includes(newDomain)) {
+      toastError?.('Этот домен уже в списке');
+      return;
+    }
+
+    setIsAddingDomain(true);
+    try {
+      await addToWhitelist.mutateAsync(newDomain);
+      toastSuccess?.('Домен добавлен в список разрешенных');
       setNewDomain('');
+    } catch (error) {
+      console.error('Add domain error:', error);
+      toastError?.('Ошибка добавления домена');
+    } finally {
+      setIsAddingDomain(false);
     }
   };
 
-  const removeDomain = (domain: string) => {
-    setWhitelist(whitelist.filter((d) => d !== domain));
+  const removeDomain = async (domain: string) => {
+    setIsRemovingDomain(true);
+    try {
+      await removeFromWhitelist.mutateAsync(domain);
+      toastSuccess?.('Домен удален из списка разрешенных');
+    } catch (error) {
+      console.error('Remove domain error:', error);
+      toastError?.('Ошибка удаления домена');
+    } finally {
+      setIsRemovingDomain(false);
+    }
   };
 
   const handleImport = async () => {
@@ -39,9 +79,12 @@ export function ImportTab() {
     }
 
     try {
-      const domain = new URL(importUrl).origin;
-      if (!whitelist.includes(domain)) {
-        toastError?.(`Домен ${domain} не входит в список разрешенных`);
+      const url = new URL(importUrl);
+      const origin = url.origin;
+      
+      const whitelistData = whitelist.data || [];
+      if (!whitelistData.includes(origin)) {
+        toastError?.(`Домен ${origin} не входит в список разрешенных`);
         return;
       }
     } catch {
@@ -131,6 +174,16 @@ export function ImportTab() {
     }
   };
 
+  if (whitelist.isLoading) {
+    return (
+      <div className="flex items-center justify-center min-h-50">
+        <div className="animate-pulse text-muted-foreground">Загрузка...</div>
+      </div>
+    );
+  }
+
+  const whitelistData = whitelist.data || [];
+
   return (
     <div className="space-y-6 max-w-2xl">
       <Card>
@@ -162,7 +215,7 @@ export function ImportTab() {
           <div className="space-y-2">
             <p className="text-sm font-medium">Допустимые домены для загрузки</p>
             <div className="flex flex-wrap gap-2">
-              {whitelist.map((domain) => (
+              {whitelistData.map((domain) => (
                 <span
                   key={domain}
                   className="inline-flex items-center gap-1.5 px-3 py-1 bg-muted rounded-full text-sm"
@@ -170,12 +223,18 @@ export function ImportTab() {
                   <span className="font-mono text-xs">{domain}</span>
                   <button
                     onClick={() => removeDomain(domain)}
-                    className="p-0.5 rounded hover:bg-muted-foreground/20 transition-colors"
+                    disabled={isRemovingDomain}
+                    className="p-0.5 rounded hover:bg-muted-foreground/20 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     <X className="w-3 h-3" />
                   </button>
                 </span>
               ))}
+              {whitelistData.length === 0 && (
+                <span className="text-sm text-muted-foreground">
+                  Нет разрешенных доменов
+                </span>
+              )}
             </div>
             <div className="flex gap-2">
               <input
@@ -183,14 +242,17 @@ export function ImportTab() {
                 placeholder="https://example.com"
                 value={newDomain}
                 onChange={(e) => setNewDomain(e.target.value)}
+                onKeyDown={(e) => e.key === 'Enter' && addDomain()}
                 className="flex-1 px-3 py-1.5 border rounded-lg text-sm bg-background focus:outline-none focus:ring-2 focus:ring-primary"
               />
-              <button
+              <Button
                 onClick={addDomain}
-                className="px-3 py-1.5 border rounded-lg text-sm hover:bg-muted transition-colors"
+                disabled={isAddingDomain || !newDomain}
+                variant="outline"
+                size="sm"
               >
                 <Plus className="w-4 h-4" />
-              </button>
+              </Button>
             </div>
           </div>
         </CardContent>
@@ -200,9 +262,9 @@ export function ImportTab() {
         <Card>
           <CardContent className="p-6 space-y-2">
             <h3 className="font-medium">Статус последней задачи</h3>
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-3 flex-wrap">
               {taskId && (
-                <span className="font-mono text-sm bg-muted px-3 py-1 rounded">
+                <span className="font-mono text-sm bg-muted px-3 py-1 rounded break-all">
                   {taskId}
                 </span>
               )}
