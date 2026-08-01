@@ -1,5 +1,6 @@
 """Сервис для работы с эскалациями и уведомлениями."""
 
+import logging
 from typing import List, Optional
 from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -11,6 +12,8 @@ from app.repositories.orders import (
 )
 from app.models.orders import EscalationEvent
 from app.tasks.notifications import send_escalation_notification
+
+logger = logging.getLogger(__name__)
 
 
 class EscalationService:
@@ -78,11 +81,26 @@ class EscalationService:
         return log_ids
 
     def schedule_notifications(self, escalation_id: UUID) -> None:
-        """Запланировать отправку уведомлений после commit."""
-        send_escalation_notification.delay(
-            escalation_id=str(escalation_id),
-            customer_id=str(self._customer_id),
-        )
+        """Запланировать отправку уведомлений после commit.
+
+        Best-effort: сбой постановки задачи в очередь (например, Redis/Celery
+        недоступен) не должен приводить к падению вызывающего кода — иначе
+        клиент вообще не получит ответ от агента (см. TelegramService.handle_webhook,
+        где это исключение раньше пробрасывалось наружу и обрывало отправку
+        сообщения в Telegram).
+        """
+        try:
+            send_escalation_notification.delay(
+                escalation_id=str(escalation_id),
+                customer_id=str(self._customer_id),
+            )
+        except Exception:
+            logger.exception(
+                "Не удалось поставить задачу уведомления об эскалации %s в очередь "
+                "(Celery/Redis недоступны?). Эскалация создана в БД, но менеджер "
+                "не будет уведомлен автоматически.",
+                escalation_id,
+            )
 
     def _build_notification_body(self, escalation: EscalationEvent) -> str:
         """Сформировать тело уведомления."""
