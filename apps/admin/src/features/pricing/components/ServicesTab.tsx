@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Plus, Edit, Trash2, Search, X } from 'lucide-react';
-import { Card, CardContent } from '@/shared/components/ui';
+import { Card, CardContent, Button } from '@/shared/components/ui';
 import { Service } from '../hooks/use-pricing';
 
 interface ServicesTabProps {
@@ -46,13 +46,10 @@ export function ServicesTab({
       <div className="text-center py-12 border rounded-lg">
         <p className="text-muted-foreground">Услуги не добавлены</p>
         {onAdd && (
-          <button
-            onClick={onAdd}
-            className="mt-3 inline-flex items-center gap-2 px-4 py-2 bg-primary text-primary-foreground rounded-lg text-sm hover:bg-primary/90"
-          >
+          <Button onClick={onAdd} className="mt-3">
             <Plus className="w-4 h-4" />
             Добавить услугу
-          </button>
+          </Button>
         )}
       </div>
     );
@@ -104,13 +101,10 @@ export function ServicesTab({
         </div>
 
         {onAdd && (
-          <button
-            onClick={onAdd}
-            className="px-4 py-2 bg-primary text-primary-foreground rounded-lg text-sm hover:bg-primary/90 transition-colors whitespace-nowrap"
-          >
-            <Plus className="w-4 h-4 inline mr-1" />
+          <Button onClick={onAdd} className="whitespace-nowrap">
+            <Plus className="w-4 h-4" />
             Добавить услугу
-          </button>
+          </Button>
         )}
       </div>
 
