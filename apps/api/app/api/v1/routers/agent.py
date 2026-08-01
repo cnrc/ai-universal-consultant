@@ -1,10 +1,11 @@
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies import (
     get_db,
+    get_current_user,
     get_effective_customer_id,
     require_manager_or_admin,
 )
@@ -21,15 +22,33 @@ router = APIRouter(
 @router.get(
     "/",
     summary="Список агентов",
-    description="Возвращает список агентов текущей организации.",
+    description=(
+        "Возвращает список агентов текущей организации. "
+        "Admin может передать customer_id, чтобы получить агентов конкретной "
+        "организации (например, для карточек на странице организаций)."
+    ),
     response_model=list[AgentResponse],
     status_code=status.HTTP_200_OK,
 )
 async def list_agents(
+    customer_id: UUID | None = Query(
+        None,
+        description="Только для admin: ID организации, агентов которой нужно получить.",
+    ),
     db: AsyncSession = Depends(get_db),
-    customer_id: UUID = Depends(get_effective_customer_id),
+    current_user: User = Depends(get_current_user),
+    effective_customer_id: UUID = Depends(get_effective_customer_id),
 ) -> list[AgentResponse]:
-    service = AgentService(db, customer_id)
+    target_customer_id = effective_customer_id
+    if customer_id is not None and customer_id != effective_customer_id:
+        if current_user.role != "admin":
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Only admin can query agents of another organization",
+            )
+        target_customer_id = customer_id
+
+    service = AgentService(db, target_customer_id)
     agents = await service.list()
     return [AgentResponse.model_validate(a) for a in agents]
 
