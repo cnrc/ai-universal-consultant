@@ -7,6 +7,7 @@ from app.api.dependencies import (
     get_db,
     get_current_user,
     require_admin,
+    require_manager_or_admin,
     get_effective_customer_id,
 )
 from app.schemas.customer_account import (
@@ -80,14 +81,14 @@ async def create_customer(
 @router.get(
     "/{customer_id}",
     summary="Получить организацию по ID",
-    description="Только для admin.",
+    description="Admin — любую (в рамках эффективного tenant), manager — только свою организацию.",
     response_model=CustomerAccountResponse,
     status_code=status.HTTP_200_OK,
 )
 async def get_customer(
     customer_id: UUID,
     db: AsyncSession = Depends(get_db),
-    _: User = Depends(require_admin),
+    _: User = Depends(require_manager_or_admin),
     effective_customer_id: UUID = Depends(get_effective_customer_id),
 ) -> CustomerAccountResponse:
     if customer_id != effective_customer_id:
@@ -108,7 +109,7 @@ async def get_customer(
 @router.patch(
     "/{customer_id}",
     summary="Обновить организацию",
-    description="Только для admin.",
+    description="Admin — любую (в рамках эффективного tenant), manager — только свою организацию.",
     response_model=CustomerAccountResponse,
     status_code=status.HTTP_200_OK,
 )
@@ -116,7 +117,7 @@ async def update_customer(
     customer_id: UUID,
     data: CustomerAccountUpdate,
     db: AsyncSession = Depends(get_db),
-    _: User = Depends(require_admin),
+    _: User = Depends(require_manager_or_admin),
     effective_customer_id: UUID = Depends(get_effective_customer_id),
 ) -> CustomerAccountResponse:
     if customer_id != effective_customer_id:
