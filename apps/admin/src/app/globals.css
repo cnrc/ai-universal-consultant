@@ -27,6 +27,14 @@
   --color-input: var(--input);
   --color-border: var(--border);
   --color-destructive: var(--destructive);
+  --color-pending: var(--pending);
+  --color-pending-bg: var(--pending-bg);
+  --color-success: var(--success);
+  --color-success-bg: var(--success-bg);
+  --color-info: var(--info);
+  --color-info-bg: var(--info-bg);
+  --color-warning: var(--warning);
+  --color-warning-bg: var(--warning-bg);
   --color-accent-foreground: var(--accent-foreground);
   --color-accent: var(--accent);
   --color-muted-foreground: var(--muted-foreground);
@@ -81,6 +89,8 @@
   --success-bg: #EAF7F1;
   --info: #2F6FE4;
   --info-bg: #EAF1FD;
+  --pending: #6B7280;
+  --pending-bg: #F1F2F4;
   --warning: #D68A2E;
   --warning-bg: #FDF5E6;
   
@@ -142,6 +152,8 @@
   --success-bg: #0F2A20;
   --info: #5C93F0;
   --info-bg: #0F1F33;
+  --pending: #9AA1AC;
+  --pending-bg: #1B1F23;
   --warning: #E8A545;
   --warning-bg: #2A1F0F;
   
@@ -220,6 +232,11 @@
   .badge-warning {
     background-color: var(--warning-bg);
     color: var(--warning);
+  }
+  
+  .badge-pending {
+    background-color: var(--pending-bg);
+    color: var(--pending);
   }
   
   .badge-destructive {
