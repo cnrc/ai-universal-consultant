@@ -26,7 +26,6 @@ from app.schemas.pricing import (
 )
 from app.schemas.customer_account import (
     AllowedImportUrlCreate,
-    AllowedImportUrlDelete,
 )
 from app.services.customer_account import CustomerAccountService
 from app.services.pricing import PriceLookupService
@@ -222,6 +221,118 @@ async def search_price(
 
 
 @router.get(
+    "/allowed-import-urls",
+    summary="Получить список разрешенных URL для импорта",
+    description="Возвращает список URL, с которых разрешен импорт.",
+    status_code=status.HTTP_200_OK,
+)
+async def get_allowed_import_urls(
+    customer_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_manager_or_admin),
+    effective_customer_id: UUID = Depends(get_effective_customer_id),
+) -> List[str]:
+    """Получить список разрешенных URL для импорта"""
+    if customer_id != effective_customer_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Cannot access organization you are not currently viewing",
+        )
+
+    service = CustomerAccountService(db)
+
+    account = await service.get(customer_id)
+    if account is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Customer account not found",
+        )
+
+    return await service.get_allowed_import_urls(customer_id)
+
+
+@router.get(
+    "/whitelist",
+    summary="Получить список разрешенных URL для импорта",
+    description="Возвращает список URL, с которых разрешен импорт для текущей организации.",
+    response_model=List[str],
+    status_code=status.HTTP_200_OK,
+)
+async def get_whitelist(
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_manager_or_admin),
+    effective_customer_id: UUID = Depends(get_effective_customer_id),
+) -> List[str]:
+    """Получить список разрешенных URL для текущей организации."""
+    service = CustomerAccountService(db)
+    return await service.get_allowed_import_urls(effective_customer_id)
+
+
+@router.post(
+    "/whitelist",
+    summary="Добавить URL в список разрешенных",
+    description="Добавляет новый URL в список разрешенных для текущей организации.",
+    status_code=status.HTTP_201_CREATED,
+)
+async def add_to_whitelist(
+    data: AllowedImportUrlCreate,
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_manager_or_admin),
+    effective_customer_id: UUID = Depends(get_effective_customer_id),
+) -> dict:
+    """Добавить URL в список разрешенных."""
+    service = CustomerAccountService(db)
+
+    try:
+        added = await service.add_allowed_import_url(effective_customer_id, data.url)
+
+        if not added:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"URL '{data.url}' already exists in allowed list",
+            )
+
+        return {"url": data.url, "message": "URL added successfully"}
+
+    except ValueError as e:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(e),
+        )
+
+
+@router.delete(
+    "/whitelist",
+    summary="Удалить URL из списка разрешенных",
+    description="Удаляет URL из списка разрешенных для текущей организации.",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+async def remove_from_whitelist(
+    domain: str,
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_manager_or_admin),
+    effective_customer_id: UUID = Depends(get_effective_customer_id),
+) -> None:
+    """Удалить URL из списка разрешенных."""
+    service = CustomerAccountService(db)
+
+    try:
+        deleted = await service.delete_allowed_import_url(effective_customer_id, domain)
+
+        if not deleted:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"URL '{domain}' not found in allowed list",
+            )
+
+    except ValueError as e:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(e),
+        )
+
+
+@router.get(
     "/{price_id}",
     response_model=PriceItemResponse,
     summary="Получить цену по ID",
@@ -286,115 +397,4 @@ async def delete_price(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Price not found",
-        )
-    
-@router.get(
-    "/{customer_id}/allowed-import-urls",
-    summary="Получить список разрешенных URL для импорта",
-    description="Возвращает список URL, с которых разрешен импорт.",
-    status_code=status.HTTP_200_OK,
-)
-async def get_allowed_import_urls(
-    customer_id: UUID,
-    db: AsyncSession = Depends(get_db),
-    _: User = Depends(require_manager_or_admin),
-    effective_customer_id: UUID = Depends(get_effective_customer_id),
-) -> List[str]:
-    """Получить список разрешенных URL для импорта"""
-    if customer_id != effective_customer_id:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Cannot access organization you are not currently viewing",
-        )
-    
-    service = CustomerAccountService(db)
-    
-    account = await service.get(customer_id)
-    if account is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Customer account not found",
-        )
-    
-    return await service.get_allowed_import_urls(customer_id)
-
-
-@router.get(
-    "/whitelist",
-    summary="Получить список разрешенных URL для импорта",
-    description="Возвращает список URL, с которых разрешен импорт для текущей организации.",
-    response_model=List[str],
-    status_code=status.HTTP_200_OK,
-)
-async def get_whitelist(
-    db: AsyncSession = Depends(get_db),
-    _: User = Depends(require_manager_or_admin),
-    effective_customer_id: UUID = Depends(get_effective_customer_id),
-) -> List[str]:
-    """Получить список разрешенных URL для текущей организации."""
-    service = CustomerAccountService(db)
-    return await service.get_allowed_import_urls(effective_customer_id)
-
-
-@router.post(
-    "/whitelist",
-    summary="Добавить URL в список разрешенных",
-    description="Добавляет новый URL в список разрешенных для текущей организации.",
-    status_code=status.HTTP_201_CREATED,
-)
-async def add_to_whitelist(
-    data: AllowedImportUrlCreate,
-    db: AsyncSession = Depends(get_db),
-    _: User = Depends(require_manager_or_admin),
-    effective_customer_id: UUID = Depends(get_effective_customer_id),
-) -> dict:
-    """Добавить URL в список разрешенных."""
-    service = CustomerAccountService(db)
-    
-    try:
-        added = await service.add_allowed_import_url(effective_customer_id, data.url)
-        
-        if not added:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail=f"URL '{data.url}' already exists in allowed list",
-            )
-        
-        return {"url": data.url, "message": "URL added successfully"}
-    
-    except ValueError as e:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=str(e),
-        )
-
-
-@router.delete(
-    "/whitelist",
-    summary="Удалить URL из списка разрешенных",
-    description="Удаляет URL из списка разрешенных для текущей организации.",
-    status_code=status.HTTP_204_NO_CONTENT,
-)
-async def remove_from_whitelist(
-    domain: str,
-    db: AsyncSession = Depends(get_db),
-    _: User = Depends(require_manager_or_admin),
-    effective_customer_id: UUID = Depends(get_effective_customer_id),
-) -> None:
-    """Удалить URL из списка разрешенных."""
-    service = CustomerAccountService(db)
-    
-    try:
-        deleted = await service.delete_allowed_import_url(effective_customer_id, domain)
-        
-        if not deleted:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"URL '{domain}' not found in allowed list",
-            )
-    
-    except ValueError as e:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=str(e),
         )
