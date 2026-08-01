@@ -49,7 +49,7 @@ class TelegramService:
                 bot_token=bot_token,
             )
             return
-        
+
         agent_service = AgentService(
             self._session, customer_id, chat_service=chat_service
         )
@@ -67,11 +67,15 @@ class TelegramService:
                 lead_name=lead_name,
             )
         except Exception:
-            logger.exception("telegram_reply_error", bot_id=str(bot_config.id), chat_id=chat_id)
+            logger.exception(
+                "telegram_reply_error", bot_id=str(bot_config.id), chat_id=chat_id
+            )
             raise
 
         if getattr(response, "need_escalation", False):
-            lead = await chat_service.get_lead_by_external_id(lead_external_id, platform)
+            lead = await chat_service.get_lead_by_external_id(
+                lead_external_id, platform
+            )
             if lead:
                 dialog = await chat_service.get_active_dialog(lead.id, agent_id)
                 if dialog:
@@ -93,7 +97,9 @@ class TelegramService:
                 text=response.answer,
             )
             if not success:
-                logger.error("telegram_send_failed", bot_id=str(bot_config.id), chat_id=chat_id)
+                logger.error(
+                    "telegram_send_failed", bot_id=str(bot_config.id), chat_id=chat_id
+                )
                 raise RuntimeError(
                     f"Telegram send_message failed for bot {bot_config.id}, "
                     f"chat {chat_id}"
@@ -101,7 +107,9 @@ class TelegramService:
         finally:
             await client.close()
 
-    async def _get_manager_by_telegram_user_id(self, telegram_user_id: int, customer_id: UUID):
+    async def _get_manager_by_telegram_user_id(
+        self, telegram_user_id: int, customer_id: UUID
+    ):
         """Найти менеджера по telegram_user_id (from_id из вебхука)."""
         result = await self._session.execute(
             select(User).where(
@@ -132,7 +140,9 @@ class TelegramService:
                 )
                 self._session.add(target)
                 await self._session.flush()
-                logger.info(f" Auto-created NotificationTarget for manager {manager.email}")
+                logger.info(
+                    f" Auto-created NotificationTarget for manager {manager.email}"
+                )
 
         return manager
 
