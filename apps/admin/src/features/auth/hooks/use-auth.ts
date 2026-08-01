@@ -76,6 +76,18 @@ export function useAuth() {
   useEffect(() => {
     checkAuth();
   }, [checkAuth]);
+  
+  useEffect(() => {
+    const interval = setInterval(() => {
+      if (authService.getToken() && !authService.isAuthenticated()) {
+        authService.logout();
+        setState({ user: null, isAuthenticated: false, isLoading: false });
+        router.push('/login');
+      }
+    }, 15000);
+
+    return () => clearInterval(interval);
+  }, [router]);
 
   const login = async (email: string, password: string) => {
     setState((prev) => ({ ...prev, isLoading: true }));
