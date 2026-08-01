@@ -4,8 +4,6 @@ from uuid import UUID, uuid4
 from datetime import datetime, timezone
 from typing import Optional
 from sqlalchemy import select
-import urllib.request
-import json
 
 from app.db.session import SessionLocal
 from app.models.phase2 import (
@@ -28,6 +26,7 @@ TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")
 
 ADMIN_EMAIL = os.getenv("ADMIN_EMAIL", "admin@ai-consultant.com")
 ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", "admin123")
+
 
 async def run_seed() -> None:
     print("🚀 Старт полной инициализации базы данных...")
