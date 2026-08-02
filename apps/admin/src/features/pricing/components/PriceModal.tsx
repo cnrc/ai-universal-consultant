@@ -1,5 +1,11 @@
-import { useState, useEffect } from 'react';
+'use client';
+
+import { useEffect } from 'react';
+import { useForm } from 'react-hook-form';
+import { zodResolver } from '@hookform/resolvers/zod';
 import { X } from 'lucide-react';
+import { useToast } from '@/shared/hooks/use-toast';
+import { priceFormSchema, extractApiErrorMessage, type PriceFormValues } from '@/shared/lib/schemas';
 import { PriceItem } from '../hooks/use-pricing';
 
 interface PriceModalProps {
@@ -26,63 +32,65 @@ export function PriceModal({
   services,
   isLoading = false,
 }: PriceModalProps) {
-  const [type, setType] = useState<'product' | 'service'>('product');
-  const [selectedId, setSelectedId] = useState('');
-  const [price, setPrice] = useState<string>('');
-  const [currency, setCurrency] = useState('RUB');
-  const [isSubmitting, setIsSubmitting] = useState(false);
+  const { error } = useToast();
+
+  const {
+    register,
+    handleSubmit,
+    reset,
+    watch,
+    setValue,
+    formState: { errors, isSubmitting },
+  } = useForm<PriceFormValues>({
+    resolver: zodResolver(priceFormSchema),
+    defaultValues: { type: 'product', selectedId: '', price: 0, currency: 'RUB' },
+  });
+
+  const type = watch('type');
+  const selectedId = watch('selectedId');
+  const price = watch('price');
+  const currency = watch('currency');
 
   useEffect(() => {
     if (initialData) {
       if (initialData.product_id) {
-        setType('product');
-        setSelectedId(initialData.product_id);
+        reset({
+          type: 'product',
+          selectedId: initialData.product_id,
+          price: initialData.price,
+          currency: initialData.currency || 'RUB',
+        });
       } else if (initialData.service_id) {
-        setType('service');
-        setSelectedId(initialData.service_id);
+        reset({
+          type: 'service',
+          selectedId: initialData.service_id,
+          price: initialData.price,
+          currency: initialData.currency || 'RUB',
+        });
       }
-      setPrice(initialData.price.toString());
-      setCurrency(initialData.currency || 'RUB');
     } else {
-      setType('product');
-      setSelectedId('');
-      setPrice('');
-      setCurrency('RUB');
+      reset({ type: 'product', selectedId: '', price: 0, currency: 'RUB' });
     }
-  }, [initialData, isOpen]);
+  }, [initialData, isOpen, reset]);
 
   if (!isOpen) return null;
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!selectedId) return;
-    
-    const parsedPrice = parseFloat(price);
-    if (isNaN(parsedPrice) || parsedPrice < 0) return;
-    const MAX_PRICE = 9999999999.99;
-    if (parsedPrice > MAX_PRICE) {
-      alert('Цена не может превышать 9,999,999,999.99');
-      return;
-    }
-
-    setIsSubmitting(true);
+  const onSubmit = handleSubmit(async (values) => {
     try {
       const data = {
-        price: parsedPrice,
-        currency: currency || 'RUB',
-        ...(type === 'product' 
-          ? { product_id: selectedId } 
-          : { service_id: selectedId }
-        ),
+        price: values.price,
+        currency: values.currency || 'RUB',
+        ...(values.type === 'product'
+          ? { product_id: values.selectedId }
+          : { service_id: values.selectedId }),
       };
       await onSave(data);
       onClose();
-    } catch (error) {
-      console.error('Save price error:', error);
-    } finally {
-      setIsSubmitting(false);
+    } catch (err) {
+      console.error('Save price error:', err);
+      error(extractApiErrorMessage(err, 'Ошибка при сохранении'));
     }
-  };
+  });
 
   const getSelectedName = () => {
     if (type === 'product') {
@@ -95,7 +103,7 @@ export function PriceModal({
   };
 
   const isPending = isLoading || isSubmitting;
-  const displayPrice = price ? parseFloat(price) : 0;
+  const displayPrice = price || 0;
 
   return (
     <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
@@ -113,7 +121,7 @@ export function PriceModal({
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-6 space-y-4">
+        <form onSubmit={onSubmit} className="p-6 space-y-4">
           {/* Тип: товар или услуга */}
           <div className="space-y-2">
             <label className="text-sm font-medium">Тип позиции</label>
@@ -121,8 +129,8 @@ export function PriceModal({
               <button
                 type="button"
                 onClick={() => {
-                  setType('product');
-                  setSelectedId('');
+                  setValue('type', 'product');
+                  setValue('selectedId', '');
                 }}
                 disabled={isPending}
                 className={`flex-1 px-3 py-2 border rounded-lg text-sm transition-colors ${
@@ -136,8 +144,8 @@ export function PriceModal({
               <button
                 type="button"
                 onClick={() => {
-                  setType('service');
-                  setSelectedId('');
+                  setValue('type', 'service');
+                  setValue('selectedId', '');
                 }}
                 disabled={isPending}
                 className={`flex-1 px-3 py-2 border rounded-lg text-sm transition-colors ${
@@ -157,11 +165,9 @@ export function PriceModal({
               {type === 'product' ? 'Товар' : 'Услуга'} *
             </label>
             <select
-              value={selectedId}
-              onChange={(e) => setSelectedId(e.target.value)}
-              required
               disabled={isPending}
               className="w-full px-3 py-2 border rounded-lg text-sm bg-background focus:outline-none focus:ring-2 focus:ring-primary disabled:opacity-50 disabled:cursor-not-allowed"
+              {...register('selectedId')}
             >
               <option value="">Выберите {type === 'product' ? 'товар' : 'услугу'}</option>
               {type === 'product'
@@ -176,10 +182,14 @@ export function PriceModal({
                     </option>
                   ))}
             </select>
-            {selectedId && (
-              <div className="text-xs text-muted-foreground mt-1">
-                Выбрано: {getSelectedName()}
-              </div>
+            {errors.selectedId ? (
+              <p className="text-xs text-destructive">{errors.selectedId.message}</p>
+            ) : (
+              selectedId && (
+                <div className="text-xs text-muted-foreground mt-1">
+                  Выбрано: {getSelectedName()}
+                </div>
+              )
             )}
           </div>
 
@@ -188,24 +198,21 @@ export function PriceModal({
             <label className="text-sm font-medium">Цена *</label>
             <input
               type="number"
-              value={price}
-              onChange={(e) => {
-                const val = e.target.value;
-                if (val.length <= 15) {
-                  setPrice(val);
-                }
-              }}
               min={0}
               max={9999999999.99}
               step={0.01}
               placeholder="0.00"
-              required
               disabled={isPending}
               className="w-full px-3 py-2 border rounded-lg text-sm bg-background focus:outline-none focus:ring-2 focus:ring-primary disabled:opacity-50 disabled:cursor-not-allowed"
+              {...register('price', { valueAsNumber: true })}
             />
-            <div className="text-xs text-muted-foreground">
-              {displayPrice === 0 ? 'Бесплатно' : `${displayPrice.toLocaleString('ru-RU')} ${currency}`}
-            </div>
+            {errors.price ? (
+              <p className="text-xs text-destructive">{errors.price.message}</p>
+            ) : (
+              <div className="text-xs text-muted-foreground">
+                {displayPrice === 0 ? 'Бесплатно' : `${displayPrice.toLocaleString('ru-RU')} ${currency}`}
+              </div>
+            )}
             <div className="text-[10px] text-muted-foreground">
               Максимальная цена: 9 999 999 999.99
             </div>
@@ -215,10 +222,9 @@ export function PriceModal({
           <div className="space-y-2">
             <label className="text-sm font-medium">Валюта</label>
             <select
-              value={currency}
-              onChange={(e) => setCurrency(e.target.value)}
               disabled={isPending}
               className="w-full px-3 py-2 border rounded-lg text-sm bg-background focus:outline-none focus:ring-2 focus:ring-primary disabled:opacity-50 disabled:cursor-not-allowed"
+              {...register('currency')}
             >
               <option value="RUB">₽ RUB</option>
               <option value="USD">$ USD</option>
@@ -238,7 +244,7 @@ export function PriceModal({
             </button>
             <button
               type="submit"
-              disabled={!selectedId || !price || isPending}
+              disabled={isPending}
               className="px-4 py-2 bg-primary text-primary-foreground rounded-lg text-sm hover:bg-primary/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed inline-flex items-center gap-2"
             >
               {isPending ? (
