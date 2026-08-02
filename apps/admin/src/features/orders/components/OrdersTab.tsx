@@ -16,8 +16,9 @@ export function OrdersTab({ dialogId }: OrdersTabProps) {
     isError,
     refetch,
     confirmOrder,
-    deleteOrder,
+    cancelOrder,
     isConfirming,
+    isCancelling,
   } = useOrders(dialogId);
 
   if (isLoading) {
@@ -64,8 +65,9 @@ export function OrdersTab({ dialogId }: OrdersTabProps) {
               key={order.id}
               order={order}
               onConfirm={confirmOrder.mutateAsync}
-              onDelete={deleteOrder.mutateAsync}
+              onCancel={cancelOrder.mutateAsync}
               isConfirming={isConfirming}
+              isCancelling={isCancelling}
             />
           ))}
         </div>
