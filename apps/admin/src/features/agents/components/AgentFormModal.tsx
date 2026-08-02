@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect } from 'react';
+import { extractApiErrorMessage } from '@/shared/lib/schemas';
 import { X } from 'lucide-react';
 import { useAgents, Agent } from '../hooks/use-agents';
 import { useLLM } from '@/features/llm/hooks/use-llm';
@@ -77,8 +78,8 @@ export function AgentFormModal({
         success('Агент обновлен');
       }
       onOpenChange(false);
-    } catch {
-      error('Ошибка при сохранении');
+    } catch (err) {
+      error(extractApiErrorMessage(err, 'Ошибка при сохранении'));
     }
   };
 
