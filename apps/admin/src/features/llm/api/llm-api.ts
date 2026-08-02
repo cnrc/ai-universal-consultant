@@ -36,9 +36,15 @@ export interface UpdateLLMProviderDto {
   };
 }
 
+export interface SupportedProviderType {
+  value: string;
+  label: string;
+}
+
 export const llmApi = {
   getAll: () => apiClient<LLMProvider[]>('/llm-provider-configs/'),
   getById: (id: string) => apiClient<LLMProvider>(`/llm-provider-configs/${id}`),
+  getSupportedTypes: () => apiClient<SupportedProviderType[]>('/llm-provider-configs/supported-types'),
   create: (data: CreateLLMProviderDto) =>
     apiClient<LLMProvider>('/llm-provider-configs/', {
       method: 'POST',
