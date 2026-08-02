@@ -1,5 +1,11 @@
-import { useState, useEffect } from 'react';
+'use client';
+
+import { useEffect } from 'react';
+import { useForm } from 'react-hook-form';
+import { zodResolver } from '@hookform/resolvers/zod';
 import { X } from 'lucide-react';
+import { useToast } from '@/shared/hooks/use-toast';
+import { serviceFormSchema, extractApiErrorMessage, type ServiceFormValues } from '@/shared/lib/schemas';
 import { Service } from '../hooks/use-pricing';
 
 interface ServiceModalProps {
@@ -10,62 +16,47 @@ interface ServiceModalProps {
 }
 
 export function ServiceModal({ isOpen, onClose, onSave, initialData }: ServiceModalProps) {
-  const [name, setName] = useState('');
-  const [description, setDescription] = useState('');
-  const [category, setCategory] = useState('');
-  const [durationMinutes, setDurationMinutes] = useState<number | string>(30);
-  const [isLoading, setIsLoading] = useState(false);
+  const { error } = useToast();
+
+  const {
+    register,
+    handleSubmit,
+    reset,
+    formState: { errors, isSubmitting },
+  } = useForm<ServiceFormValues>({
+    resolver: zodResolver(serviceFormSchema),
+    defaultValues: { name: '', category: '', duration_minutes: 30, description: '' },
+  });
 
   useEffect(() => {
     if (initialData) {
-      setName(initialData.name || '');
-      setDescription(initialData.description || '');
-      setCategory(initialData.category || '');
-      setDurationMinutes(initialData.duration_minutes || 30);
+      reset({
+        name: initialData.name || '',
+        category: initialData.category || '',
+        duration_minutes: initialData.duration_minutes ?? 30,
+        description: initialData.description || '',
+      });
     } else {
-      setName('');
-      setDescription('');
-      setCategory('');
-      setDurationMinutes(30);
+      reset({ name: '', category: '', duration_minutes: 30, description: '' });
     }
-  }, [initialData, isOpen]);
+  }, [initialData, isOpen, reset]);
 
   if (!isOpen) return null;
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!name.trim()) return;
-    
-    let duration: number | undefined = undefined;
-    if (durationMinutes !== '' && durationMinutes !== null && durationMinutes !== undefined) {
-      const parsed = typeof durationMinutes === 'string' ? parseInt(durationMinutes) : durationMinutes;
-      const MAX_INT = 2147483647;
-      if (parsed > MAX_INT) {
-        alert('Длительность не может превышать 2 147 483 647 минут');
-        return;
-      }
-      if (parsed < 0) {
-        alert('Длительность не может быть отрицательной');
-        return;
-      }
-      duration = parsed;
-    }
-    
-    setIsLoading(true);
+  const onSubmit = handleSubmit(async (values) => {
     try {
       await onSave({
-        name: name.trim(),
-        description: description.trim(),
-        category: category.trim(),
-        duration_minutes: duration,
+        name: values.name.trim(),
+        description: values.description?.trim(),
+        category: values.category?.trim(),
+        duration_minutes: values.duration_minutes,
       });
       onClose();
-    } catch (error) {
-      console.error('Failed to save service:', error);
-    } finally {
-      setIsLoading(false);
+    } catch (err) {
+      console.error('Failed to save service:', err);
+      error(extractApiErrorMessage(err, 'Ошибка при сохранении'));
     }
-  };
+  });
 
   return (
     <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
@@ -77,27 +68,25 @@ export function ServiceModal({ isOpen, onClose, onSave, initialData }: ServiceMo
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-6 space-y-4">
+        <form onSubmit={onSubmit} className="p-6 space-y-4">
           <div className="space-y-2">
             <label className="text-sm font-medium">Название *</label>
             <input
               type="text"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
               placeholder="Введите название услуги"
-              required
               className="w-full px-3 py-2 border rounded-lg text-sm bg-background focus:outline-none focus:ring-2 focus:ring-primary"
+              {...register('name')}
             />
+            {errors.name && <p className="text-xs text-destructive">{errors.name.message}</p>}
           </div>
 
           <div className="space-y-2">
             <label className="text-sm font-medium">Категория</label>
             <input
               type="text"
-              value={category}
-              onChange={(e) => setCategory(e.target.value)}
               placeholder="Сервис, Консультация..."
               className="w-full px-3 py-2 border rounded-lg text-sm bg-background focus:outline-none focus:ring-2 focus:ring-primary"
+              {...register('category')}
             />
           </div>
 
@@ -105,27 +94,29 @@ export function ServiceModal({ isOpen, onClose, onSave, initialData }: ServiceMo
             <label className="text-sm font-medium">Длительность (минуты)</label>
             <input
               type="number"
-              value={durationMinutes}
-              onChange={(e) => setDurationMinutes(e.target.value)}
               min={0}
               max={2147483647}
               step={1}
               placeholder="30"
               className="w-full px-3 py-2 border rounded-lg text-sm bg-background focus:outline-none focus:ring-2 focus:ring-primary"
+              {...register('duration_minutes')}
             />
-            <div className="text-[10px] text-muted-foreground">
-              Максимальное значение: 2 147 483 647
-            </div>
+            {errors.duration_minutes ? (
+              <p className="text-xs text-destructive">{errors.duration_minutes.message}</p>
+            ) : (
+              <div className="text-[10px] text-muted-foreground">
+                Максимальное значение: 2 147 483 647
+              </div>
+            )}
           </div>
 
           <div className="space-y-2">
             <label className="text-sm font-medium">Описание</label>
             <textarea
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
               placeholder="Описание услуги..."
               rows={3}
               className="w-full px-3 py-2 border rounded-lg text-sm bg-background focus:outline-none focus:ring-2 focus:ring-primary resize-none"
+              {...register('description')}
             />
           </div>
 
@@ -139,10 +130,10 @@ export function ServiceModal({ isOpen, onClose, onSave, initialData }: ServiceMo
             </button>
             <button
               type="submit"
-              disabled={!name.trim() || isLoading}
+              disabled={isSubmitting}
               className="px-4 py-2 bg-primary text-primary-foreground rounded-lg text-sm hover:bg-primary/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
             >
-              {isLoading ? 'Сохранение...' : (initialData ? 'Сохранить' : 'Создать')}
+              {isSubmitting ? 'Сохранение...' : (initialData ? 'Сохранить' : 'Создать')}
             </button>
           </div>
         </form>
