@@ -59,8 +59,6 @@ services:
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       POSTGRES_DB: ${POSTGRES_DB}
-    ports:
-      - "${POSTGRES_PORT:-5432}:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -77,8 +75,6 @@ services:
     container_name: celery_broker_redis
     restart: unless-stopped
     command: redis-server --appendonly yes --requirepass ${REDIS_PASSWORD}
-    ports:
-      - "${REDIS_PORT:-6379}:6379"
     volumes:
       - redis_data:/data
     healthcheck:
@@ -98,9 +94,6 @@ services:
     environment:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER}
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
-    ports:
-      - "${MINIO_API_PORT:-9000}:9000"
-      - "${MINIO_CONSOLE_PORT:-9001}:9001"
     volumes:
       - minio_data:/data
     healthcheck:
@@ -115,8 +108,6 @@ services:
     <<: *api-base
     container_name: backend
     command: python -m app.main
-    ports:
-      - "${BACKEND_PORT:-8000}:8000"
     depends_on:
       postgresql:
         condition: service_healthy
@@ -145,8 +136,8 @@ services:
       context: ./
       dockerfile: Dockerfile.admin
     container_name: admin
-    ports:
-      - "${ADMIN_PORT:-3000}:3000"
+    environment:
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL}
     volumes:
       - ./apps/admin:/app
       - /app/node_modules
@@ -159,8 +150,6 @@ services:
       args:
         - NEXT_PUBLIC_WIDGET_API_KEY=${NEXT_PUBLIC_WIDGET_API_KEY}
     container_name: widget
-    ports:
-      - "${WIDGET_PORT:-3001}:3000"
     volumes:
       - ./apps/widget:/app
       - /app/node_modules
