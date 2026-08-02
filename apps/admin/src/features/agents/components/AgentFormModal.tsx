@@ -1,12 +1,14 @@
 'use client';
 
-import { useState, useEffect } from 'react';
-import { extractApiErrorMessage } from '@/shared/lib/schemas';
+import { useEffect } from 'react';
+import { useForm } from 'react-hook-form';
+import { zodResolver } from '@hookform/resolvers/zod';
 import { X } from 'lucide-react';
 import { useAgents, Agent } from '../hooks/use-agents';
 import { useLLM } from '@/features/llm/hooks/use-llm';
 import { usePrompts } from '@/features/prompts/hooks/use-prompts';
 import { useToast } from '@/shared/hooks/use-toast';
+import { agentFormSchema, extractApiErrorMessage, type AgentFormValues } from '@/shared/lib/schemas';
 import type { LLMProvider } from '@/features/llm/api/llm-api';
 import type { PromptTemplate } from '@/features/prompts/api/prompts-api';
 
@@ -28,42 +30,57 @@ export function AgentFormModal({
   const { prompts, isLoading: promptsLoading } = usePrompts();
   const { success, error } = useToast();
 
-  const [name, setName] = useState('');
-  const [toneOfVoice, setToneOfVoice] = useState('');
-  const [isActive, setIsActive] = useState(true);
-  const [llmProviderId, setLlmProviderId] = useState('');
-  const [promptTemplateId, setPromptTemplateId] = useState('');
+  const {
+    register,
+    handleSubmit,
+    reset,
+    watch,
+    formState: { errors },
+  } = useForm<AgentFormValues>({
+    resolver: zodResolver(agentFormSchema),
+    defaultValues: {
+      name: '',
+      tone_of_voice: '',
+      provider_config_id: '',
+      prompt_template_id: '',
+      is_active: true,
+    },
+  });
+
+  const selectedProviderId = watch('provider_config_id');
 
   useEffect(() => {
     if (open && initialData && mode === 'edit') {
-      setName(initialData.name);
-      setToneOfVoice(initialData.tone_of_voice || '');
-      setIsActive(initialData.is_active);
-      setLlmProviderId(initialData.provider_config_id || '');
-      setPromptTemplateId(initialData.prompt_template_id || '');
+      reset({
+        name: initialData.name,
+        tone_of_voice: initialData.tone_of_voice || '',
+        provider_config_id: initialData.provider_config_id || '',
+        prompt_template_id: initialData.prompt_template_id || '',
+        is_active: initialData.is_active,
+      });
     }
     if (open && mode === 'create') {
-      setName('');
-      setToneOfVoice('');
-      setIsActive(true);
-      setLlmProviderId('');
-      setPromptTemplateId('');
+      reset({
+        name: '',
+        tone_of_voice: '',
+        provider_config_id: '',
+        prompt_template_id: '',
+        is_active: true,
+      });
     }
-  }, [open, initialData, mode]);
+  }, [open, initialData, mode, reset]);
 
   if (!open) return null;
 
   const isLoading = llmLoading || promptsLoading;
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-
+  const onSubmit = handleSubmit(async (values) => {
     const data = {
-      name: name.trim(),
-      tone_of_voice: toneOfVoice.trim() || null,
-      provider_config_id: llmProviderId || null,
-      prompt_template_id: promptTemplateId || null,
-      is_active: isActive,
+      name: values.name.trim(),
+      tone_of_voice: values.tone_of_voice?.trim() || null,
+      provider_config_id: values.provider_config_id || null,
+      prompt_template_id: values.prompt_template_id || null,
+      is_active: values.is_active,
     };
 
     try {
@@ -81,7 +98,7 @@ export function AgentFormModal({
     } catch (err) {
       error(extractApiErrorMessage(err, 'Ошибка при сохранении'));
     }
-  };
+  });
 
   return (
     <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
@@ -98,7 +115,7 @@ export function AgentFormModal({
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-4 space-y-4">
+        <form onSubmit={onSubmit} className="p-4 space-y-4">
           {/* Название агента */}
           <div className="space-y-2">
             <label htmlFor="agent-name" className="text-sm font-medium">
@@ -108,12 +125,11 @@ export function AgentFormModal({
               id="agent-name"
               type="text"
               placeholder="Например: Консультант по товарам"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
               className="w-full px-3 py-2 border rounded-lg text-sm bg-background focus:outline-none focus:ring-2 focus:ring-primary"
-              required
               autoFocus
+              {...register('name')}
             />
+            {errors.name && <p className="text-xs text-destructive">{errors.name.message}</p>}
           </div>
 
           {/* Тон общения */}
@@ -123,9 +139,8 @@ export function AgentFormModal({
             </label>
             <select
               id="agent-tone"
-              value={toneOfVoice}
-              onChange={(e) => setToneOfVoice(e.target.value)}
               className="w-full px-3 py-2 border rounded-lg text-sm bg-background focus:outline-none focus:ring-2 focus:ring-primary"
+              {...register('tone_of_voice')}
             >
               <option value="">— Не выбран —</option>
               <option value="Дружелюбный">Дружелюбный</option>
@@ -142,10 +157,9 @@ export function AgentFormModal({
             </label>
             <select
               id="agent-llm"
-              value={llmProviderId}
-              onChange={(e) => setLlmProviderId(e.target.value)}
               className="w-full px-3 py-2 border rounded-lg text-sm bg-background focus:outline-none focus:ring-2 focus:ring-primary"
               disabled={isLoading}
+              {...register('provider_config_id')}
             >
               <option value="">— Не выбран —</option>
               {llmProviders.map((provider: LLMProvider) => (
@@ -154,7 +168,7 @@ export function AgentFormModal({
                 </option>
               ))}
             </select>
-            {!llmProviderId && (
+            {!selectedProviderId && (
               <p className="text-xs text-destructive">Без провайдера агент не сможет отвечать</p>
             )}
           </div>
@@ -166,10 +180,9 @@ export function AgentFormModal({
             </label>
             <select
               id="agent-prompt"
-              value={promptTemplateId}
-              onChange={(e) => setPromptTemplateId(e.target.value)}
               className="w-full px-3 py-2 border rounded-lg text-sm bg-background focus:outline-none focus:ring-2 focus:ring-primary"
               disabled={isLoading}
+              {...register('prompt_template_id')}
             >
               <option value="">— Не выбран —</option>
               {prompts.map((prompt: PromptTemplate) => (
@@ -188,9 +201,8 @@ export function AgentFormModal({
             <input
               id="agent-active"
               type="checkbox"
-              checked={isActive}
-              onChange={(e) => setIsActive(e.target.checked)}
               className="w-4 h-4 rounded border-primary text-primary focus:ring-primary"
+              {...register('is_active')}
             />
           </div>
 
@@ -204,7 +216,7 @@ export function AgentFormModal({
             </button>
             <button
               type="submit"
-              disabled={!name.trim() || isCreating || isUpdating || isLoading}
+              disabled={isCreating || isUpdating || isLoading}
               className="px-4 py-2 bg-primary text-primary-foreground rounded-lg text-sm hover:bg-primary/90 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
             >
               {isCreating || isUpdating
