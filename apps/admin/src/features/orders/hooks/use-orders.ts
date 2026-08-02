@@ -40,16 +40,16 @@ export function useOrders(dialogId?: string) {
       queryClient.invalidateQueries({ queryKey: ORDERS_QUERY_KEY });
     },
   });
-
-  const deleteOrder = useMutation({
-    mutationFn: ordersApi.deleteOrder,
+  
+  const cancelOrder = useMutation({
+    mutationFn: (id: string) => ordersApi.cancelOrder(id),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ORDERS_QUERY_KEY });
     },
   });
 
   const orders = ordersQuery.data || [];
-  const filteredOrders = dialogId 
+  const filteredOrders = dialogId
     ? orders.filter(order => order.dialog_id === dialogId)
     : orders;
 
@@ -62,9 +62,10 @@ export function useOrders(dialogId?: string) {
     createOrder,
     updateOrder,
     confirmOrder,
-    deleteOrder,
+    cancelOrder,
     isCreating: createOrder.isPending,
     isUpdating: updateOrder.isPending,
     isConfirming: confirmOrder.isPending,
+    isCancelling: cancelOrder.isPending,
   };
 }
