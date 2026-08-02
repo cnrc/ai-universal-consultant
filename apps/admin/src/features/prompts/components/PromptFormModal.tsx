@@ -1,9 +1,12 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useEffect } from 'react';
+import { useForm } from 'react-hook-form';
+import { zodResolver } from '@hookform/resolvers/zod';
 import { X } from 'lucide-react';
 import { usePrompts } from '../hooks/use-prompts';
 import { useToast } from '@/shared/hooks/use-toast';
+import { promptFormSchema, extractApiErrorMessage, type PromptFormValues } from '@/shared/lib/schemas';
 import type { Prompt } from '../hooks/use-prompts';
 
 interface PromptFormModalProps {
@@ -22,28 +25,31 @@ export function PromptFormModal({
   const { createPrompt, updatePrompt, isCreating, isUpdating } = usePrompts();
   const { success, error } = useToast();
 
-  const [name, setName] = useState('');
-  const [templateText, setTemplateText] = useState('');
+  const {
+    register,
+    handleSubmit,
+    reset,
+    formState: { errors },
+  } = useForm<PromptFormValues>({
+    resolver: zodResolver(promptFormSchema),
+    defaultValues: { name: '', template_text: '' },
+  });
 
   useEffect(() => {
     if (open && initialData && mode === 'edit') {
-      setName(initialData.name);
-      setTemplateText(initialData.template_text);
+      reset({ name: initialData.name, template_text: initialData.template_text });
     }
     if (open && mode === 'create') {
-      setName('');
-      setTemplateText('');
+      reset({ name: '', template_text: '' });
     }
-  }, [open, initialData, mode]);
+  }, [open, initialData, mode, reset]);
 
   if (!open) return null;
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-
+  const onSubmit = handleSubmit(async (values) => {
     const data = {
-      name: name.trim(),
-      template_text: templateText.trim(),
+      name: values.name.trim(),
+      template_text: values.template_text.trim(),
     };
 
     try {
@@ -58,10 +64,10 @@ export function PromptFormModal({
         success('Промпт обновлен');
       }
       onOpenChange(false);
-    } catch {
-      error(`Ошибка при ${mode === 'create' ? 'создании' : 'обновлении'} промпта`);
+    } catch (err) {
+      error(extractApiErrorMessage(err, `Ошибка при ${mode === 'create' ? 'создании' : 'обновлении'} промпта`));
     }
-  };
+  });
 
   return (
     <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
@@ -78,7 +84,7 @@ export function PromptFormModal({
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-4 space-y-4">
+        <form onSubmit={onSubmit} className="p-4 space-y-4">
           <div className="space-y-2">
             <label htmlFor="prompt-name" className="text-sm font-medium">
               Название промпта
@@ -87,12 +93,11 @@ export function PromptFormModal({
               id="prompt-name"
               type="text"
               placeholder="Например: Розница — базовый"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
               className="w-full px-3 py-2 border rounded-lg text-sm bg-background focus:outline-none focus:ring-2 focus:ring-primary"
-              required
               autoFocus
+              {...register('name')}
             />
+            {errors.name && <p className="text-xs text-destructive">{errors.name.message}</p>}
           </div>
 
           <div className="space-y-2">
@@ -102,11 +107,12 @@ export function PromptFormModal({
             <textarea
               id="prompt-template"
               placeholder="Введите системный промпт..."
-              value={templateText}
-              onChange={(e) => setTemplateText(e.target.value)}
               className="w-full min-h-50 rounded-md border bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary"
-              required
+              {...register('template_text')}
             />
+            {errors.template_text && (
+              <p className="text-xs text-destructive">{errors.template_text.message}</p>
+            )}
           </div>
 
           <div className="flex justify-end gap-2 pt-2 border-t">
@@ -119,7 +125,7 @@ export function PromptFormModal({
             </button>
             <button
               type="submit"
-              disabled={!name.trim() || !templateText.trim() || isCreating || isUpdating}
+              disabled={isCreating || isUpdating}
               className="px-4 py-2 bg-primary text-primary-foreground rounded-lg text-sm hover:bg-primary/90 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
             >
               {isCreating || isUpdating
