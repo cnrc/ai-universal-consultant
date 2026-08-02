@@ -28,7 +28,7 @@ server {
     }
 
     location ${WIDGET_PATH} {
-	proxy_pass http://${WIDGET_INTERNAL_HOST}:${WIDGET_INTERNAL_PORT}/;
+	proxy_pass http://${WIDGET_INTERNAL_HOST}:${WIDGET_INTERNAL_PORT};
 	proxy_http_version 1.1;
 	proxy_set_header Host $host;
 	proxy_set_header Upgrade $http_upgrade;
