@@ -345,6 +345,18 @@ class Settings(BaseSettings):
         default=30, description="Дней хранить записи telegram_processed_update."
     )
 
+    SUPPORTED_LLM_PROVIDERS: str = Field(
+        default="",
+        description=(
+            "Comma-separated список provider_type, которые нужно показывать "
+            "в UI при создании LLM-конфигурации (например: 'timeweb,openai'). "
+            "Пусто = показывать все реально реализованные адаптеры. "
+            "ВАЖНО: это только фильтр отображения — не может разрешить тип, "
+            "для которого нет реализованного адаптера (см. "
+            "app.integrations.llm.get_supported_provider_types)."
+        ),
+    )
+
     # Embeddings
 
     EMBEDDING_PROVIDER: str = Field(
