@@ -8,10 +8,12 @@ from app.api.dependencies import (
     get_effective_customer_id,
     require_manager_or_admin,
 )
+from app.integrations.llm import get_supported_provider_types
 from app.schemas.llm_provider_config import (
     LlmProviderConfigCreate,
     LlmProviderConfigUpdate,
     LlmProviderConfigResponse,
+    SupportedProviderType,
 )
 from app.services.llm_provider_config import LlmProviderConfigService
 from app.models.phase2 import User
@@ -20,6 +22,28 @@ router = APIRouter(
     prefix="/llm-provider-configs",
     tags=["LLM Provider Configs"],
 )
+
+
+@router.get(
+    "/supported-types",
+    summary="Список поддерживаемых типов провайдеров",
+    description=(
+        "Возвращает реестр реально реализованных LLM-адаптеров (не зависит "
+        "от того, есть ли уже созданные конфигурации у текущей организации — "
+        "поэтому доступен и на пустом tenant для создания первого провайдера). "
+        "Список может быть сужен через env SUPPORTED_LLM_PROVIDERS, но не "
+        "расширен сверх реально реализованных адаптеров."
+    ),
+    response_model=list[SupportedProviderType],
+    status_code=status.HTTP_200_OK,
+)
+async def list_supported_provider_types(
+    _: User = Depends(require_manager_or_admin),
+) -> list[SupportedProviderType]:
+    return [
+        SupportedProviderType(value=key, label=label)
+        for key, label in get_supported_provider_types().items()
+    ]
 
 
 @router.get(
