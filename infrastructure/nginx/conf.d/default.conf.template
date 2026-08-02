@@ -1,11 +1,11 @@
 server {
     listen 80;
-    server_name _;
+    server_name ${NGINX_HOST};
 
     client_max_body_size 20m;
 
-    location /api/ {
-	proxy_pass http://backend:8000;
+    location ${API_PATH} {
+	proxy_pass http://${BACKEND_INTERNAL_HOST}:${BACKEND_INTERNAL_PORT};
 	proxy_http_version 1.1;
 	proxy_set_header Host $host;
 	proxy_set_header X-Real-IP $remote_addr;
@@ -15,20 +15,20 @@ server {
     }
 
     location = /health {
-	proxy_pass http://backend:8000/health;
+	proxy_pass http://${BACKEND_INTERNAL_HOST}:${BACKEND_INTERNAL_PORT}/health;
 	proxy_set_header Host $host;
     }
 
-    location / {
-	proxy_pass http://admin:3000/;
+    location ${ADMIN_PATH} {
+	proxy_pass http://${ADMIN_INTERNAL_HOST}:${ADMIN_INTERNAL_PORT}/;
 	proxy_http_version 1.1;
 	proxy_set_header Host $host;
 	proxy_set_header Upgrade $http_upgrade;
 	proxy_set_header Connection "upgrade";
     }
 
-    location /widget/ {
-	proxy_pass http://widget:3000/;
+    location ${WIDGET_PATH} {
+	proxy_pass http://${WIDGET_INTERNAL_HOST}:${WIDGET_INTERNAL_PORT}/;
 	proxy_http_version 1.1;
 	proxy_set_header Host $host;
 	proxy_set_header Upgrade $http_upgrade;
