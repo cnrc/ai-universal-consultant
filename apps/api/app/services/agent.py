@@ -21,8 +21,7 @@ from app.schemas.agent import (
 from app.schemas.orders import OrderItemCreate, PreliminaryOrderCreate
 from app.models.phase2 import Agent
 from app.core.crypto import decrypt_value
-from app.integrations.llm import LLMProvider, LLMConfig, LLMMessage
-from app.integrations.llm.timeweb import TimewebLLMProvider
+from app.integrations.llm import LLMConfig, LLMMessage, create_llm_provider
 from app.services.knowledge.rag import RagService
 from app.services.pricing import PriceLookupService
 from app.services.chat import ChatService
@@ -47,12 +46,6 @@ _REPLY_SYSTEM_PROMPT_SUFFIX = """
   "confidence": float — уверенность в ответе от 0.0 до 1.0,
   "suggested_order_items": list[{"sku_or_name": str, "quantity": int}] — что пользователь хочет заказать (пустой список если ничего).
 """.strip()
-
-
-def _create_llm_provider(provider_type: str, config: LLMConfig) -> LLMProvider:
-    if provider_type == "timeweb":
-        return TimewebLLMProvider(config)
-    raise ValueError(f"Unsupported LLM provider type: {provider_type}")
 
 
 def _extract_relevant_prices(
@@ -299,7 +292,7 @@ class AgentService:
                 else None
             ),
         )
-        provider = _create_llm_provider(provider_config.provider_type, llm_config)
+        provider = create_llm_provider(provider_config.provider_type, llm_config)
 
         messages = [LLMMessage(role="system", content=system_prompt)]
         if dialog_history:
