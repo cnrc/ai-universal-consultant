@@ -1,4 +1,3 @@
-// src/features/pricing/components/OrderCard.tsx
 import { useState } from 'react';
 import { Check, X, Package, ChevronDown, ChevronUp } from 'lucide-react';
 import { Card, CardContent, Badge, Button } from '@/shared/components/ui';
@@ -7,8 +6,9 @@ import { PreliminaryOrder } from '../api/orders-api';
 interface OrderCardProps {
   order: PreliminaryOrder;
   onConfirm?: (id: string) => void;
-  onDelete?: (id: string) => void;
+  onCancel?: (id: string) => void;
   isConfirming?: boolean;
+  isCancelling?: boolean;
 }
 
 const STATUS_MAP: Record<string, { label: string; variant: 'default' | 'success' | 'destructive' | 'warning' }> = {
@@ -17,7 +17,7 @@ const STATUS_MAP: Record<string, { label: string; variant: 'default' | 'success'
   cancelled: { label: 'Отменен', variant: 'destructive' },
 };
 
-export function OrderCard({ order, onConfirm, onDelete, isConfirming }: OrderCardProps) {
+export function OrderCard({ order, onConfirm, onCancel, isConfirming, isCancelling }: OrderCardProps) {
   const [expanded, setExpanded] = useState(false);
   const status = STATUS_MAP[order.status] || STATUS_MAP.draft;
 
@@ -90,11 +90,12 @@ export function OrderCard({ order, onConfirm, onDelete, isConfirming }: OrderCar
                 Подтвердить
               </Button>
             )}
-            {order.status === 'draft' && onDelete && (
+            {order.status === 'draft' && onCancel && (
               <Button
                 size="xs"
                 variant="destructive"
-                onClick={() => onDelete(order.id)}
+                onClick={() => onCancel(order.id)}
+                disabled={isCancelling}
               >
                 <X className="w-3.5 h-3.5 mr-1" />
                 Отменить
