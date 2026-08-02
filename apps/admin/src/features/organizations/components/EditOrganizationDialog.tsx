@@ -1,7 +1,10 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useEffect } from 'react';
+import { useForm } from 'react-hook-form';
+import { zodResolver } from '@hookform/resolvers/zod';
 import { X } from 'lucide-react';
+import { organizationFormSchema, type OrganizationFormValues } from '@/shared/lib/schemas';
 
 interface EditOrganizationDialogProps {
   open: boolean;
@@ -23,24 +26,39 @@ export function EditOrganizationDialog({
   onSubmit,
   isSubmitting,
 }: EditOrganizationDialogProps) {
-  const [name, setName] = useState(initialData.name);
-  const [description, setDescription] = useState(initialData.description);
-  const [status, setStatus] = useState<'active' | 'archived'>(initialData.status);
+  const {
+    register,
+    handleSubmit,
+    reset,
+    formState: { errors },
+  } = useForm<OrganizationFormValues>({
+    resolver: zodResolver(organizationFormSchema),
+    defaultValues: {
+      name: initialData.name,
+      description: initialData.description,
+      status: initialData.status,
+    },
+  });
 
   useEffect(() => {
     if (open) {
-      setName(initialData.name);
-      setDescription(initialData.description);
-      setStatus(initialData.status);
+      reset({
+        name: initialData.name,
+        description: initialData.description,
+        status: initialData.status,
+      });
     }
-  }, [open, initialData]);
+  }, [open, initialData, reset]);
 
   if (!open) return null;
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    onSubmit({ name: name.trim(), description: description.trim(), status });
-  };
+  const submit = handleSubmit((values) => {
+    onSubmit({
+      name: values.name.trim(),
+      description: values.description?.trim() || '',
+      status: values.status,
+    });
+  });
 
   return (
     <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
@@ -55,7 +73,7 @@ export function EditOrganizationDialog({
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-4 space-y-4">
+        <form onSubmit={submit} className="p-4 space-y-4">
           <div className="space-y-2">
             <label htmlFor="edit-org-name" className="text-sm font-medium">
               Название организации
@@ -64,12 +82,11 @@ export function EditOrganizationDialog({
               id="edit-org-name"
               type="text"
               placeholder="Например: ООО «Ромашка Ритейл»"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
               className="w-full px-3 py-2 border rounded-lg text-sm bg-background focus:outline-none focus:ring-2 focus:ring-primary"
-              required
               autoFocus
+              {...register('name')}
             />
+            {errors.name && <p className="text-xs text-destructive">{errors.name.message}</p>}
           </div>
 
           <div className="space-y-2">
@@ -79,9 +96,8 @@ export function EditOrganizationDialog({
             <textarea
               id="edit-org-desc"
               placeholder="Краткое описание организации"
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
               className="w-full min-h-20 px-3 py-2 border rounded-lg text-sm bg-background focus:outline-none focus:ring-2 focus:ring-primary"
+              {...register('description')}
             />
           </div>
 
@@ -91,9 +107,8 @@ export function EditOrganizationDialog({
             </label>
             <select
               id="edit-org-status"
-              value={status}
-              onChange={(e) => setStatus(e.target.value as 'active' | 'archived')}
               className="w-full px-3 py-2 border rounded-lg text-sm bg-background focus:outline-none focus:ring-2 focus:ring-primary"
+              {...register('status')}
             >
               <option value="active">Активна</option>
               <option value="archived">Архив</option>
@@ -110,7 +125,7 @@ export function EditOrganizationDialog({
             </button>
             <button
               type="submit"
-              disabled={!name.trim() || isSubmitting}
+              disabled={isSubmitting}
               className="px-4 py-2 bg-primary text-primary-foreground rounded-lg text-sm hover:bg-primary/90 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
             >
               {isSubmitting ? 'Сохранение...' : 'Сохранить'}
