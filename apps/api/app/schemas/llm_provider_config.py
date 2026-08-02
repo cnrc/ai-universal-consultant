@@ -33,3 +33,10 @@ class LlmProviderConfigResponse(BaseModel):
     updated_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class SupportedProviderType(BaseModel):
+    """Элемент реестра поддерживаемых LLM-адаптеров (для форм создания на фронте)."""
+
+    value: str = Field(..., description="provider_type, значение для сохранения")
+    label: str = Field(..., description="Человекочитаемое название для UI")
