@@ -1,9 +1,15 @@
 'use client';
 
-import { useState } from 'react';
+import { useForm } from 'react-hook-form';
+import { zodResolver } from '@hookform/resolvers/zod';
 import { X } from 'lucide-react';
 import { useOrganizations } from '../hooks/use-organizations';
 import { useToast } from '@/shared/hooks/use-toast';
+import {
+  organizationFormSchema,
+  extractApiErrorMessage,
+  type OrganizationFormValues,
+} from '@/shared/lib/schemas';
 
 interface CreateOrganizationDialogProps {
   open: boolean;
@@ -14,31 +20,35 @@ export function CreateOrganizationDialog({
   open,
   onOpenChange,
 }: CreateOrganizationDialogProps) {
-  const [name, setName] = useState('');
-  const [description, setDescription] = useState('');
-  const [status, setStatus] = useState<'active' | 'archived'>('active');
   const { createOrganization, isCreating } = useOrganizations();
   const { success, error } = useToast();
 
+  const {
+    register,
+    handleSubmit,
+    reset,
+    formState: { errors },
+  } = useForm<OrganizationFormValues>({
+    resolver: zodResolver(organizationFormSchema),
+    defaultValues: { name: '', description: '', status: 'active' },
+  });
+
   if (!open) return null;
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const onSubmit = handleSubmit(async (values) => {
     try {
       await createOrganization.mutateAsync({
-        name: name.trim(),
-        description: description.trim() || undefined,
-        status,
+        name: values.name.trim(),
+        description: values.description?.trim() || undefined,
+        status: values.status,
       });
       success('Организация создана');
       onOpenChange(false);
-      setName('');
-      setDescription('');
-      setStatus('active');
-    } catch {
-      error('Ошибка при создании организации');
+      reset();
+    } catch (err) {
+      error(extractApiErrorMessage(err, 'Ошибка при создании организации'));
     }
-  };
+  });
 
   return (
     <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
@@ -53,7 +63,7 @@ export function CreateOrganizationDialog({
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-4 space-y-4">
+        <form onSubmit={onSubmit} className="p-4 space-y-4">
           <div className="space-y-2">
             <label htmlFor="org-name" className="text-sm font-medium">
               Название организации
@@ -62,12 +72,11 @@ export function CreateOrganizationDialog({
               id="org-name"
               type="text"
               placeholder="Например: ООО «Ромашка Ритейл»"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
               className="w-full px-3 py-2 border rounded-lg text-sm bg-background focus:outline-none focus:ring-2 focus:ring-primary"
-              required
               autoFocus
+              {...register('name')}
             />
+            {errors.name && <p className="text-xs text-destructive">{errors.name.message}</p>}
           </div>
 
           <div className="space-y-2">
@@ -77,9 +86,8 @@ export function CreateOrganizationDialog({
             <textarea
               id="org-desc"
               placeholder="Краткое описание организации"
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
               className="w-full min-h-20 px-3 py-2 border rounded-lg text-sm bg-background focus:outline-none focus:ring-2 focus:ring-primary"
+              {...register('description')}
             />
           </div>
 
@@ -89,9 +97,8 @@ export function CreateOrganizationDialog({
             </label>
             <select
               id="org-status"
-              value={status}
-              onChange={(e) => setStatus(e.target.value as 'active' | 'archived')}
               className="w-full px-3 py-2 border rounded-lg text-sm bg-background focus:outline-none focus:ring-2 focus:ring-primary"
+              {...register('status')}
             >
               <option value="active">Активна</option>
               <option value="archived">Архив</option>
@@ -108,7 +115,7 @@ export function CreateOrganizationDialog({
             </button>
             <button
               type="submit"
-              disabled={!name.trim() || isCreating}
+              disabled={isCreating}
               className="px-4 py-2 bg-primary text-primary-foreground rounded-lg text-sm hover:bg-primary/90 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
             >
               {isCreating ? 'Создание...' : 'Создать организацию'}
