@@ -3,21 +3,22 @@ import os
 from uuid import UUID
 import urllib.request
 import json
-from typing import Optional
+from typing import Optional, Dict, Any
 
 from app.core.config import settings
 
-TIMEWEB_API_KEY_PLAIN = os.getenv("TIMEWEB_API_KEY_PLAIN", "")
-TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")
-TELEGRAM_WEBHOOK_BASE_URL = settings.TELEGRAM_WEBHOOK_BASE_URL
+TIMEWEB_API_KEY_PLAIN: str = os.getenv("TIMEWEB_API_KEY_PLAIN", "")
+TELEGRAM_BOT_TOKEN: str = os.getenv("TELEGRAM_BOT_TOKEN", "")
+TELEGRAM_WEBHOOK_BASE_URL: str = settings.TELEGRAM_WEBHOOK_BASE_URL
 
-ADMIN_EMAIL = os.getenv("ADMIN_EMAIL", "admin@ai-consultant.com")
-ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", "admin123")
+ADMIN_EMAIL: str = os.getenv("ADMIN_EMAIL", "admin@ai-consultant.com")
+ADMIN_PASSWORD: str = os.getenv("ADMIN_PASSWORD", "admin123")
 
 
 def get_auth_token(email: str, password: str) -> Optional[str]:
+    url: str = ""
     try:
-        base_url = TELEGRAM_WEBHOOK_BASE_URL.rstrip("/")
+        base_url: str = TELEGRAM_WEBHOOK_BASE_URL.rstrip("/")
         if "/api" in base_url:
             url = f"{base_url}/auth/login"
         else:
@@ -25,7 +26,7 @@ def get_auth_token(email: str, password: str) -> Optional[str]:
 
         print(f"   📡 Отправка запроса на: {url}")
 
-        data = f"username={email}&password={password}".encode("utf-8")
+        data: bytes = f"username={email}&password={password}".encode("utf-8")
 
         req = urllib.request.Request(
             url,
@@ -36,17 +37,19 @@ def get_auth_token(email: str, password: str) -> Optional[str]:
 
         with urllib.request.urlopen(req, timeout=10) as response:
             if response.status == 200:
-                response_data = json.loads(response.read().decode())
-                token = response_data.get("access_token")
+                response_data: Dict[str, Any] = json.loads(response.read().decode())
+                # ✅ Явно приводим к типу Optional[str]
+                token: Optional[str] = response_data.get("access_token")
 
-                if token:
+                # ✅ Проверяем, что token действительно строка
+                if token is not None and isinstance(token, str):
                     print(f"   ✅ Токен получен для {email}")
                     return token
                 else:
                     print(f"   ❌ Токен не найден в ответе: {response_data}")
                     return None
             else:
-                error_text = response.read().decode()
+                error_text: str = response.read().decode()
                 print(f"   ❌ Ошибка авторизации ({response.status}): {error_text}")
                 return None
 
@@ -62,15 +65,19 @@ def get_auth_token(email: str, password: str) -> Optional[str]:
 def setup_telegram_webhook(bot_id: UUID, token: str) -> bool:
     """Настроить вебхук для Telegram бота через urllib"""
     try:
-        url = f"{TELEGRAM_WEBHOOK_BASE_URL}/api/v1/telegram/setup-webhook/{bot_id}"
+        url: str = f"{TELEGRAM_WEBHOOK_BASE_URL}/api/v1/telegram/setup-webhook/{bot_id}"
         req = urllib.request.Request(url, method="POST")
         req.add_header("Authorization", f"Bearer {token}")
         req.add_header("Content-Type", "application/json")
 
         with urllib.request.urlopen(req, timeout=10) as response:
             if response.status == 200:
-                data = json.loads(response.read().decode())
-                print(f"   ✅ Вебхук настроен: {data.get('webhook_url')}")
+                data: Dict[str, Any] = json.loads(response.read().decode())
+                webhook_url: Optional[str] = data.get("webhook_url")
+                if webhook_url is not None and isinstance(webhook_url, str):
+                    print(f"   ✅ Вебхук настроен: {webhook_url}")
+                else:
+                    print("   ✅ Вебхук настроен (URL не получен)")
                 return True
             else:
                 print(f"   ❌ Ошибка: {response.status}")
@@ -90,14 +97,14 @@ async def run_seed() -> None:
         print("⚠️ TELEGRAM_BOT_TOKEN не задан. Бот не будет создан.")
         return
 
-    TELEGRAM_BOT_ID = UUID("cccccccc-cccc-cccc-cccc-cccccccccccc")
+    TELEGRAM_BOT_ID: UUID = UUID("cccccccc-cccc-cccc-cccc-cccccccccccc")
 
     print("\n🔧 НАСТРОЙКА ВЕБХУКА TELEGRAM:")
-    token = get_auth_token(ADMIN_EMAIL, ADMIN_PASSWORD)
-    if TELEGRAM_BOT_TOKEN and TELEGRAM_WEBHOOK_BASE_URL and token:
+    token: Optional[str] = get_auth_token(ADMIN_EMAIL, ADMIN_PASSWORD)
+    if TELEGRAM_BOT_TOKEN and TELEGRAM_WEBHOOK_BASE_URL and token is not None:
         print(f"📡 Webhook URL: {TELEGRAM_WEBHOOK_BASE_URL}")
         print(f"\n🔄 Настройка вебхука для бота ({TELEGRAM_BOT_ID})...")
-        success = setup_telegram_webhook(TELEGRAM_BOT_ID, token)
+        success: bool = setup_telegram_webhook(TELEGRAM_BOT_ID, token)
         if success:
             print("   ✅ Бот готов к работе!")
             print("\n📋 РЕЖИМЫ РАБОТЫ БОТА:")
