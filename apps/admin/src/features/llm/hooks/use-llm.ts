@@ -1,7 +1,20 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { llmApi, LLMProvider as ApiLLMProvider } from '../api/llm-api';
+import { llmApi, LLMProvider as ApiLLMProvider, SupportedProviderType } from '../api/llm-api';
 
 export type LLMProvider = ApiLLMProvider;
+export function useSupportedProviderTypes() {
+  const query = useQuery<SupportedProviderType[]>({
+    queryKey: ['llm-supported-provider-types'],
+    queryFn: llmApi.getSupportedTypes,
+    staleTime: 10 * 60 * 1000,
+  });
+
+  return {
+    providerTypes: query.data || [],
+    isLoading: query.isLoading,
+    isError: query.isError,
+  };
+}
 
 export function useLLM() {
   const queryClient = useQueryClient();
