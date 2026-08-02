@@ -30,6 +30,7 @@ const NAV_ITEMS: NavItem[] = [
   { id: 'pricing', label: 'Прайс-лист', icon: 'Tag', requiresOrg: true },
   { id: 'widget', label: 'Виджет сайта', icon: 'Code2', requiresOrg: true },
   { id: 'chats', label: 'Чаты', icon: 'MessageSquare', requiresOrg: true },
+  { id: 'escalations', label: 'Эскалации', icon: 'AlertTriangle', requiresOrg: true },
   { id: 'analytics', label: 'Аналитика', icon: 'ChartBar', adminOnly: true },
   { id: 'settings', label: 'Настройки', icon: 'Settings' },
 ];
