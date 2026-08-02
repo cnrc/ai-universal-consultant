@@ -18,7 +18,7 @@ export type Message = z.infer<typeof MessageSchema>
 export type ChatInitData = z.infer<typeof ChatInitSchema>
 
 const getBaseUrl = (): string => {
-  if (typeof window === 'undefined') return 'http://localhost:8000/api/v1'
+  if (typeof window === 'undefined') return '/api/v1'
 
   const scriptTag = document.currentScript || document.querySelector('script[data-api-url]')
   const productionApiUrl = scriptTag?.getAttribute('data-api-url')
@@ -27,7 +27,7 @@ const getBaseUrl = (): string => {
     return productionApiUrl
   }
 
-  return 'http://localhost:8000/api/v1'
+  return '/api/v1'
 }
 
 const BASE_URL = getBaseUrl()
