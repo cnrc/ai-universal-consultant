@@ -99,7 +99,9 @@ export function ServiceModal({ isOpen, onClose, onSave, initialData }: ServiceMo
               step={1}
               placeholder="30"
               className="w-full px-3 py-2 border rounded-lg text-sm bg-background focus:outline-none focus:ring-2 focus:ring-primary"
-              {...register('duration_minutes')}
+              {...register('duration_minutes', {
+                setValueAs: (value) => value === '' ? undefined : Number(value),
+              })}
             />
             {errors.duration_minutes ? (
               <p className="text-xs text-destructive">{errors.duration_minutes.message}</p>

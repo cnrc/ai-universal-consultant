@@ -239,7 +239,9 @@ export function LLMFormModal({ open, onOpenChange, mode, initialData }: LLMFormM
               step="1"
               min="1"
               placeholder="1000"
-              {...register('max_tokens', { valueAsNumber: true })}
+              {...register('max_tokens', {
+                setValueAs: (value) => value === '' ? undefined : Number(value),
+              })}
             />
             {errors.max_tokens && (
               <p className="text-xs text-destructive">{errors.max_tokens.message}</p>
