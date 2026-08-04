@@ -4,6 +4,45 @@ interface RequestOptions extends RequestInit {
   params?: Record<string, string | number | boolean>;
 }
 
+type ApiErrorPayload = {
+  detail?: unknown;
+  message?: unknown;
+};
+
+function formatValidationDetail(detail: unknown): string | undefined {
+  if (!Array.isArray(detail)) return undefined;
+
+  const messages = detail.flatMap((issue) => {
+    if (!issue || typeof issue !== 'object') return [];
+
+    const { loc, msg } = issue as { loc?: unknown; msg?: unknown };
+    if (typeof msg !== 'string') return [];
+
+    const location = Array.isArray(loc)
+      ? loc
+          .filter((part, index) => !(index === 0 && part === 'body'))
+          .map(String)
+          .join('.')
+      : '';
+
+    return [location ? `${location}: ${msg}` : msg];
+  });
+
+  return messages.length > 0 ? messages.join('; ') : undefined;
+}
+
+function getErrorMessage(payload: unknown, fallback: string): string {
+  if (!payload || typeof payload !== 'object') return fallback;
+
+  const { detail, message } = payload as ApiErrorPayload;
+  const validationMessage = formatValidationDetail(detail);
+
+  if (validationMessage) return validationMessage;
+  if (typeof detail === 'string') return detail;
+  if (typeof message === 'string') return message;
+  return fallback;
+}
+
 export async function apiClient<T>(
   endpoint: string,
   options: RequestOptions = {}
@@ -74,8 +113,8 @@ export async function apiClient<T>(
   if (!response.ok) {
     let errorMessage = `API Error: ${response.status}`;
     try {
-      const errorData = await response.json();
-      errorMessage = errorData.detail || errorData.message || errorMessage;
+      const errorData: unknown = await response.json();
+      errorMessage = getErrorMessage(errorData, errorMessage);
     } catch {
     }
     throw new Error(errorMessage);
