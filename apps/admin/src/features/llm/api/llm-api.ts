@@ -18,7 +18,7 @@ export interface LLMProvider {
 export interface CreateLLMProviderDto {
   provider_type: string;
   model_name: string;
-  api_key: string;
+  api_key_plaintext: string;
   settings?: {
     temperature?: number;
     max_tokens?: number;
@@ -28,7 +28,7 @@ export interface CreateLLMProviderDto {
 
 export interface UpdateLLMProviderDto {
   model_name?: string;
-  api_key?: string;
+  api_key_plaintext?: string;
   settings?: {
     temperature?: number;
     max_tokens?: number;

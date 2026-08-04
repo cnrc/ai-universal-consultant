@@ -17,7 +17,7 @@ import { Input, Label, Select } from '@/shared/components/ui';
 type LLMProviderFormValues = {
   provider_type?: string;
   model_name: string;
-  api_key?: string;
+  api_key_plaintext?: string;
   temperature: number;
   max_tokens?: number;
   top_p?: number;
@@ -51,7 +51,7 @@ export function LLMFormModal({ open, onOpenChange, mode, initialData }: LLMFormM
     defaultValues: isEdit 
       ? { 
           model_name: '', 
-          api_key: '', 
+          api_key_plaintext: '',
           temperature: 0.5,
           max_tokens: undefined,
           top_p: undefined,
@@ -59,7 +59,7 @@ export function LLMFormModal({ open, onOpenChange, mode, initialData }: LLMFormM
       : { 
           provider_type: '', 
           model_name: '', 
-          api_key: '', 
+          api_key_plaintext: '',
           temperature: 0.5 
         },
   });
@@ -73,13 +73,13 @@ export function LLMFormModal({ open, onOpenChange, mode, initialData }: LLMFormM
       reset({
         provider_type: providerTypes[0]?.value ?? '',
         model_name: '',
-        api_key: '',
+        api_key_plaintext: '',
         temperature: 0.5,
       });
     } else if (initialData) {
       reset({
         model_name: initialData.model_name,
-        api_key: '',
+        api_key_plaintext: '',
         temperature: initialData.settings?.temperature ?? 0.5,
         max_tokens: initialData.settings?.max_tokens,
         top_p: initialData.settings?.top_p,
@@ -90,7 +90,7 @@ export function LLMFormModal({ open, onOpenChange, mode, initialData }: LLMFormM
   if (!open) return null;
 
   const onSubmit = handleSubmit(async (values) => {
-    const { model_name, api_key, temperature, max_tokens, top_p } = values;
+    const { model_name, api_key_plaintext, temperature, max_tokens, top_p } = values;
     const settings = { 
       temperature, 
       ...(max_tokens !== undefined && max_tokens !== null ? { max_tokens } : {}), 
@@ -107,7 +107,7 @@ export function LLMFormModal({ open, onOpenChange, mode, initialData }: LLMFormM
         await createProvider.mutateAsync({ 
           provider_type, 
           model_name, 
-          api_key: api_key || '', 
+          api_key_plaintext: api_key_plaintext || '',
           settings 
         });
         success('Провайдер подключен');
@@ -116,7 +116,7 @@ export function LLMFormModal({ open, onOpenChange, mode, initialData }: LLMFormM
         const data = { 
           model_name, 
           settings, 
-          ...(api_key?.trim() ? { api_key } : {}) 
+          ...(api_key_plaintext?.trim() ? { api_key_plaintext } : {})
         };
         await updateProvider.mutateAsync({ id: initialData.id, data });
         success('Провайдер обновлён');
@@ -204,10 +204,10 @@ export function LLMFormModal({ open, onOpenChange, mode, initialData }: LLMFormM
               id="api-key"
               type="text"
               placeholder={mode === 'edit' ? 'Введите новый ключ для замены' : 'sk-••••••••••••••••'}
-              {...register('api_key')}
+              {...register('api_key_plaintext')}
             />
-            {errors.api_key && (
-              <p className="text-xs text-destructive">{errors.api_key.message}</p>
+            {errors.api_key_plaintext && (
+              <p className="text-xs text-destructive">{errors.api_key_plaintext.message}</p>
             )}
             {mode === 'edit' && (
               <p className="text-xs text-muted-foreground">Ключ шифруется при сохранении.</p>

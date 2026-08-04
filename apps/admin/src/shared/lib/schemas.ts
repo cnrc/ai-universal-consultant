@@ -18,7 +18,7 @@ export function createLlmProviderCreateSchema(allowedTypes: string[]) {
         message: 'Неизвестный тип провайдера',
       }),
     model_name: z.string().min(1, 'Название модели обязательно').max(100),
-    api_key: z.string().min(1, 'API-ключ обязателен'),
+    api_key_plaintext: z.string().min(1, 'API-ключ обязателен'),
     temperature: z.number().min(0).max(2),
     max_tokens: z.number().int().positive().optional(),
     top_p: z.number().min(0).max(1).optional(),
@@ -27,7 +27,7 @@ export function createLlmProviderCreateSchema(allowedTypes: string[]) {
 
 export const llmProviderUpdateSchema = z.object({
   model_name: z.string().min(1, 'Название модели обязательно').max(100),
-  api_key: z.string().optional(),
+  api_key_plaintext: z.string().optional(),
   temperature: z.number().min(0).max(2),
   max_tokens: z.number().int().positive().optional(),
   top_p: z.number().min(0).max(1).optional(),
@@ -36,7 +36,7 @@ export const llmProviderUpdateSchema = z.object({
 export type LLMProviderCreateValues = {
   provider_type: string;
   model_name: string;
-  api_key: string;
+  api_key_plaintext: string;
   temperature: number;
   max_tokens?: number;
   top_p?: number;
@@ -47,7 +47,7 @@ export type LLMProviderUpdateValues = z.infer<typeof llmProviderUpdateSchema>;
 export type LLMProviderFormValues = {
   provider_type?: string;
   model_name: string;
-  api_key?: string;
+  api_key_plaintext?: string;
   temperature: number;
   max_tokens?: number;
   top_p?: number;
