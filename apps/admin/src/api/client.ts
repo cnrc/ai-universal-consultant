@@ -50,7 +50,8 @@ export async function apiClient<T>(
   options: RequestOptions = {}
 ): Promise<T> {
   const baseUrl = process.env.NEXT_PUBLIC_API_URL || '';
-  const url = new URL(`${baseUrl}${endpoint}`);
+  const path = `${baseUrl}${endpoint}`;
+  const url = new URL(path, typeof window !== 'undefined' ? window.location.origin : 'http://localhost');
 
   if (options.params) {
     Object.entries(options.params).forEach(([key, value]) => {

@@ -101,7 +101,7 @@ export function useSettings() {
   };
 
   const technical: TechnicalInfo = {
-    apiBaseUrl: process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000/api/v1',
+    apiBaseUrl: process.env.NEXT_PUBLIC_API_URL || '/api/v1',
     status: 'connected',
     frontendVersion: process.env.NEXT_PUBLIC_APP_VERSION || 'dev',
     backendVersion: 'v1',
