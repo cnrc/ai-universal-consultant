@@ -5,7 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies import (
     get_db,
-    get_current_customer_id,
+    get_effective_customer_id,
     require_manager_or_admin,
 )
 from app.schemas.prompt_template import (
@@ -31,7 +31,7 @@ router = APIRouter(
 )
 async def list_prompt_templates(
     db: AsyncSession = Depends(get_db),
-    customer_id: UUID = Depends(get_current_customer_id),
+    customer_id: UUID = Depends(get_effective_customer_id),
 ) -> list[PromptTemplateResponse]:
     service = PromptTemplateService(db, customer_id)
     templates = await service.list()
@@ -48,7 +48,7 @@ async def list_prompt_templates(
 async def create_prompt_template(
     data: PromptTemplateCreate,
     db: AsyncSession = Depends(get_db),
-    customer_id: UUID = Depends(get_current_customer_id),
+    customer_id: UUID = Depends(get_effective_customer_id),
     _: User = Depends(require_manager_or_admin),
 ) -> PromptTemplateResponse:
     service = PromptTemplateService(db, customer_id)
@@ -66,7 +66,7 @@ async def create_prompt_template(
 async def get_prompt_template(
     template_id: UUID,
     db: AsyncSession = Depends(get_db),
-    customer_id: UUID = Depends(get_current_customer_id),
+    customer_id: UUID = Depends(get_effective_customer_id),
 ) -> PromptTemplateResponse:
     service = PromptTemplateService(db, customer_id)
     template = await service.get(template_id)
@@ -89,7 +89,7 @@ async def update_prompt_template(
     template_id: UUID,
     data: PromptTemplateUpdate,
     db: AsyncSession = Depends(get_db),
-    customer_id: UUID = Depends(get_current_customer_id),
+    customer_id: UUID = Depends(get_effective_customer_id),
     _: User = Depends(require_manager_or_admin),
 ) -> PromptTemplateResponse:
     service = PromptTemplateService(db, customer_id)
@@ -111,7 +111,7 @@ async def update_prompt_template(
 async def delete_prompt_template(
     template_id: UUID,
     db: AsyncSession = Depends(get_db),
-    customer_id: UUID = Depends(get_current_customer_id),
+    customer_id: UUID = Depends(get_effective_customer_id),
     _: User = Depends(require_manager_or_admin),
 ) -> None:
     service = PromptTemplateService(db, customer_id)

@@ -7,8 +7,12 @@
 
 import pytest
 from sqlalchemy import text
+from sqlalchemy.ext.asyncio import create_async_engine
+from sqlalchemy.pool import NullPool
 
-from app.db import engine
+from app.core.config import settings
+
+engine = create_async_engine(settings.DATABASE_URL, poolclass=NullPool)
 
 TENANT_TABLES = [
     "user",
@@ -39,7 +43,6 @@ async def test_all_phase2_tables_exist():
         assert (
             not missing
         ), f"Таблицы не созданы: {missing}. Примените миграцию: alembic upgrade head"
-    await engine.dispose()
 
 
 @pytest.mark.integration
@@ -58,7 +61,6 @@ async def test_tenant_tables_have_customer_id():
             assert (
                 result.fetchone() is not None
             ), f"Таблица {table} не содержит колонку customer_id"
-    await engine.dispose()
 
 
 @pytest.mark.integration
@@ -105,7 +107,6 @@ async def test_unique_constraints_exist():
                 f"Уникальное ограничение {constraint_name} найдено, но колонки отличаются: "
                 f"ожидалось {columns}, фактически {actual_columns}"
             )
-    await engine.dispose()
 
 
 @pytest.mark.integration
@@ -129,7 +130,6 @@ async def test_customer_account_columns():
         assert columns["description"]["type"] == "text"
         assert columns["status"]["type"] == "character varying"
         assert columns["created_at"]["type"] == "timestamp with time zone"
-    await engine.dispose()
 
 
 @pytest.mark.integration
@@ -153,7 +153,6 @@ async def test_user_columns():
         assert columns["password_hash"]["type"] == "text"
         assert columns["role"]["type"] == "character varying"
         assert columns["last_login"]["type"] == "timestamp with time zone"
-    await engine.dispose()
 
 
 @pytest.mark.integration
@@ -179,7 +178,6 @@ async def test_llm_provider_config_columns():
             columns["settings"]["type"] == "jsonb"
             or columns["settings"]["type"] == "json"
         )
-    await engine.dispose()
 
 
 @pytest.mark.integration
@@ -204,7 +202,6 @@ async def test_agent_columns():
         assert columns["name"]["type"] == "character varying"
         assert columns["is_active"]["type"] == "boolean"
         assert columns["tone_of_voice"]["nullable"] == "YES"
-    await engine.dispose()
 
 
 @pytest.mark.integration
@@ -227,7 +224,6 @@ async def test_api_key_columns():
         assert columns["agent_id"]["type"] == "uuid"
         assert columns["key_hash"]["type"] == "text"
         assert columns["name"]["type"] == "character varying"
-    await engine.dispose()
 
 
 @pytest.mark.integration
@@ -249,7 +245,6 @@ async def test_api_key_domain_columns():
         assert columns["customer_id"]["type"] == "uuid"
         assert columns["api_key_id"]["type"] == "uuid"
         assert columns["domain_name"]["type"] == "character varying"
-    await engine.dispose()
 
 
 @pytest.mark.integration
@@ -270,7 +265,6 @@ async def test_tables_without_updated_at():
             assert (
                 result.fetchone() is None
             ), f"Таблица {table} не должна содержать колонку updated_at"
-    await engine.dispose()
 
 
 @pytest.mark.integration
@@ -293,4 +287,3 @@ async def test_agent_composite_indexes():
             assert (
                 result.fetchone() is not None
             ), f"Составной индекс {index_name} не найден на таблице agent"
-    await engine.dispose()

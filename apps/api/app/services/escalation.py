@@ -1,8 +1,8 @@
 """Сервис для работы с эскалациями и уведомлениями."""
 
+import logging
 from typing import List, Optional
 from uuid import UUID
-
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.repositories.orders import (
@@ -12,6 +12,8 @@ from app.repositories.orders import (
 )
 from app.models.orders import EscalationEvent
 from app.tasks.notifications import send_escalation_notification
+
+logger = logging.getLogger(__name__)
 
 
 class EscalationService:
@@ -50,16 +52,14 @@ class EscalationService:
         await self._session.flush()
 
         await self._create_notification_logs(escalation)
-
         return escalation
 
     async def _create_notification_logs(
-        self,
-        escalation: EscalationEvent,
+        self, escalation: EscalationEvent
     ) -> List[UUID]:
-        """Создать записи notification_log для всех активных целей."""
+        """Создать записи notification_log для всех активных целей уведомлений."""
         targets = await self._target_repo.list_active()
-        log_ids: List[UUID] = []
+        log_ids = []
 
         for target in targets:
             log_data = {
@@ -68,7 +68,7 @@ class EscalationService:
                 "escalation_event_id": escalation.id,
                 "notification_type": target.notification_type,
                 "target_value": target.target_value,
-                "subject": f"New escalation: Dialog {escalation.dialog_id}",
+                "subject": f"Новая эскалация: Диалог {escalation.dialog_id}",
                 "body": self._build_notification_body(escalation),
                 "status": "pending",
             }
@@ -81,29 +81,48 @@ class EscalationService:
         return log_ids
 
     def schedule_notifications(self, escalation_id: UUID) -> None:
-        """Запланировать отправку уведомлений после commit."""
-        send_escalation_notification.delay(
-            escalation_id=str(escalation_id),
-            customer_id=str(self._customer_id),
-        )
+        """Запланировать отправку уведомлений после commit.
+
+        Best-effort: сбой постановки задачи в очередь (например, Redis/Celery
+        недоступен) не должен приводить к падению вызывающего кода — иначе
+        клиент вообще не получит ответ от агента (см. TelegramService.handle_webhook,
+        где это исключение раньше пробрасывалось наружу и обрывало отправку
+        сообщения в Telegram).
+        """
+        try:
+            send_escalation_notification.delay(
+                escalation_id=str(escalation_id),
+                customer_id=str(self._customer_id),
+            )
+        except Exception:
+            logger.exception(
+                "Не удалось поставить задачу уведомления об эскалации %s в очередь "
+                "(Celery/Redis недоступны?). Эскалация создана в БД, но менеджер "
+                "не будет уведомлен автоматически.",
+                escalation_id,
+            )
 
     def _build_notification_body(self, escalation: EscalationEvent) -> str:
         """Сформировать тело уведомления."""
         return f"""
-New escalation event requires attention:
+*Новая эскалация требует внимания!*
 
-Dialog ID: {escalation.dialog_id}
-Lead ID: {escalation.lead_id}
-Agent ID: {escalation.agent_id}
-Reason: {escalation.reason}
-Created: {escalation.created_at}
+*Диалог:* {escalation.dialog_id}
+*Клиент:* {escalation.lead_id}
+*Причина:* {escalation.reason}
 
-Please review and respond to the customer.
+*Ответьте в этом чате — сообщение уйдет клиенту.*
         """.strip()
 
     async def get_escalation(self, escalation_id: UUID) -> Optional[EscalationEvent]:
-        """Получить эскалацию."""
+        """Получить эскалацию по ID."""
         return await self._escalation_repo.get(escalation_id)
+
+    async def get_active_escalation_by_dialog(
+        self, dialog_id: UUID
+    ) -> Optional[EscalationEvent]:
+        """Получить активную эскалацию по диалогу."""
+        return await self._escalation_repo.get_by_dialog(dialog_id)
 
     async def list_escalations(
         self,

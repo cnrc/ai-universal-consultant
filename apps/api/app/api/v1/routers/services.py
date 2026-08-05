@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies import (
-    get_current_customer_id,
+    get_effective_customer_id,
     get_db,
     require_manager_or_admin,
 )
@@ -28,7 +28,7 @@ router = APIRouter(prefix="/services", tags=["services"])
 )
 async def create_service(
     service: ServiceCreate,
-    customer_id: UUID = Depends(get_current_customer_id),
+    customer_id: UUID = Depends(get_effective_customer_id),
     db: AsyncSession = Depends(get_db),
     _: User = Depends(require_manager_or_admin),
 ) -> ServiceResponse:
@@ -57,7 +57,7 @@ async def list_services(
     skip: int = Query(0, ge=0, description="Сколько пропустить"),
     limit: int = Query(100, ge=1, le=1000, description="Сколько вернуть"),
     category: Optional[str] = Query(None, description="Фильтр по категории"),
-    customer_id: UUID = Depends(get_current_customer_id),
+    customer_id: UUID = Depends(get_effective_customer_id),
     db: AsyncSession = Depends(get_db),
 ) -> list[ServiceResponse]:
     """Получить список услуг клиента."""
@@ -75,7 +75,7 @@ async def list_services(
 )
 async def get_service(
     service_id: UUID,
-    customer_id: UUID = Depends(get_current_customer_id),
+    customer_id: UUID = Depends(get_effective_customer_id),
     db: AsyncSession = Depends(get_db),
 ) -> ServiceResponse:
     """Получить услугу по ID."""
@@ -97,7 +97,7 @@ async def get_service(
 async def update_service(
     service_id: UUID,
     service_update: ServiceUpdate,
-    customer_id: UUID = Depends(get_current_customer_id),
+    customer_id: UUID = Depends(get_effective_customer_id),
     db: AsyncSession = Depends(get_db),
     _: User = Depends(require_manager_or_admin),
 ) -> ServiceResponse:
@@ -134,7 +134,7 @@ async def update_service(
 )
 async def delete_service(
     service_id: UUID,
-    customer_id: UUID = Depends(get_current_customer_id),
+    customer_id: UUID = Depends(get_effective_customer_id),
     db: AsyncSession = Depends(get_db),
     _: User = Depends(require_manager_or_admin),
 ) -> None:

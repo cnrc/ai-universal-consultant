@@ -12,27 +12,46 @@ from app.models.phase2 import (
     ApiKey,
     ApiKeyDomain,
     LlmProviderConfig,
+    User,
 )
-from app.core.security import hash_widget_api_key
+from app.core.security import (
+    hash_widget_api_key,
+    hash_password,
+)
 from app.core.crypto import encrypt_value
+from app.models.telegram import TelegramBotConfig
 
 TIMEWEB_API_KEY_PLAIN = os.getenv("TIMEWEB_API_KEY_PLAIN", "")
+TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")
+
+ADMIN_EMAIL = os.getenv("ADMIN_EMAIL", "admin@ai-consultant.com")
+ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", "admin123")
 
 
 async def run_seed() -> None:
-    print("🚀 Старт полной инициализации базы данных строго по логике тестов...")
+    print("🚀 Старт полной инициализации базы данных...")
 
     if not TIMEWEB_API_KEY_PLAIN:
         print(
             "❌ КРИТИЧЕСКАЯ ОШИБКА: Переменная TIMEWEB_API_KEY_PLAIN отсутствует или пуста в .env!"
         )
-        print("Пожалуйста, добавьте её в ваш корневой .env и перезапустите контейнеры.")
         return
 
+    if not TELEGRAM_BOT_TOKEN:
+        print(
+            "⚠️ ВНИМАНИЕ: TELEGRAM_BOT_TOKEN не задан в .env. Telegram бот не будет создан."
+        )
+
     CUSTOMER_ID = UUID("11111111-2222-3333-4444-555555555555")
+    CUSTOMER_ID2 = UUID("11111111-2222-4444-3333-555555555555")
     LLM_CONFIG_ID = UUID("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb")
     AGENT_ID = UUID("00000000-0000-0000-0000-000000000000")
     KEY_ID = UUID("22222222-3333-4444-5555-666666666666")
+
+    ADMIN_USER_ID = UUID("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")
+    MANAGER_USER_ID = UUID("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb")
+
+    TELEGRAM_BOT_ID = UUID("cccccccc-cccc-cccc-cccc-cccccccccccc")  # ОДИН бот
 
     PUBLIC_ID = "a1b2c3d4e5f6g7h8"
     SECRET_PART = "securetokenforwebwidget32bytes"
@@ -40,7 +59,7 @@ async def run_seed() -> None:
     ARGON_HASH = hash_widget_api_key(SECRET_PART)
 
     async with SessionLocal() as session:
-        # 1. Организация (CustomerAccount)
+        # 1. Организации
         customer_result = await session.execute(
             select(CustomerAccount).where(CustomerAccount.id == CUSTOMER_ID)
         )
@@ -56,7 +75,64 @@ async def run_seed() -> None:
             session.add(customer)
             print("✓ Организация создана.")
 
-        # 2. Провайдер LLM (LlmProviderConfig)
+        customer_result2 = await session.execute(
+            select(CustomerAccount).where(CustomerAccount.id == CUSTOMER_ID2)
+        )
+        customer2: Optional[CustomerAccount] = customer_result2.scalar_one_or_none()
+        if not customer2:
+            customer2 = CustomerAccount(
+                id=CUSTOMER_ID2,
+                name="ЕТстостсп",
+                description="Организация для проверки сквозной работы виджета и DeepSeek",
+                status="active",
+                created_at=datetime.now(timezone.utc),
+            )
+            session.add(customer2)
+            print("✓ Организация 2 создана.")
+
+        await session.flush()
+
+        # 2. Пользователи
+        admin_result = await session.execute(
+            select(User).where(User.id == ADMIN_USER_ID)
+        )
+        admin: Optional[User] = admin_result.scalar_one_or_none()
+        if not admin:
+            admin = User(
+                id=ADMIN_USER_ID,
+                customer_id=CUSTOMER_ID,
+                email=ADMIN_EMAIL,
+                password_hash=hash_password(ADMIN_PASSWORD),
+                role="admin",
+                telegram_user_id=None,  # Заполнится позже
+                created_at=datetime.now(timezone.utc),
+                updated_at=datetime.now(timezone.utc),
+            )
+            session.add(admin)
+            print("✓ Администратор создан (admin@ai-consultant.com / admin123)")
+
+        manager_result = await session.execute(
+            select(User).where(User.id == MANAGER_USER_ID)
+        )
+        manager: Optional[User] = manager_result.scalar_one_or_none()
+        if not manager:
+            manager = User(
+                id=MANAGER_USER_ID,
+                customer_id=CUSTOMER_ID,  # 👈 Тот же customer что и бот
+                email="manager@romashka-retail.ru",
+                password_hash=hash_password("manager123"),
+                role="manager",
+                telegram_user_id=123456789,  # 👈 Реальный chat_id менеджера
+                created_at=datetime.now(timezone.utc),
+                updated_at=datetime.now(timezone.utc),
+            )
+            session.add(manager)
+            print("✓ Менеджер создан (manager@romashka-retail.ru / manager123)")
+            print("   📱 Telegram user_id: 123456789 (замените на реальный)")
+
+        await session.flush()
+
+        # 3. LLM конфигурация
         llm_result = await session.execute(
             select(LlmProviderConfig).where(LlmProviderConfig.id == LLM_CONFIG_ID)
         )
@@ -64,21 +140,20 @@ async def run_seed() -> None:
         if not llm_config:
             encrypted_key = encrypt_value(TIMEWEB_API_KEY_PLAIN)
 
-            session.add(
-                LlmProviderConfig(
-                    id=LLM_CONFIG_ID,
-                    customer_id=CUSTOMER_ID,
-                    provider_type="timeweb",
-                    model_name="deepseek/deepseek-v4-flash",
-                    api_key_encrypted=encrypted_key,
-                    settings={"temperature": 0.7, "max_tokens": 1000},
-                    created_at=datetime.now(timezone.utc),
-                    updated_at=datetime.now(timezone.utc),
-                )
+            llm_config = LlmProviderConfig(
+                id=LLM_CONFIG_ID,
+                customer_id=CUSTOMER_ID,
+                provider_type="timeweb",
+                model_name="deepseek/deepseek-v4-flash",
+                api_key_encrypted=encrypted_key,
+                settings={"temperature": 0.7, "max_tokens": 1000},
+                created_at=datetime.now(timezone.utc),
+                updated_at=datetime.now(timezone.utc),
             )
-            print("✓ Конфигурация LLM (Timeweb) успешно зашифрована и создана из .env.")
+            session.add(llm_config)
+            print("✓ Конфигурация LLM (Timeweb) создана.")
 
-        # 3. ИИ-Агент (Agent)
+        # 4. Агент
         agent_result = await session.execute(select(Agent).where(Agent.id == AGENT_ID))
         agent: Optional[Agent] = agent_result.scalar_one_or_none()
         if not agent:
@@ -94,9 +169,9 @@ async def run_seed() -> None:
                 updated_at=datetime.now(timezone.utc),
             )
             session.add(agent)
-            print("✓ ИИ-Агент успешно создан.")
+            print("✓ ИИ-Агент создан.")
 
-        # 4. API-ключ для виджета (ApiKey)
+        # 5. API-ключ для виджета
         api_key_result = await session.execute(
             select(ApiKey).where(ApiKey.public_id == PUBLIC_ID)
         )
@@ -112,9 +187,9 @@ async def run_seed() -> None:
                 created_at=datetime.now(timezone.utc),
             )
             session.add(api_key_record)
-            print("✓ API-ключ для виджета успешно зарегистрирован напрямую.")
+            print("✓ API-ключ для виджета создан.")
 
-        # 5. Добавляем localhost в белый список (ApiKeyDomain)
+        # 6. Домен в белый список
         domain_result = await session.execute(
             select(ApiKeyDomain).where(
                 ApiKeyDomain.api_key_id == KEY_ID,
@@ -133,14 +208,45 @@ async def run_seed() -> None:
             session.add(domain_record)
             print("✓ Домен 'localhost' добавлен в белый список.")
 
+        await session.flush()
+
+        # 7. ОДИН Telegram бот
+        if TELEGRAM_BOT_TOKEN:
+            bot_result = await session.execute(
+                select(TelegramBotConfig).where(TelegramBotConfig.id == TELEGRAM_BOT_ID)
+            )
+            bot: Optional[TelegramBotConfig] = bot_result.scalar_one_or_none()
+            if not bot:
+                bot = TelegramBotConfig(
+                    id=TELEGRAM_BOT_ID,
+                    customer_id=CUSTOMER_ID,
+                    agent_id=AGENT_ID,
+                    bot_token_encrypted=encrypt_value(TELEGRAM_BOT_TOKEN),
+                    bot_username="@AIConsultantBot",
+                    is_active=True,
+                    created_at=datetime.now(timezone.utc),
+                    updated_at=datetime.now(timezone.utc),
+                )
+                session.add(bot)
+                print("✓ Telegram бот создан (ОДИН бот для двух режимов)")
+                print("   🤖 Клиенты → ИИ-агент")
+                print("   👤 Менеджеры → ответ на эскалации")
+            else:
+                print("ℹ️ Telegram бот уже существует.")
+        else:
+            print("⚠️ Пропуск создания Telegram бота (токен не задан)")
+
         await session.commit()
 
-        print("\n🔑 ТЕСТОВЫЙ КЛЮЧ УСПЕШНО ЗАПИСАН В БАЗУ:")
+        print("\n🔑 ТЕСТОВЫЙ КЛЮЧ ДЛЯ ВИДЖЕТА:")
         print(f"👉 {RAW_API_KEY} 👈")
-        print(
-            "Скопируйте строку выше целиком в ваш корневой .env в переменную NEXT_PUBLIC_WIDGET_API_KEY!\n"
-        )
-        print("🎉 База данных успешно настроена!")
+        print("Скопируйте в .env: NEXT_PUBLIC_WIDGET_API_KEY=...\n")
+
+        print("\n👤 ПОЛЬЗОВАТЕЛИ ДЛЯ ВХОДА В АДМИНКУ:")
+        print("  Админ:  admin@ai-consultant.com / admin123")
+        print("  Менеджер: manager@romashka-retail.ru / manager123")
+        print("  📱 Telegram user_id менеджера: 123456789 (замените на реальный)")
+        print("\n🎉 База данных успешно настроена!")
 
 
 if __name__ == "__main__":

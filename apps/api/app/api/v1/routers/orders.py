@@ -6,7 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies import (
     get_db,
-    get_current_customer_id,
+    get_effective_customer_id,
     require_manager_or_admin,
 )
 from app.models.phase2 import User
@@ -18,6 +18,7 @@ from app.schemas.orders import (
     ConfirmOrderRequest,
     ConfirmOrderResponse,
     ResolveEscalationRequest,
+    OrderUpdateRequest,
 )
 from app.services.orders import OrderService
 from app.services.escalation import EscalationService
@@ -44,7 +45,7 @@ async def list_orders(
     skip: int = Query(0, ge=0),
     limit: int = Query(100, ge=1, le=500),
     db: AsyncSession = Depends(get_db),
-    customer_id: UUID = Depends(get_current_customer_id),
+    customer_id: UUID = Depends(get_effective_customer_id),
     _: User = Depends(require_manager_or_admin),
 ) -> PreliminaryOrderListResponse:
     service = OrderService(db, customer_id)
@@ -67,7 +68,7 @@ async def list_orders(
 async def get_order(
     order_id: UUID,
     db: AsyncSession = Depends(get_db),
-    customer_id: UUID = Depends(get_current_customer_id),
+    customer_id: UUID = Depends(get_effective_customer_id),
     _: User = Depends(require_manager_or_admin),
 ) -> PreliminaryOrderResponse:
     service = OrderService(db, customer_id)
@@ -90,7 +91,7 @@ async def confirm_order(
     order_id: UUID,
     body: ConfirmOrderRequest,
     db: AsyncSession = Depends(get_db),
-    customer_id: UUID = Depends(get_current_customer_id),
+    customer_id: UUID = Depends(get_effective_customer_id),
     current_user: User = Depends(require_manager_or_admin),
 ) -> ConfirmOrderResponse:
     service = OrderService(db, customer_id)
@@ -106,6 +107,44 @@ async def confirm_order(
     )
 
 
+@orders_router.patch(
+    "/{order_id}",
+    summary="Обновить статус заказа",
+    description=(
+        "Сейчас поддерживает только отмену (status=cancelled). Подтверждение "
+        "заказа — через отдельный POST /{order_id}/confirm, а не через этот "
+        "эндпоинт, чтобы не дублировать бизнес-логику простановки "
+        "confirmed_at/confirmed_by_user_id."
+    ),
+    response_model=PreliminaryOrderResponse,
+    status_code=status.HTTP_200_OK,
+)
+async def update_order(
+    order_id: UUID,
+    body: OrderUpdateRequest,
+    db: AsyncSession = Depends(get_db),
+    customer_id: UUID = Depends(get_effective_customer_id),
+    _: User = Depends(require_manager_or_admin),
+) -> PreliminaryOrderResponse:
+    if body.status != "cancelled":
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=(
+                "Only status='cancelled' is supported via PATCH /orders/{id}. "
+                "Use POST /orders/{id}/confirm to confirm an order."
+            ),
+        )
+    service = OrderService(db, customer_id)
+    order = await service.cancel_order(order_id)
+    if order is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Order not found",
+        )
+    await service.commit()
+    return PreliminaryOrderResponse.model_validate(order)
+
+
 @escalations_router.get(
     "/",
     summary="Список эскалаций",
@@ -119,7 +158,7 @@ async def list_escalations(
     skip: int = Query(0, ge=0),
     limit: int = Query(100, ge=1, le=500),
     db: AsyncSession = Depends(get_db),
-    customer_id: UUID = Depends(get_current_customer_id),
+    customer_id: UUID = Depends(get_effective_customer_id),
     _: User = Depends(require_manager_or_admin),
 ) -> EscalationEventListResponse:
     service = EscalationService(db, customer_id)
@@ -142,7 +181,7 @@ async def list_escalations(
 async def get_escalation(
     escalation_id: UUID,
     db: AsyncSession = Depends(get_db),
-    customer_id: UUID = Depends(get_current_customer_id),
+    customer_id: UUID = Depends(get_effective_customer_id),
     _: User = Depends(require_manager_or_admin),
 ) -> EscalationEventResponse:
     service = EscalationService(db, customer_id)
@@ -165,7 +204,7 @@ async def resolve_escalation(
     escalation_id: UUID,
     body: ResolveEscalationRequest,
     db: AsyncSession = Depends(get_db),
-    customer_id: UUID = Depends(get_current_customer_id),
+    customer_id: UUID = Depends(get_effective_customer_id),
     current_user: User = Depends(require_manager_or_admin),
 ) -> EscalationEventResponse:
     service = EscalationService(db, customer_id)

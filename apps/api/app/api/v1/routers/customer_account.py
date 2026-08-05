@@ -3,7 +3,13 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.dependencies import get_db, get_current_user, require_admin
+from app.api.dependencies import (
+    get_db,
+    get_current_user,
+    require_admin,
+    require_manager_or_admin,
+    get_effective_customer_id,
+)
 from app.schemas.customer_account import (
     CustomerAccountCreate,
     CustomerAccountUpdate,
@@ -75,15 +81,21 @@ async def create_customer(
 @router.get(
     "/{customer_id}",
     summary="Получить организацию по ID",
-    description="Только для admin.",
+    description="Admin — любую (в рамках эффективного tenant), manager — только свою организацию.",
     response_model=CustomerAccountResponse,
     status_code=status.HTTP_200_OK,
 )
 async def get_customer(
     customer_id: UUID,
     db: AsyncSession = Depends(get_db),
-    _: User = Depends(require_admin),
+    _: User = Depends(require_manager_or_admin),
+    effective_customer_id: UUID = Depends(get_effective_customer_id),
 ) -> CustomerAccountResponse:
+    if customer_id != effective_customer_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Cannot access organization you are not currently viewing",
+        )
     service = CustomerAccountService(db)
     account = await service.get(customer_id)
     if account is None:
@@ -97,7 +109,7 @@ async def get_customer(
 @router.patch(
     "/{customer_id}",
     summary="Обновить организацию",
-    description="Только для admin.",
+    description="Admin — любую (в рамках эффективного tenant), manager — только свою организацию.",
     response_model=CustomerAccountResponse,
     status_code=status.HTTP_200_OK,
 )
@@ -105,8 +117,14 @@ async def update_customer(
     customer_id: UUID,
     data: CustomerAccountUpdate,
     db: AsyncSession = Depends(get_db),
-    _: User = Depends(require_admin),
+    _: User = Depends(require_manager_or_admin),
+    effective_customer_id: UUID = Depends(get_effective_customer_id),
 ) -> CustomerAccountResponse:
+    if customer_id != effective_customer_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Cannot update organization you are not currently viewing",
+        )
     service = CustomerAccountService(db)
     account = await service.update(customer_id, data)
     if account is None:
@@ -127,7 +145,13 @@ async def delete_customer(
     customer_id: UUID,
     db: AsyncSession = Depends(get_db),
     _: User = Depends(require_admin),
+    effective_customer_id: UUID = Depends(get_effective_customer_id),
 ) -> None:
+    if customer_id != effective_customer_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Cannot delete organization you are not currently viewing",
+        )
     service = CustomerAccountService(db)
     deleted = await service.delete(customer_id)
     if not deleted:

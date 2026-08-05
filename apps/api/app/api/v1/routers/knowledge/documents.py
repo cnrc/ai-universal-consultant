@@ -7,7 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, computed_fie
 
 from app.api.dependencies import (
     get_knowledge_service,
-    get_current_customer_id,
+    get_effective_customer_id,
     require_manager_or_admin,
 )
 from app.services.knowledge.documents import KnowledgeService
@@ -53,12 +53,11 @@ class KnowledgeDocumentResponse(BaseModel):
 )
 async def upload_document(
     file: UploadFile = File(...),
-    current_user=Depends(require_manager_or_admin),
+    customer_id: UUID = Depends(get_effective_customer_id),
+    _=Depends(require_manager_or_admin),
     service: KnowledgeService = Depends(get_knowledge_service),
 ):
-    return await service.upload_document(
-        customer_id=current_user.customer_id, file=file
-    )
+    return await service.upload_document(customer_id=customer_id, file=file)
 
 
 @router.get(
@@ -69,7 +68,7 @@ async def upload_document(
     status_code=status.HTTP_200_OK,
 )
 async def list_documents(
-    customer_id: UUID = Depends(get_current_customer_id),
+    customer_id: UUID = Depends(get_effective_customer_id),
     service: KnowledgeService = Depends(get_knowledge_service),
 ):
     return await service.get_documents(customer_id=customer_id)
@@ -84,7 +83,7 @@ async def list_documents(
 )
 async def get_document(
     id: UUID,
-    customer_id: UUID = Depends(get_current_customer_id),
+    customer_id: UUID = Depends(get_effective_customer_id),
     service: KnowledgeService = Depends(get_knowledge_service),
 ):
     return await service.get_document_by_id(customer_id=customer_id, document_id=id)
@@ -98,7 +97,8 @@ async def get_document(
 )
 async def delete_document(
     id: UUID,
-    current_user=Depends(require_manager_or_admin),
+    customer_id: UUID = Depends(get_effective_customer_id),
+    _=Depends(require_manager_or_admin),
     service: KnowledgeService = Depends(get_knowledge_service),
 ):
-    await service.delete_document(customer_id=current_user.customer_id, document_id=id)
+    await service.delete_document(customer_id=customer_id, document_id=id)

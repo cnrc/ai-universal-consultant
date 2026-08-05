@@ -172,6 +172,10 @@ class ConfirmOrderRequest(BaseModel):
     pass
 
 
+class OrderUpdateRequest(BaseModel):
+    status: str = Field(..., pattern=r"^(draft|confirmed|cancelled)$")
+
+
 class ConfirmOrderResponse(BaseModel):
     order: PreliminaryOrderResponse
     message: str = "Order confirmed successfully"

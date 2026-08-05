@@ -1,8 +1,8 @@
 from datetime import datetime
-from typing import Optional
+from typing import Optional, List
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class CustomerAccountCreate(BaseModel):
@@ -23,5 +23,36 @@ class CustomerAccountResponse(BaseModel):
     description: Optional[str] = None
     status: str
     created_at: datetime
+    allowed_import_urls: Optional[List[str]] = Field(
+        default_factory=list, description="Список разрешенных URL для импорта"
+    )
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class AllowedImportUrlCreate(BaseModel):
+    """Схема для добавления нового URL"""
+
+    url: str = Field(..., description="URL для добавления в белый список")
+
+    @field_validator("url")
+    @classmethod
+    def validate_url(cls, v: str) -> str:
+        v = v.strip()
+        if not v.startswith(("http://", "https://")):
+            raise ValueError("URL must start with http:// or https://")
+        return v.rstrip("/")
+
+
+class AllowedImportUrlDelete(BaseModel):
+    """Схема для удаления URL"""
+
+    url: str = Field(..., description="URL для удаления из белого списка")
+
+    @field_validator("url")
+    @classmethod
+    def validate_url(cls, v: str) -> str:
+        v = v.strip()
+        if not v.startswith(("http://", "https://")):
+            raise ValueError("URL must start with http:// or https://")
+        return v.rstrip("/")

@@ -33,12 +33,12 @@ async def _create_prompt(session, cid: uuid.UUID, name: str = "default") -> uuid
     return pt.id
 
 
-async def _create_provider(session, cid: uuid.UUID, name: str = "openai") -> uuid.UUID:
+async def _create_provider(session, cid: uuid.UUID, name: str = "timeweb") -> uuid.UUID:
     svc = LlmProviderConfigService(session, cid)
     pc = await svc.create(
         LlmProviderConfigCreate(
             provider_type=name,
-            model_name="gpt-4o",
+            model_name="deepseek/deepseek-v4-flash",
             api_key_plaintext="sk-test",
         )
     )

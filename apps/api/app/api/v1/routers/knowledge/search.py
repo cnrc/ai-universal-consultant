@@ -6,7 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies import (
     get_db,
-    get_current_customer_id,
+    get_effective_customer_id,
     require_manager_or_admin,
 )
 from app.services.knowledge.rag import RagService
@@ -42,7 +42,7 @@ class SearchResultItem(BaseModel):
 async def similarity_search(
     body: SearchRequest,
     db: AsyncSession = Depends(get_db),
-    customer_id: UUID = Depends(get_current_customer_id),
+    customer_id: UUID = Depends(get_effective_customer_id),
     _: User = Depends(require_manager_or_admin),
 ) -> list[SearchResultItem]:
     service = RagService(db, customer_id)

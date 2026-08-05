@@ -3,7 +3,7 @@ from fastapi import APIRouter, Depends, status
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.dependencies import get_db, require_manager_or_admin
+from app.api.dependencies import get_db, get_current_user, get_effective_customer_id
 from app.models.phase2 import User, ApiKeyDomain
 from app.services.api_key import ApiKeyService
 
@@ -47,13 +47,14 @@ class DomainResponse(DomainBase):
 async def create_domain(
     payload: DomainCreate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(require_manager_or_admin),
+    current_user: User = Depends(get_current_user),
+    customer_id: UUID = Depends(get_effective_customer_id),
 ) -> ApiKeyDomain:
     service = ApiKeyService(db)
     return await service.add_domain(
         api_key_id=payload.api_key_id,
         domain_name=payload.domain_name,
-        customer_id=current_user.customer_id,
+        customer_id=customer_id,
     )
 
 
@@ -67,12 +68,11 @@ async def create_domain(
 async def get_domains(
     api_key_id: UUID,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(require_manager_or_admin),
+    current_user: User = Depends(get_current_user),
+    customer_id: UUID = Depends(get_effective_customer_id),
 ) -> list[ApiKeyDomain]:
     service = ApiKeyService(db)
-    domains_sequence = await service.list_domains(
-        api_key_id, customer_id=current_user.customer_id
-    )
+    domains_sequence = await service.list_domains(api_key_id, customer_id=customer_id)
     return list(domains_sequence)
 
 
@@ -87,13 +87,14 @@ async def update_domain(
     domain_id: UUID,
     payload: DomainUpdate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(require_manager_or_admin),
+    current_user: User = Depends(get_current_user),
+    customer_id: UUID = Depends(get_effective_customer_id),
 ) -> ApiKeyDomain:
     service = ApiKeyService(db)
     return await service.update_domain(
         domain_id=domain_id,
         domain_name=payload.domain_name,
-        customer_id=current_user.customer_id,
+        customer_id=customer_id,
     )
 
 
@@ -106,7 +107,8 @@ async def update_domain(
 async def delete_domain(
     domain_id: UUID,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(require_manager_or_admin),
+    current_user: User = Depends(get_current_user),
+    customer_id: UUID = Depends(get_effective_customer_id),
 ) -> None:
     service = ApiKeyService(db)
-    await service.remove_domain(domain_id, customer_id=current_user.customer_id)
+    await service.remove_domain(domain_id, customer_id=customer_id)

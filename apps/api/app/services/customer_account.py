@@ -1,4 +1,4 @@
-from typing import Optional
+from typing import Optional, List
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -43,3 +43,54 @@ class CustomerAccountService:
         if result:
             await self._session.commit()
         return result
+
+    async def get_allowed_import_urls(self, customer_id: UUID) -> List[str]:
+        """
+        Получить список разрешенных URL для импорта.
+        """
+        account = await self._repo.get(customer_id)
+        if account is None:
+            return []
+        return account.allowed_import_urls or []
+
+    async def add_allowed_import_url(self, customer_id: UUID, url: str) -> bool:
+        """
+        Добавить URL в список разрешенных.
+        """
+        account = await self._repo.get(customer_id)
+        if account is None:
+            raise ValueError(f"Customer account {customer_id} not found")
+
+        current_urls = account.allowed_import_urls or []
+
+        if url in current_urls:
+            return False
+
+        updated_urls = current_urls + [url]
+        account.allowed_import_urls = updated_urls
+
+        await self._session.commit()
+        await self._session.refresh(account)
+        return True
+
+    async def delete_allowed_import_url(self, customer_id: UUID, url: str) -> bool:
+        """
+        Удалить URL из списка разрешенных.
+        """
+        account = await self._repo.get(customer_id)
+        if account is None:
+            raise ValueError(f"Customer account {customer_id} not found")
+
+        current_urls = account.allowed_import_urls or []
+
+        # Проверяем, существует ли URL
+        if url not in current_urls:
+            return False
+
+        # Удаляем URL
+        updated_urls = [u for u in current_urls if u != url]
+        account.allowed_import_urls = updated_urls
+
+        await self._session.commit()
+        await self._session.refresh(account)
+        return True

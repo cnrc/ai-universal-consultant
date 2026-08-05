@@ -8,7 +8,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies import (
-    get_current_customer_id,
+    get_effective_customer_id,
     get_db,
     require_manager_or_admin,
 )
@@ -111,7 +111,7 @@ async def telegram_webhook(
 )
 async def setup_telegram_webhook(
     bot_id: UUID,
-    customer_id: UUID = Depends(get_current_customer_id),
+    customer_id: UUID = Depends(get_effective_customer_id),
     db: AsyncSession = Depends(get_db),
     _: User = Depends(require_manager_or_admin),
 ) -> TelegramSetupResponse:

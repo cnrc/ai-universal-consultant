@@ -1,5 +1,5 @@
-import { MainScreen } from "@/features/mainpage/main-screen"
+import { redirect } from 'next/navigation';
 
-export default function HomePage() {
-  return <MainScreen />
+export default function RootPage() {
+  redirect('/login');
 }

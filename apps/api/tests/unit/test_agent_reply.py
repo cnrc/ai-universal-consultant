@@ -142,7 +142,7 @@ class TestAgentReply:
                 "app.services.agent.PriceLookupService.get_full_pricelist",
                 return_value={"products": [], "services": []},
             ),
-            patch("app.services.agent._create_llm_provider") as mock_provider_factory,
+            patch("app.services.agent.create_llm_provider") as mock_provider_factory,
         ):
             mock_llm = AsyncMock()
             mock_llm.generate.return_value = (
@@ -200,7 +200,7 @@ class TestAgentReply:
                 "app.services.agent.PriceLookupService.get_full_pricelist",
                 return_value={"products": [], "services": []},
             ),
-            patch("app.services.agent._create_llm_provider") as mock_provider_factory,
+            patch("app.services.agent.create_llm_provider") as mock_provider_factory,
         ):
             mock_llm = AsyncMock()
             mock_llm.generate.return_value = (
@@ -245,7 +245,7 @@ class TestAgentReply:
                 "app.services.agent.PriceLookupService.get_full_pricelist",
                 return_value={"products": [], "services": []},
             ),
-            patch("app.services.agent._create_llm_provider") as mock_provider_factory,
+            patch("app.services.agent.create_llm_provider") as mock_provider_factory,
         ):
             mock_llm = AsyncMock()
             mock_llm.generate.return_value = (
@@ -302,7 +302,7 @@ class TestAgentReply:
                 "app.services.agent.PriceLookupService.get_full_pricelist",
                 return_value=pricelist,
             ),
-            patch("app.services.agent._create_llm_provider") as mock_provider_factory,
+            patch("app.services.agent.create_llm_provider") as mock_provider_factory,
         ):
             mock_llm = AsyncMock()
             mock_llm.generate.return_value = (
@@ -354,7 +354,7 @@ class TestAgentReply:
                 "app.services.agent.PriceLookupService.get_full_pricelist",
                 return_value={"products": [], "services": []},
             ),
-            patch("app.services.agent._create_llm_provider") as mock_provider_factory,
+            patch("app.services.agent.create_llm_provider") as mock_provider_factory,
         ):
             mock_llm = AsyncMock()
             mock_llm.generate.return_value = (
@@ -411,7 +411,7 @@ class TestAgentReply:
                 "app.services.agent.PriceLookupService.get_full_pricelist",
                 return_value={"products": [], "services": []},
             ),
-            patch("app.services.agent._create_llm_provider") as mock_provider_factory,
+            patch("app.services.agent.create_llm_provider") as mock_provider_factory,
         ):
             mock_llm = AsyncMock()
             mock_llm.generate.return_value = (
@@ -460,7 +460,7 @@ class TestAgentReply:
                 "app.services.agent.PriceLookupService.get_full_pricelist",
                 return_value={"products": [], "services": []},
             ),
-            patch("app.services.agent._create_llm_provider") as mock_provider_factory,
+            patch("app.services.agent.create_llm_provider") as mock_provider_factory,
         ):
             mock_llm = AsyncMock()
             mock_llm.generate.return_value = (
@@ -573,7 +573,7 @@ class TestAgentReply:
                 "app.services.agent.PriceLookupService.get_full_pricelist",
                 return_value={"products": [], "services": []},
             ),
-            patch("app.services.agent._create_llm_provider") as mock_provider_factory,
+            patch("app.services.agent.create_llm_provider") as mock_provider_factory,
         ):
             mock_llm = AsyncMock()
             mock_llm.generate.return_value = "Просто текстовый ответ без JSON"
@@ -627,7 +627,7 @@ class TestAgentReply:
                 "app.services.agent.PriceLookupService.get_full_pricelist",
                 return_value={"products": [], "services": []},
             ),
-            patch("app.services.agent._create_llm_provider") as mock_provider_factory,
+            patch("app.services.agent.create_llm_provider") as mock_provider_factory,
         ):
             mock_llm = AsyncMock()
             mock_llm.generate.return_value = (

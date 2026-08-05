@@ -31,13 +31,13 @@ class TestLlmProviderConfigCRUD:
             service = LlmProviderConfigService(session, cid)
             config = await service.create(
                 LlmProviderConfigCreate(
-                    provider_type="openai",
-                    model_name="gpt-4o",
+                    provider_type="timeweb",
+                    model_name="deepseek/deepseek-v4-flash",
                     api_key_plaintext="sk-test-key-12345",
                 )
             )
-            assert config.provider_type == "openai"
-            assert config.model_name == "gpt-4o"
+            assert config.provider_type == "timeweb"
+            assert config.model_name == "deepseek/deepseek-v4-flash"
             assert config.customer_id == cid
             raw = config.api_key_encrypted
             assert raw != b"sk-test-key-12345"
@@ -50,14 +50,14 @@ class TestLlmProviderConfigCRUD:
             service = LlmProviderConfigService(session, cid)
             created = await service.create(
                 LlmProviderConfigCreate(
-                    provider_type="openai",
-                    model_name="gpt-4o",
+                    provider_type="timeweb",
+                    model_name="deepseek/deepseek-v4-flash",
                     api_key_plaintext="key-1",
                 )
             )
             found = await service.get(created.id)
             assert found is not None
-            assert found.provider_type == "openai"
+            assert found.provider_type == "timeweb"
 
     async def test_tenant_isolation_get(self, session_factory):
         async with session_factory() as session:
@@ -67,8 +67,8 @@ class TestLlmProviderConfigCRUD:
             service_a = LlmProviderConfigService(session, cid_a)
             created = await service_a.create(
                 LlmProviderConfigCreate(
-                    provider_type="openai",
-                    model_name="gpt-4o",
+                    provider_type="timeweb",
+                    model_name="deepseek/deepseek-v4-flash",
                     api_key_plaintext="key-a",
                 )
             )
@@ -83,15 +83,15 @@ class TestLlmProviderConfigCRUD:
             service = LlmProviderConfigService(session, cid)
             await service.create(
                 LlmProviderConfigCreate(
-                    provider_type="openai",
-                    model_name="gpt-4o",
+                    provider_type="timeweb",
+                    model_name="deepseek/deepseek-v4-flash",
                     api_key_plaintext="k1",
                 )
             )
             await service.create(
                 LlmProviderConfigCreate(
-                    provider_type="gigachat",
-                    model_name="GigaChat",
+                    provider_type="timeweb",
+                    model_name="deepseek/deepseek-r1",
                     api_key_plaintext="k2",
                 )
             )
@@ -106,8 +106,8 @@ class TestLlmProviderConfigCRUD:
             service_a = LlmProviderConfigService(session, cid_a)
             await service_a.create(
                 LlmProviderConfigCreate(
-                    provider_type="openai",
-                    model_name="gpt-4o",
+                    provider_type="timeweb",
+                    model_name="deepseek/deepseek-v4-flash",
                     api_key_plaintext="ka",
                 )
             )
@@ -122,8 +122,8 @@ class TestLlmProviderConfigCRUD:
             service = LlmProviderConfigService(session, cid)
             created = await service.create(
                 LlmProviderConfigCreate(
-                    provider_type="openai",
-                    model_name="gpt-4o",
+                    provider_type="timeweb",
+                    model_name="deepseek/deepseek-v4-flash",
                     api_key_plaintext="old-key",
                 )
             )
@@ -141,8 +141,8 @@ class TestLlmProviderConfigCRUD:
             service = LlmProviderConfigService(session, cid)
             created = await service.create(
                 LlmProviderConfigCreate(
-                    provider_type="openai",
-                    model_name="gpt-4o",
+                    provider_type="timeweb",
+                    model_name="deepseek/deepseek-v4-flash",
                     api_key_plaintext="del-key",
                 )
             )
@@ -157,8 +157,8 @@ class TestLlmProviderConfigCRUD:
             service_a = LlmProviderConfigService(session, cid_a)
             created = await service_a.create(
                 LlmProviderConfigCreate(
-                    provider_type="openai",
-                    model_name="gpt-4o",
+                    provider_type="timeweb",
+                    model_name="deepseek/deepseek-v4-flash",
                     api_key_plaintext="ka",
                 )
             )
