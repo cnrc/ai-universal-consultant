@@ -43,7 +43,9 @@ def bot_config(customer_id: UUID, agent_id: UUID) -> MagicMock:
 @pytest.fixture
 def mock_session() -> MagicMock:
     session = MagicMock()
-    session.execute = AsyncMock()
+    result = MagicMock()
+    result.scalar_one_or_none.return_value = None
+    session.execute = AsyncMock(return_value=result)
     return session
 
 

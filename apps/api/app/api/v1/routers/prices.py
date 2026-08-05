@@ -1,11 +1,12 @@
 from uuid import UUID
+from typing import List
 
 from celery.result import AsyncResult
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies import (
-    get_current_customer_id,
+    get_effective_customer_id,
     get_db,
     require_manager_or_admin,
 )
@@ -23,6 +24,10 @@ from app.schemas.pricing import (
     PriceItemResponse,
     PriceItemUpdate,
 )
+from app.schemas.customer_account import (
+    AllowedImportUrlCreate,
+)
+from app.services.customer_account import CustomerAccountService
 from app.services.pricing import PriceLookupService
 from app.tasks.prices import import_pricelist
 
@@ -37,7 +42,7 @@ router = APIRouter(prefix="/prices", tags=["prices"])
 )
 async def create_price(
     price: PriceItemCreate,
-    customer_id: UUID = Depends(get_current_customer_id),
+    customer_id: UUID = Depends(get_effective_customer_id),
     db: AsyncSession = Depends(get_db),
     _: User = Depends(require_manager_or_admin),
 ) -> PriceItemResponse:
@@ -103,7 +108,7 @@ async def create_price(
 async def list_prices(
     skip: int = Query(0, ge=0, description="Сколько пропустить"),
     limit: int = Query(100, ge=1, le=1000, description="Сколько вернуть"),
-    customer_id: UUID = Depends(get_current_customer_id),
+    customer_id: UUID = Depends(get_effective_customer_id),
     db: AsyncSession = Depends(get_db),
 ) -> list[PriceItemResponse]:
     repo = PriceItemRepository(db)
@@ -119,7 +124,7 @@ async def list_prices(
 )
 async def import_price_list(
     request: PriceImportRequest,
-    customer_id: UUID = Depends(get_current_customer_id),
+    customer_id: UUID = Depends(get_effective_customer_id),
     _: User = Depends(require_manager_or_admin),
 ) -> PriceImportResponse:
     task = import_pricelist.delay(str(customer_id), request.file_url)
@@ -151,7 +156,7 @@ async def get_import_status(task_id: str) -> PriceImportStatus:
     summary="Получить полный прайс-лист",
 )
 async def get_full_pricelist(
-    customer_id: UUID = Depends(get_current_customer_id),
+    customer_id: UUID = Depends(get_effective_customer_id),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     service = PriceLookupService(db)
@@ -164,7 +169,7 @@ async def get_full_pricelist(
 )
 async def lookup_product_price(
     sku: str,
-    customer_id: UUID = Depends(get_current_customer_id),
+    customer_id: UUID = Depends(get_effective_customer_id),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     service = PriceLookupService(db)
@@ -183,7 +188,7 @@ async def lookup_product_price(
 )
 async def lookup_service_price(
     name: str,
-    customer_id: UUID = Depends(get_current_customer_id),
+    customer_id: UUID = Depends(get_effective_customer_id),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     service = PriceLookupService(db)
@@ -202,7 +207,7 @@ async def lookup_service_price(
 )
 async def search_price(
     query: str = Query(..., description="SKU товара или название услуги"),
-    customer_id: UUID = Depends(get_current_customer_id),
+    customer_id: UUID = Depends(get_effective_customer_id),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     service = PriceLookupService(db)
@@ -216,13 +221,125 @@ async def search_price(
 
 
 @router.get(
+    "/allowed-import-urls",
+    summary="Получить список разрешенных URL для импорта",
+    description="Возвращает список URL, с которых разрешен импорт.",
+    status_code=status.HTTP_200_OK,
+)
+async def get_allowed_import_urls(
+    customer_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_manager_or_admin),
+    effective_customer_id: UUID = Depends(get_effective_customer_id),
+) -> List[str]:
+    """Получить список разрешенных URL для импорта"""
+    if customer_id != effective_customer_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Cannot access organization you are not currently viewing",
+        )
+
+    service = CustomerAccountService(db)
+
+    account = await service.get(customer_id)
+    if account is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Customer account not found",
+        )
+
+    return await service.get_allowed_import_urls(customer_id)
+
+
+@router.get(
+    "/whitelist",
+    summary="Получить список разрешенных URL для импорта",
+    description="Возвращает список URL, с которых разрешен импорт для текущей организации.",
+    response_model=List[str],
+    status_code=status.HTTP_200_OK,
+)
+async def get_whitelist(
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_manager_or_admin),
+    effective_customer_id: UUID = Depends(get_effective_customer_id),
+) -> List[str]:
+    """Получить список разрешенных URL для текущей организации."""
+    service = CustomerAccountService(db)
+    return await service.get_allowed_import_urls(effective_customer_id)
+
+
+@router.post(
+    "/whitelist",
+    summary="Добавить URL в список разрешенных",
+    description="Добавляет новый URL в список разрешенных для текущей организации.",
+    status_code=status.HTTP_201_CREATED,
+)
+async def add_to_whitelist(
+    data: AllowedImportUrlCreate,
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_manager_or_admin),
+    effective_customer_id: UUID = Depends(get_effective_customer_id),
+) -> dict:
+    """Добавить URL в список разрешенных."""
+    service = CustomerAccountService(db)
+
+    try:
+        added = await service.add_allowed_import_url(effective_customer_id, data.url)
+
+        if not added:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"URL '{data.url}' already exists in allowed list",
+            )
+
+        return {"url": data.url, "message": "URL added successfully"}
+
+    except ValueError as e:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(e),
+        )
+
+
+@router.delete(
+    "/whitelist",
+    summary="Удалить URL из списка разрешенных",
+    description="Удаляет URL из списка разрешенных для текущей организации.",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+async def remove_from_whitelist(
+    domain: str,
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_manager_or_admin),
+    effective_customer_id: UUID = Depends(get_effective_customer_id),
+) -> None:
+    """Удалить URL из списка разрешенных."""
+    service = CustomerAccountService(db)
+
+    try:
+        deleted = await service.delete_allowed_import_url(effective_customer_id, domain)
+
+        if not deleted:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"URL '{domain}' not found in allowed list",
+            )
+
+    except ValueError as e:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(e),
+        )
+
+
+@router.get(
     "/{price_id}",
     response_model=PriceItemResponse,
     summary="Получить цену по ID",
 )
 async def get_price(
     price_id: UUID,
-    customer_id: UUID = Depends(get_current_customer_id),
+    customer_id: UUID = Depends(get_effective_customer_id),
     db: AsyncSession = Depends(get_db),
 ) -> PriceItemResponse:
     repo = PriceItemRepository(db)
@@ -243,7 +360,7 @@ async def get_price(
 async def update_price(
     price_id: UUID,
     price_update: PriceItemUpdate,
-    customer_id: UUID = Depends(get_current_customer_id),
+    customer_id: UUID = Depends(get_effective_customer_id),
     db: AsyncSession = Depends(get_db),
     _: User = Depends(require_manager_or_admin),
 ) -> PriceItemResponse:
@@ -270,7 +387,7 @@ async def update_price(
 )
 async def delete_price(
     price_id: UUID,
-    customer_id: UUID = Depends(get_current_customer_id),
+    customer_id: UUID = Depends(get_effective_customer_id),
     db: AsyncSession = Depends(get_db),
     _: User = Depends(require_manager_or_admin),
 ) -> None:

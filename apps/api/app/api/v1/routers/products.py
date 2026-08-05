@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies import (
-    get_current_customer_id,
+    get_effective_customer_id,
     get_db,
     require_manager_or_admin,
 )
@@ -28,7 +28,7 @@ router = APIRouter(prefix="/products", tags=["products"])
 )
 async def create_product(
     product: ProductCreate,
-    customer_id: UUID = Depends(get_current_customer_id),
+    customer_id: UUID = Depends(get_effective_customer_id),
     db: AsyncSession = Depends(get_db),
     _: User = Depends(require_manager_or_admin),
 ) -> ProductResponse:
@@ -57,7 +57,7 @@ async def list_products(
     skip: int = Query(0, ge=0, description="Сколько пропустить"),
     limit: int = Query(100, ge=1, le=1000, description="Сколько вернуть"),
     category: Optional[str] = Query(None, description="Фильтр по категории"),
-    customer_id: UUID = Depends(get_current_customer_id),
+    customer_id: UUID = Depends(get_effective_customer_id),
     db: AsyncSession = Depends(get_db),
 ) -> list[ProductResponse]:
     """Получить список товаров клиента."""
@@ -75,7 +75,7 @@ async def list_products(
 )
 async def get_product(
     product_id: UUID,
-    customer_id: UUID = Depends(get_current_customer_id),
+    customer_id: UUID = Depends(get_effective_customer_id),
     db: AsyncSession = Depends(get_db),
 ) -> ProductResponse:
     """Получить товар по ID."""
@@ -97,7 +97,7 @@ async def get_product(
 async def update_product(
     product_id: UUID,
     product_update: ProductUpdate,
-    customer_id: UUID = Depends(get_current_customer_id),
+    customer_id: UUID = Depends(get_effective_customer_id),
     db: AsyncSession = Depends(get_db),
     _: User = Depends(require_manager_or_admin),
 ) -> ProductResponse:
@@ -125,7 +125,7 @@ async def update_product(
 )
 async def delete_product(
     product_id: UUID,
-    customer_id: UUID = Depends(get_current_customer_id),
+    customer_id: UUID = Depends(get_effective_customer_id),
     db: AsyncSession = Depends(get_db),
     _: User = Depends(require_manager_or_admin),
 ) -> None:

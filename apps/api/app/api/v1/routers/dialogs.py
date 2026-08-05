@@ -6,7 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies import (
     get_db,
-    get_current_customer_id,
+    get_effective_customer_id,
     require_manager_or_admin,
 )
 from app.models.phase2 import User
@@ -36,7 +36,7 @@ async def list_dialogs(
     limit: int = Query(100, ge=1, le=500),
     status: Optional[str] = Query(None, pattern=r"^(active|closed|escalated)?$"),
     db: AsyncSession = Depends(get_db),
-    customer_id: UUID = Depends(get_current_customer_id),
+    customer_id: UUID = Depends(get_effective_customer_id),
     _: User = Depends(require_manager_or_admin),
 ) -> DialogListResponse:
     service = ChatService(db, customer_id)
@@ -57,7 +57,7 @@ async def list_dialogs(
 async def get_dialog(
     dialog_id: UUID,
     db: AsyncSession = Depends(get_db),
-    customer_id: UUID = Depends(get_current_customer_id),
+    customer_id: UUID = Depends(get_effective_customer_id),
     _: User = Depends(require_manager_or_admin),
 ) -> DialogDetailResponse:
     service = ChatService(db, customer_id)
@@ -85,7 +85,7 @@ async def get_dialog(
 async def get_dialog_messages(
     dialog_id: UUID,
     db: AsyncSession = Depends(get_db),
-    customer_id: UUID = Depends(get_current_customer_id),
+    customer_id: UUID = Depends(get_effective_customer_id),
     _: User = Depends(require_manager_or_admin),
 ) -> list[DialogMessageResponse]:
     service = ChatService(db, customer_id)
@@ -97,3 +97,52 @@ async def get_dialog_messages(
         )
     messages = await service.get_dialog_messages(dialog_id)
     return [DialogMessageResponse.model_validate(m) for m in messages]
+
+
+@router.post(
+    "/{dialog_id}/close",
+    summary="Закрыть диалог",
+    description="Закрывает диалог. Если есть активная эскалация — она тоже закрывается.",
+    status_code=status.HTTP_200_OK,
+)
+async def close_dialog(
+    dialog_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    customer_id: UUID = Depends(get_effective_customer_id),
+    current_user: User = Depends(require_manager_or_admin),
+) -> dict:
+    """Закрыть диалог (только для менеджеров и админов)."""
+    chat_service = ChatService(db, customer_id)
+
+    dialog = await chat_service.get_dialog(dialog_id)
+    if not dialog:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Dialog not found",
+        )
+
+    if dialog.status == "closed":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Dialog already closed",
+        )
+
+    from app.services.escalation import EscalationService
+
+    escalation_service = EscalationService(db, customer_id)
+    escalation = await escalation_service.get_active_escalation_by_dialog(dialog_id)
+    if escalation and escalation.status in ("open", "in_progress"):
+        await escalation_service.resolve_escalation(
+            escalation_id=escalation.id,
+            user_id=current_user.id,
+            notes=f"Dialog closed by {current_user.email}",
+        )
+
+    await chat_service.close_dialog(dialog_id)
+    await db.commit()
+
+    return {
+        "status": "closed",
+        "dialog_id": str(dialog_id),
+        "closed_by": current_user.email,
+    }

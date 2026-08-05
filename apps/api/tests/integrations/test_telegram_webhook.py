@@ -50,8 +50,8 @@ async def _create_provider(session, cid: UUID) -> UUID:
     svc = LlmProviderConfigService(session, cid)
     pc = await svc.create(
         LlmProviderConfigCreate(
-            provider_type="openai",
-            model_name="gpt-4o-mini",
+            provider_type="timeweb",
+            model_name="deepseek/deepseek-v4-flash",
             api_key_plaintext="sk-test-key",
         )
     )

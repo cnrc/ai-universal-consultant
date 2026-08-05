@@ -5,13 +5,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies import (
     get_db,
-    get_current_customer_id,
+    get_effective_customer_id,
     require_manager_or_admin,
 )
+from app.integrations.llm import get_supported_provider_types
 from app.schemas.llm_provider_config import (
     LlmProviderConfigCreate,
     LlmProviderConfigUpdate,
     LlmProviderConfigResponse,
+    SupportedProviderType,
 )
 from app.services.llm_provider_config import LlmProviderConfigService
 from app.models.phase2 import User
@@ -23,6 +25,28 @@ router = APIRouter(
 
 
 @router.get(
+    "/supported-types",
+    summary="Список поддерживаемых типов провайдеров",
+    description=(
+        "Возвращает реестр реально реализованных LLM-адаптеров (не зависит "
+        "от того, есть ли уже созданные конфигурации у текущей организации — "
+        "поэтому доступен и на пустом tenant для создания первого провайдера). "
+        "Список может быть сужен через env SUPPORTED_LLM_PROVIDERS, но не "
+        "расширен сверх реально реализованных адаптеров."
+    ),
+    response_model=list[SupportedProviderType],
+    status_code=status.HTTP_200_OK,
+)
+async def list_supported_provider_types(
+    _: User = Depends(require_manager_or_admin),
+) -> list[SupportedProviderType]:
+    return [
+        SupportedProviderType(value=key, label=label)
+        for key, label in get_supported_provider_types().items()
+    ]
+
+
+@router.get(
     "/",
     summary="Список конфигураций LLM",
     description="Возвращает список конфигураций LLM провайдеров текущей организации.",
@@ -31,7 +55,7 @@ router = APIRouter(
 )
 async def list_llm_provider_configs(
     db: AsyncSession = Depends(get_db),
-    customer_id: UUID = Depends(get_current_customer_id),
+    customer_id: UUID = Depends(get_effective_customer_id),
 ) -> list[LlmProviderConfigResponse]:
     service = LlmProviderConfigService(db, customer_id)
     configs = await service.list()
@@ -48,7 +72,7 @@ async def list_llm_provider_configs(
 async def create_llm_provider_config(
     data: LlmProviderConfigCreate,
     db: AsyncSession = Depends(get_db),
-    customer_id: UUID = Depends(get_current_customer_id),
+    customer_id: UUID = Depends(get_effective_customer_id),
     _: User = Depends(require_manager_or_admin),
 ) -> LlmProviderConfigResponse:
     service = LlmProviderConfigService(db, customer_id)
@@ -66,7 +90,7 @@ async def create_llm_provider_config(
 async def get_llm_provider_config(
     config_id: UUID,
     db: AsyncSession = Depends(get_db),
-    customer_id: UUID = Depends(get_current_customer_id),
+    customer_id: UUID = Depends(get_effective_customer_id),
 ) -> LlmProviderConfigResponse:
     service = LlmProviderConfigService(db, customer_id)
     config = await service.get(config_id)
@@ -89,7 +113,7 @@ async def update_llm_provider_config(
     config_id: UUID,
     data: LlmProviderConfigUpdate,
     db: AsyncSession = Depends(get_db),
-    customer_id: UUID = Depends(get_current_customer_id),
+    customer_id: UUID = Depends(get_effective_customer_id),
     _: User = Depends(require_manager_or_admin),
 ) -> LlmProviderConfigResponse:
     service = LlmProviderConfigService(db, customer_id)
@@ -111,7 +135,7 @@ async def update_llm_provider_config(
 async def delete_llm_provider_config(
     config_id: UUID,
     db: AsyncSession = Depends(get_db),
-    customer_id: UUID = Depends(get_current_customer_id),
+    customer_id: UUID = Depends(get_effective_customer_id),
     _: User = Depends(require_manager_or_admin),
 ) -> None:
     service = LlmProviderConfigService(db, customer_id)

@@ -21,8 +21,7 @@ from app.schemas.agent import (
 from app.schemas.orders import OrderItemCreate, PreliminaryOrderCreate
 from app.models.phase2 import Agent
 from app.core.crypto import decrypt_value
-from app.integrations.llm import LLMProvider, LLMConfig, LLMMessage
-from app.integrations.llm.timeweb import TimewebLLMProvider
+from app.integrations.llm import LLMConfig, LLMMessage, create_llm_provider
 from app.services.knowledge.rag import RagService
 from app.services.pricing import PriceLookupService
 from app.services.chat import ChatService
@@ -47,12 +46,6 @@ _REPLY_SYSTEM_PROMPT_SUFFIX = """
   "confidence": float — уверенность в ответе от 0.0 до 1.0,
   "suggested_order_items": list[{"sku_or_name": str, "quantity": int}] — что пользователь хочет заказать (пустой список если ничего).
 """.strip()
-
-
-def _create_llm_provider(provider_type: str, config: LLMConfig) -> LLMProvider:
-    if provider_type == "timeweb":
-        return TimewebLLMProvider(config)
-    raise ValueError(f"Unsupported LLM provider type: {provider_type}")
 
 
 def _extract_relevant_prices(
@@ -81,9 +74,35 @@ def _extract_relevant_prices(
     return {"items": matches[:max_items]}
 
 
+def _extract_json_payload(raw: str) -> str:
+    """Достаёт JSON-объект из ответа модели.
+
+    LLM нередко игнорирует инструкцию "без markdown-обёртки" и всё равно
+    оборачивает ответ в ```json ... ``` (или просто ``` ... ```), либо
+    добавляет текст до/после JSON. Без этой очистки json.loads падает,
+    и сырой текст (вместе с обёрткой) уходит клиенту как есть.
+    """
+    text = raw.strip()
+
+    if text.startswith("```"):
+        text = text[3:]
+        if text.lower().startswith("json"):
+            text = text[4:]
+        if text.endswith("```"):
+            text = text[:-3]
+        text = text.strip()
+
+    first_brace = text.find("{")
+    last_brace = text.rfind("}")
+    if first_brace != -1 and last_brace != -1 and last_brace > first_brace:
+        text = text[first_brace : last_brace + 1]
+
+    return text
+
+
 def _safe_parse_llm_response(raw: str) -> dict:
     try:
-        parsed = json.loads(raw)
+        parsed = json.loads(_extract_json_payload(raw))
     except (json.JSONDecodeError, TypeError):
         return {
             "answer": raw,
@@ -273,7 +292,7 @@ class AgentService:
                 else None
             ),
         )
-        provider = _create_llm_provider(provider_config.provider_type, llm_config)
+        provider = create_llm_provider(provider_config.provider_type, llm_config)
 
         messages = [LLMMessage(role="system", content=system_prompt)]
         if dialog_history:

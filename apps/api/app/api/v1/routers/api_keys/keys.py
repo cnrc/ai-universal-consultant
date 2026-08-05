@@ -4,7 +4,12 @@ from fastapi import APIRouter, Depends, status
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.dependencies import get_db, require_manager_or_admin
+from app.api.dependencies import (
+    get_db,
+    get_current_user,
+    get_effective_customer_id,
+    require_manager_or_admin,
+)
 from app.models.phase2 import User, ApiKey
 from app.services.api_key import ApiKeyService
 
@@ -66,12 +71,13 @@ async def create_api_key(
     payload: KeyCreate,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(require_manager_or_admin),
+    customer_id: UUID = Depends(get_effective_customer_id),
 ) -> dict[str, Any]:
     service = ApiKeyService(db)
     return await service.create_key(
         agent_id=payload.agent_id,
         name=payload.name,
-        customer_id=current_user.customer_id,
+        customer_id=customer_id,
     )
 
 
@@ -86,10 +92,11 @@ async def create_api_key(
 async def rotate_api_key(
     api_key_id: UUID,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(require_manager_or_admin),
+    current_user: User = Depends(get_current_user),
+    customer_id: UUID = Depends(get_effective_customer_id),
 ) -> dict[str, Any]:
     service = ApiKeyService(db)
-    return await service.rotate_key(api_key_id, customer_id=current_user.customer_id)
+    return await service.rotate_key(api_key_id, customer_id=customer_id)
 
 
 @router.get(
@@ -101,10 +108,11 @@ async def rotate_api_key(
 )
 async def list_api_keys(
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(require_manager_or_admin),
+    current_user: User = Depends(get_current_user),
+    customer_id: UUID = Depends(get_effective_customer_id),
 ) -> list[ApiKey]:
     service = ApiKeyService(db)
-    keys_sequence = await service.list_keys(customer_id=current_user.customer_id)
+    keys_sequence = await service.list_keys(customer_id=customer_id)
     return list(keys_sequence)
 
 
@@ -117,7 +125,8 @@ async def list_api_keys(
 async def delete_api_key(
     api_key_id: UUID,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(require_manager_or_admin),
+    current_user: User = Depends(get_current_user),
+    customer_id: UUID = Depends(get_effective_customer_id),
 ) -> None:
     service = ApiKeyService(db)
-    await service.delete_key(api_key_id, customer_id=current_user.customer_id)
+    await service.delete_key(api_key_id, customer_id=customer_id)
