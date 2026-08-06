@@ -160,7 +160,13 @@ services:
       dockerfile: Dockerfile.widget
       args:
         - NEXT_PUBLIC_WIDGET_API_KEY=${NEXT_PUBLIC_WIDGET_API_KEY}
+        - NEXT_PUBLIC_API_URL=${NEXT_PUBLIC_API_URL}
+        - NEXT_PUBLIC_WIDGET_BASE_PATH=${NEXT_PUBLIC_WIDGET_BASE_PATH}
     container_name: widget
+    environment:
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL}
+      NEXT_PUBLIC_WIDGET_BASE_PATH: ${NEXT_PUBLIC_WIDGET_BASE_PATH}
+      NEXT_PUBLIC_WIDGET_API_KEY: ${NEXT_PUBLIC_WIDGET_API_KEY}
     volumes:
       - ./apps/widget:/app
       - /app/node_modules

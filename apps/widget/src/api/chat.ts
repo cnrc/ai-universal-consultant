@@ -17,8 +17,10 @@ export const ChatInitSchema = z.object({
 export type Message = z.infer<typeof MessageSchema>
 export type ChatInitData = z.infer<typeof ChatInitSchema>
 
+const DEFAULT_API_URL = process.env.NEXT_PUBLIC_API_URL || '/api/v1'
+
 const getBaseUrl = (): string => {
-  if (typeof window === 'undefined') return '/api/v1'
+  if (typeof window === 'undefined') return DEFAULT_API_URL
 
   const scriptTag = document.currentScript || document.querySelector('script[data-api-url]')
   const productionApiUrl = scriptTag?.getAttribute('data-api-url')
@@ -27,7 +29,7 @@ const getBaseUrl = (): string => {
     return productionApiUrl
   }
 
-  return '/api/v1'
+  return DEFAULT_API_URL
 }
 
 const BASE_URL = getBaseUrl()
