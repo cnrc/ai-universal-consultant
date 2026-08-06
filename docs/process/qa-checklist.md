@@ -54,3 +54,21 @@
 
 ### Уровни логов
 Бизнес-ошибки пишутся как WARN, системные сбои — как ERROR, отладочный мусор (DEBUG) в продакшн-лог не попадает.
+
+## Инфраструктурные критерии приёмки (Nginx + Docker Compose)
+
+Автоматическая проверка: `./scripts/smoke-infra.sh` (также выполняется в CI,
+джоба `infra-smoke`). При ручной проверке заполните таблицу ниже.
+
+| № | Критерий | Как проверить | Статус | Дата / версия |
+| --- | --- | --- | --- | --- |
+| 1 | Конфигурация nginx валидна | `docker compose exec nginx nginx -t` | ⏳ |  |
+| 2 | Healthcheck Nginx успешен | `docker compose ps` — nginx `(healthy)`; `curl -sf http://localhost:${NGINX_PORT}/health` | ⏳ |  |
+| 3 | Маршруты `/`, `/api`, `/widget` работают | `curl -I` по каждому маршруту (200) | ⏳ |  |
+| 4 | Обновление страницы `/widget` без 404 | повторный `curl -sf .../widget` | ⏳ |  |
+| 5 | JS/CSS/изображения из `/widget` загружаются | запрос `/_next/...` ресурсов из HTML | ⏳ |  |
+| 6 | Авторизация admin через Nginx | `POST /api/v1/auth/login` → `access_token` | ⏳ |  |
+| 7 | Загрузка и скачивание файлов без прямого доступа к MinIO | `POST /knowledge/documents` → 201; `GET /{id}/download` → 200 | ⏳ |  |
+| 8 | Нет `minio:9000` и `backend:8000` в ответах API и frontend | `grep` ответов | ⏳ |  |
+
+Прогон: `./scripts/smoke-infra.sh` — 0-й exit code подтверждает все 8 критериев.

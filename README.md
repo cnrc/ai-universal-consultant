@@ -181,6 +181,29 @@ uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 
 См. [Backend Bootstrap Guide](docs/setup/backend-bootstrap.md)
 
+# Проверка инфраструктуры (Nginx + Docker Compose)
+
+Автоматический smoke-тест проверяет критерии приёмки инфраструктуры:
+конфигурация compose и `nginx -t`, healthcheck, маршруты `/`, `/api`, `/widget`,
+обновление страницы `/widget` без 404, загрузка статических ресурсов,
+авторизация admin и работа с файлами через Nginx, отсутствие внутренних
+адресов (`minio:9000`, `backend:8000`) в ответах API и frontend.
+
+```bash
+# 1. Создать .env (если ещё не создан)
+cp .env.example .env
+
+# 2. Запустить smoke-тест (сам поднимет стек через docker compose up -d)
+./scripts/smoke-infra.sh
+```
+
+Скрипт завершается с кодом 0, только если все проверки прошли.
+Также выполняется в CI в джобе `infra-smoke` для PR и пушей в main/develop.
+
+Ручной чек-лист критериев и шаблон фиксации результатов — в
+[QA Checklist](docs/process/qa-checklist.md), запуск окружения — в
+[Local Development](docs/setup/local-development.md).
+
 # Ссылки на документацию
 
 ## Архитектура
