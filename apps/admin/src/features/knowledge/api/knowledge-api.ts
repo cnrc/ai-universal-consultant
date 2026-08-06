@@ -1,4 +1,4 @@
-import { apiClient } from '@/api/client';
+import { apiClient, buildAuthHeaders } from '@/api/client';
 
 export interface KnowledgeDocument {
   id: string;
@@ -40,6 +40,26 @@ export const knowledgeApi = {
     apiClient<void>(`/knowledge/documents/${id}`, {
       method: 'DELETE',
     }),
+
+  downloadDocument: async (id: string) => {
+    const baseUrl = process.env.NEXT_PUBLIC_API_URL || '';
+    const path = `${baseUrl}/knowledge/documents/${id}/download`;
+    const url = new URL(
+      path,
+      typeof window !== 'undefined' ? window.location.origin : 'http://localhost'
+    );
+
+    const response = await fetch(url.toString(), {
+      headers: buildAuthHeaders(),
+      credentials: 'include',
+    });
+
+    if (!response.ok) {
+      throw new Error(`Ошибка при скачивании файла (${response.status})`);
+    }
+
+    return response.blob();
+  },
   
   // Поиск
   search: (data: SearchRequest) =>

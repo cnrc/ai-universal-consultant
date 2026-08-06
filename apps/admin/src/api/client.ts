@@ -43,6 +43,23 @@ function getErrorMessage(payload: unknown, fallback: string): string {
   return fallback;
 }
 
+export function buildAuthHeaders(): Record<string, string> {
+  const headers: Record<string, string> = {};
+  const token =
+    typeof window !== 'undefined' ? localStorage.getItem('access_token') : null;
+  const tenantId = getTenantId();
+
+  if (token) {
+    headers['Authorization'] = `Bearer ${token}`;
+  }
+
+  if (tenantId) {
+    headers['X-Tenant-ID'] = tenantId;
+  }
+
+  return headers;
+}
+
 export async function apiClient<T>(
   endpoint: string,
   options: RequestOptions = {}
@@ -59,9 +76,6 @@ export async function apiClient<T>(
     });
   }
 
-  const token = typeof window !== 'undefined' ? localStorage.getItem('access_token') : null;
-  const tenantId = getTenantId();
-
   const headers: Record<string, string> = {};
   const isFormData = options.body instanceof FormData;
   
@@ -69,13 +83,7 @@ export async function apiClient<T>(
     headers['Content-Type'] = 'application/json';
   }
 
-  if (token) {
-    headers['Authorization'] = `Bearer ${token}`;
-  }
-
-  if (tenantId) {
-    headers['X-Tenant-ID'] = tenantId;
-  }
+  Object.assign(headers, buildAuthHeaders());
 
   if (options.headers) {
     if (options.headers instanceof Headers) {
