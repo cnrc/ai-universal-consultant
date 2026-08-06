@@ -8,6 +8,7 @@ import io
 
 from app.api import dependencies as api_dependencies
 from app.core.security import hash_password, create_access_token
+from app.integrations.storage.exceptions import ObjectNotFoundError, StorageError
 from app.models.phase2 import User, KnowledgeDocument
 from app.main import app as real_app
 
@@ -236,6 +237,117 @@ class TestKnowledgeBaseFlow:
             f"/api/v1/knowledge/documents/{TEST_DOC_ID}", headers=tenant_b_headers
         )
         assert response.status_code == status.HTTP_404_NOT_FOUND
+
+    @patch("sqlalchemy.ext.asyncio.AsyncSession.execute")
+    @patch("app.integrations.storage.s3_client.Boto3S3StorageClient.get_bytes")
+    def test_download_document_success(
+        self,
+        mock_get_bytes,
+        mock_execute,
+        client: TestClient,
+        tenant_a_headers: dict,
+    ):
+        """Проверка критерия: Скачивание исходного файла отдаёт байты с корректными заголовками."""
+        mock_user_res = MagicMock()
+        mock_user_res.scalars.return_value.first.return_value = MOCK_USER_TENANT_A
+
+        mock_db_res = MagicMock()
+        mock_db_res.scalar_one_or_none.return_value = MOCK_DOCUMENT
+
+        mock_execute.side_effect = [mock_user_res, mock_db_res]
+
+        file_bytes = b"%PDF-1.5 standard document data stream content"
+        mock_get_bytes.return_value = file_bytes
+
+        response = client.get(
+            f"/api/v1/knowledge/documents/{TEST_DOC_ID}/download",
+            headers=tenant_a_headers,
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.content == file_bytes
+        assert response.headers["content-type"] == "application/pdf"
+        assert "manual.pdf" in response.headers["content-disposition"]
+        assert response.headers["content-disposition"].startswith("attachment")
+        mock_get_bytes.assert_called_once_with(key=TEST_FILE_PATH)
+
+    @patch("sqlalchemy.ext.asyncio.AsyncSession.execute")
+    def test_download_document_tenant_isolation_denied(
+        self, mock_execute, client: TestClient, tenant_b_headers: dict
+    ):
+        """Проверка критерия (Tenant Isolation): Чужой тенант не может скачать чужой файл."""
+        mock_user_res = MagicMock()
+        mock_user_res.scalars.return_value.first.return_value = MOCK_USER_TENANT_B
+
+        mock_db_res = MagicMock()
+        mock_db_res.scalar_one_or_none.return_value = None
+
+        mock_execute.side_effect = [mock_user_res, mock_db_res]
+
+        response = client.get(
+            f"/api/v1/knowledge/documents/{TEST_DOC_ID}/download",
+            headers=tenant_b_headers,
+        )
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+        assert (
+            "Документ не найден или у вас нет к нему доступа"
+            in response.json()["detail"]
+        )
+
+    @patch("sqlalchemy.ext.asyncio.AsyncSession.execute")
+    @patch("app.integrations.storage.s3_client.Boto3S3StorageClient.get_bytes")
+    def test_download_document_storage_object_missing_returns_404(
+        self,
+        mock_get_bytes,
+        mock_execute,
+        client: TestClient,
+        tenant_a_headers: dict,
+    ):
+        """Проверка критерия: Отсутствие файла в хранилище даёт 404."""
+        mock_user_res = MagicMock()
+        mock_user_res.scalars.return_value.first.return_value = MOCK_USER_TENANT_A
+
+        mock_db_res = MagicMock()
+        mock_db_res.scalar_one_or_none.return_value = MOCK_DOCUMENT
+
+        mock_execute.side_effect = [mock_user_res, mock_db_res]
+
+        mock_get_bytes.side_effect = ObjectNotFoundError(
+            f"Объект не найден: {TEST_FILE_PATH!r}"
+        )
+
+        response = client.get(
+            f"/api/v1/knowledge/documents/{TEST_DOC_ID}/download",
+            headers=tenant_a_headers,
+        )
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+        assert "Файл документа не найден" in response.json()["detail"]
+
+    @patch("sqlalchemy.ext.asyncio.AsyncSession.execute")
+    @patch("app.integrations.storage.s3_client.Boto3S3StorageClient.get_bytes")
+    def test_download_document_storage_error_returns_500(
+        self,
+        mock_get_bytes,
+        mock_execute,
+        client: TestClient,
+        tenant_a_headers: dict,
+    ):
+        """Проверка критерия: Сбой хранилища при скачивании даёт 500."""
+        mock_user_res = MagicMock()
+        mock_user_res.scalars.return_value.first.return_value = MOCK_USER_TENANT_A
+
+        mock_db_res = MagicMock()
+        mock_db_res.scalar_one_or_none.return_value = MOCK_DOCUMENT
+
+        mock_execute.side_effect = [mock_user_res, mock_db_res]
+
+        mock_get_bytes.side_effect = StorageError("boom")
+
+        response = client.get(
+            f"/api/v1/knowledge/documents/{TEST_DOC_ID}/download",
+            headers=tenant_a_headers,
+        )
+        assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
 
     def test_model_constraints_exist_in_database_schema(self):
         """Проверяет структуру Data Layer: в таблице присутствуют UK1 и UK2 для изоляции путей."""
