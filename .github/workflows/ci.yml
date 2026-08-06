@@ -173,9 +173,24 @@ jobs:
       - name: Run build
         run: npm run build
 
+  infra-smoke:
+    name: Infrastructure - compose & nginx smoke
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Create .env from example
+        run: cp .env.example .env
+
+      - name: Build and start full stack
+        run: docker compose up -d --build
+
+      - name: Run infra smoke test
+        run: ./scripts/smoke-infra.sh
+
   quality-gates:
     name: Quality gates
-    needs: [backend-checks, backend-tests, frontend-checks]
+    needs: [backend-checks, backend-tests, frontend-checks, infra-smoke]
     runs-on: ubuntu-latest
     if: always()
     steps:
@@ -189,10 +204,12 @@ jobs:
           BACKEND_CHECKS="${{ needs.backend-checks.result }}"
           BACKEND_TESTS="${{ needs.backend-tests.result }}"
           FRONTEND_CHECKS="${{ needs.frontend-checks.result }}"
+          INFRA_SMOKE="${{ needs.infra-smoke.result }}"
 
           echo "Backend - API checks: $BACKEND_CHECKS"
           echo "Backend - API tests: $BACKEND_TESTS"
           echo "Frontend - All apps: $FRONTEND_CHECKS"
+          echo "Infrastructure - compose & nginx smoke: $INFRA_SMOKE"
           echo ""
 
           FAILED=0
@@ -216,6 +233,13 @@ jobs:
             FAILED=1
           else
             echo "✔ Frontend checks passed"
+          fi
+
+          if [[ "$INFRA_SMOKE" != "success" ]]; then
+            echo "✖ Infrastructure smoke failed! (docker compose, nginx, routes, auth, files)"
+            FAILED=1
+          else
+            echo "✔ Infrastructure smoke passed"
           fi
 
           echo ""
