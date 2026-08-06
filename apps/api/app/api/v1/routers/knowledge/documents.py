@@ -1,8 +1,11 @@
+import mimetypes
 from datetime import datetime
 from typing import List, Optional
+from urllib.parse import quote
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, UploadFile, status
+from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator, computed_field
 
 from app.api.dependencies import (
@@ -72,6 +75,30 @@ async def list_documents(
     service: KnowledgeService = Depends(get_knowledge_service),
 ):
     return await service.get_documents(customer_id=customer_id)
+
+
+@router.get(
+    "/{id}/download",
+    summary="Скачать исходный файл документа",
+    description="Возвращает исходный файл из хранилища с проверкой Tenant Isolation.",
+    status_code=status.HTTP_200_OK,
+)
+async def download_document(
+    id: UUID,
+    customer_id: UUID = Depends(get_effective_customer_id),
+    service: KnowledgeService = Depends(get_knowledge_service),
+):
+    data, file_name = await service.get_document_bytes(
+        customer_id=customer_id, document_id=id
+    )
+    content_type = mimetypes.guess_type(file_name)[0] or "application/octet-stream"
+    return Response(
+        content=data,
+        media_type=content_type,
+        headers={
+            "Content-Disposition": f"attachment; filename*=UTF-8''{quote(file_name)}"
+        },
+    )
 
 
 @router.get(
