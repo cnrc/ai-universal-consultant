@@ -64,6 +64,18 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         logger.error("db_connection_failed", error=str(exc), exc_info=True)
         raise
 
+    # Объектное хранилище — создание bucket при отсутствии
+    from fastapi.concurrency import run_in_threadpool
+
+    from app.integrations.storage.factory import get_storage_client
+
+    try:
+        storage = get_storage_client()
+        await run_in_threadpool(storage.ensure_bucket)
+        logger.info("storage_bucket_ready", bucket=storage.bucket)
+    except Exception as exc:
+        logger.warning("storage_bucket_warning", error=str(exc))
+
     logger.info("application_startup_complete")
 
     yield  # Приложение работает
