@@ -5,8 +5,8 @@
 # Проверяет критерии приёмки:
 #   1. nginx -t (конфигурация валидна)
 #   2. Healthcheck Nginx (контейнер healthy, /health отвечает)
-#   3. Маршруты / (admin), /api (backend), /widget (widget) отвечают
-#   4. Обновление страницы /widget без 404
+#   3. Маршруты / (admin), /api (backend), /widget (widget), /settings/widget (admin-виджет) отвечают
+#   4. Обновление страниц /widget и /settings/widget без 404
 #   5. Статические ресурсы (/widget/_next/...) загружаются
 #   6. Авторизация admin через Nginx (login + токен)
 #   7. Загрузка и скачивание файлов без прямого доступа к MinIO
@@ -229,6 +229,15 @@ assert_http "GET /api/v1/health → backend (200)" 200 "${BASE}/api/v1/health"
 # пока upstream перестанет отдавать 502, затем проверяем фактический код.
 wait_not_502 "GET ${WIDGET_PATH} → widget (не 502)" "${BASE}${WIDGET_PATH}" 420
 assert_http_retry "GET ${WIDGET_PATH} → widget (200)" 200 "${BASE}${WIDGET_PATH}" 60
+# admin-страница управления виджетом живёт под /settings/widget, чтобы не
+# пересекаться с публичным маршрутом ${WIDGET_PATH} (standalone-виджет).
+assert_http_retry "GET /settings/widget → admin-страница (200)" 200 "${BASE}/settings/widget" 420
+SETTINGS_WIDGET_HTML="$(curl -s --max-time 30 "${BASE}/settings/widget")"
+if printf '%s' "$SETTINGS_WIDGET_HTML" | grep -qF 'app/(dashboard)/settings/widget/page'; then
+    ok "HTML /settings/widget содержит admin-чанк app/(dashboard)/settings/widget/page"
+else
+    fail "HTML /settings/widget не содержит admin-чанк app/(dashboard)/settings/widget/page"
+fi
 
 # --- 4. Обновление страницы /widget без 404 ---------------------------------
 
@@ -236,6 +245,7 @@ echo ""
 echo "[4] Обновление /widget (повторный GET без 404)"
 
 assert_http_retry "GET ${WIDGET_PATH} повторно (200, не 404)" 200 "${BASE}${WIDGET_PATH}" 120
+assert_http_retry "GET /settings/widget повторно (200, не 404)" 200 "${BASE}/settings/widget" 120
 
 # --- 5. Статические ресурсы /widget -----------------------------------------
 
@@ -334,7 +344,7 @@ else
     fail "контейнер minio не healthy"
 fi
 
-UPLOAD_FILE="${WORKDIR}/smoke-test.pdf"
+UPLOAD_FILE="${WORKDIR}/smoke-test-$(date +%s).pdf"
 printf '%%PDF-1.5\nsmoke test document for infra acceptance\n%%%%EOF\n' > "$UPLOAD_FILE"
 
 UPLOAD_RESP="$(request_with_body POST "${BASE}/api/v1/knowledge/documents" \
@@ -393,6 +403,7 @@ RESPONSES="${WORKDIR}/responses.txt"
 
 curl -s --max-time 30 "${BASE}/" >> "$RESPONSES" || true
 curl -s --max-time 30 "${BASE}${WIDGET_PATH}" >> "$RESPONSES" || true
+curl -s --max-time 30 "${BASE}/settings/widget" >> "$RESPONSES" || true
 printf '%s\n' "$LOGIN_JSON" >> "$RESPONSES"
 printf '%s\n' "$UPLOAD_JSON" >> "$RESPONSES"
 printf '%s\n' "$DOWNLOAD_HEADERS" >> "$RESPONSES"
