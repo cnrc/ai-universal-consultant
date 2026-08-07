@@ -80,6 +80,7 @@ docker-compose exec celery-worker celery -A app.tasks.celery_app inspect ping
 | Маршрут `/` (admin) | `curl -iL http://localhost:${NGINX_PORT}/` (неавторизованному — 307 → `/login`) |
 | Маршрут `/api` (backend) | `curl -sf http://localhost:${NGINX_PORT}/api/v1/health` |
 | Маршрут `/widget` + обновление без 404 | `curl -sf http://localhost:${NGINX_PORT}/widget` (дважды) |
+| Маршрут `/settings/widget` (admin-страница управления виджетом) + обновление без 404 | `curl -sf http://localhost:${NGINX_PORT}/settings/widget` (дважды) |
 | Статические ресурсы `/widget` | извлечь `src`/`href` с `/_next/` из HTML и запросить каждый |
 | Авторизация admin через Nginx | `curl -X POST http://localhost:${NGINX_PORT}/api/v1/auth/login -d 'username=...&password=...'` |
 | Загрузка/скачивание файлов через Nginx | `curl -F file=@test.pdf .../api/v1/knowledge/documents` и `GET .../{id}/download` |
