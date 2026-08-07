@@ -183,7 +183,7 @@ jobs:
         run: cp .env.example .env
 
       - name: Build and start full stack
-        run: docker compose up -d --build
+        run: docker compose up -d --build postgresql redis backend admin widget minio nginx
 
       - name: Run infra smoke test
         run: |

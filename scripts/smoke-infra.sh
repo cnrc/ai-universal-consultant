@@ -13,7 +13,9 @@
 #   8. В ответах API и frontend нет внутренних адресов (minio:9000, backend:8000)
 #
 # Требования: docker compose v2, curl. Стек должен быть поднят
-# (скрипт сам выполнит `docker compose up -d`).
+# (скрипт сам выполнит `docker compose up -d postgresql redis backend admin widget minio nginx`).
+# celery-worker в smoke не участвует (критерии его не используют) и исключён,
+# чтобы не создавать лишнюю нагрузку на CI-раннер.
 #
 # Использование:
 #   ./scripts/smoke-infra.sh
@@ -175,7 +177,7 @@ echo "[1] Конфигурация compose и nginx"
 check "docker compose config валиден" dc config --quiet
 
 echo "  → Запуск стека (docker compose up -d)..."
-if ! dc up -d >/dev/null 2>&1; then
+if ! dc up -d postgresql redis backend admin widget minio nginx >/dev/null 2>&1; then
     fail "docker compose up -d"
 else
     ok "docker compose up -d"

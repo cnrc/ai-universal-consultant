@@ -146,6 +146,7 @@ services:
         - NEXT_PUBLIC_API_URL=${NEXT_PUBLIC_API_URL}
     container_name: admin
     environment:
+      NODE_OPTIONS: --max-old-space-size=1536
       NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL}
     volumes:
       - ./apps/admin:/app
@@ -162,6 +163,7 @@ services:
         - NEXT_PUBLIC_WIDGET_BASE_PATH=${NEXT_PUBLIC_WIDGET_BASE_PATH}
     container_name: widget
     environment:
+      NODE_OPTIONS: --max-old-space-size=1536
       NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL}
       NEXT_PUBLIC_WIDGET_BASE_PATH: ${NEXT_PUBLIC_WIDGET_BASE_PATH}
       NEXT_PUBLIC_WIDGET_API_KEY: ${NEXT_PUBLIC_WIDGET_API_KEY}
