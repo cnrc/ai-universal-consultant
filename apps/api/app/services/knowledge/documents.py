@@ -184,9 +184,7 @@ class KnowledgeService:
                 detail="Файл документа не найден в хранилище.",
             )
         except StorageError as exc:
-            logger.error(
-                f"Не удалось скачать объект {doc.file_path!r} из S3: {exc}"
-            )
+            logger.error(f"Не удалось скачать объект {doc.file_path!r} из S3: {exc}")
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                 detail="Внутренняя ошибка хранилища при скачивании файла.",
