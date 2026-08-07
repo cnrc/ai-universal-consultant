@@ -222,7 +222,7 @@ echo "[3] Маршруты /, /api, /widget"
 # dev-сервер admin может стартовать дольше остальных (много страниц):
 # сначала ждём, пока upstream перестанет отдавать 502, затем проверяем 200.
 wait_not_502 "GET / → admin (не 502)" "${BASE}/" 420
-assert_http_retry "GET / → admin (200)" 200 "${BASE}/" 60
+assert_http_retry "GET / → admin (200, после редиректа на /login)" 200 "${BASE}/" 60 -L
 assert_http "GET /api/v1/health → backend (200)" 200 "${BASE}/api/v1/health"
 assert_http_retry "GET /widget → widget (200)" 200 "${BASE}/widget" 180
 
