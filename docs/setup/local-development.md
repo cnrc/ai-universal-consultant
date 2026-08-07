@@ -77,7 +77,7 @@ docker-compose exec celery-worker celery -A app.tasks.celery_app inspect ping
 | --- | --- |
 | Конфигурация nginx валидна | `docker compose exec nginx nginx -t` |
 | Healthcheck Nginx | `docker compose ps` (nginx → `(healthy)`) и `curl -sf http://localhost:${NGINX_PORT}/health` |
-| Маршрут `/` (admin) | `curl -i http://localhost:${NGINX_PORT}/` |
+| Маршрут `/` (admin) | `curl -iL http://localhost:${NGINX_PORT}/` (неавторизованному — 307 → `/login`) |
 | Маршрут `/api` (backend) | `curl -sf http://localhost:${NGINX_PORT}/api/v1/health` |
 | Маршрут `/widget` + обновление без 404 | `curl -sf http://localhost:${NGINX_PORT}/widget` (дважды) |
 | Статические ресурсы `/widget` | извлечь `src`/`href` с `/_next/` из HTML и запросить каждый |
