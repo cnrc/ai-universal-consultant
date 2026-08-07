@@ -189,7 +189,7 @@ export function useDashboard() {
       label: 'Выпустить API-ключ', 
       desc: 'Для встраивания виджета', 
       icon: 'Key',
-      href: '/widget' 
+      href: '/settings/widget' 
     },
   ];
 

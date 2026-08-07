@@ -173,9 +173,50 @@ jobs:
       - name: Run build
         run: npm run build
 
+  infra-smoke:
+    name: Infrastructure - compose & nginx smoke
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Create .env from example
+        run: cp .env.example .env
+
+      - name: Build and start full stack
+        run: docker compose up -d --build postgresql redis backend admin widget minio nginx
+
+      - name: Run infra smoke test
+        run: |
+          if ! ./scripts/smoke-infra.sh; then
+            echo ""
+            echo "::group::docker compose ps -a"
+            docker compose ps -a
+            echo "::endgroup::"
+            echo "::group::container states (exit/oom/restarts)"
+            for svc in nginx backend admin widget minio postgresql redis; do
+              echo "--- ${svc} ---"
+              docker inspect -f 'status={{.State.Status}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}} restarts={{.RestartCount}}' "$svc" || true
+            done
+            echo "::endgroup::"
+            for svc in nginx backend admin widget minio postgresql redis; do
+              case "$svc" in
+                widget|admin)
+                  echo "::group::docker compose logs ${svc}"
+                  docker compose logs --tail=200 "$svc" || true
+                  ;;
+                *)
+                  echo "::group::docker compose logs ${svc} (tail 50)"
+                  docker compose logs --tail=50 "$svc" || true
+                  ;;
+              esac
+              echo "::endgroup::"
+            done
+            exit 1
+          fi
+
   quality-gates:
     name: Quality gates
-    needs: [backend-checks, backend-tests, frontend-checks]
+    needs: [backend-checks, backend-tests, frontend-checks, infra-smoke]
     runs-on: ubuntu-latest
     if: always()
     steps:
@@ -189,10 +230,12 @@ jobs:
           BACKEND_CHECKS="${{ needs.backend-checks.result }}"
           BACKEND_TESTS="${{ needs.backend-tests.result }}"
           FRONTEND_CHECKS="${{ needs.frontend-checks.result }}"
+          INFRA_SMOKE="${{ needs.infra-smoke.result }}"
 
           echo "Backend - API checks: $BACKEND_CHECKS"
           echo "Backend - API tests: $BACKEND_TESTS"
           echo "Frontend - All apps: $FRONTEND_CHECKS"
+          echo "Infrastructure - compose & nginx smoke: $INFRA_SMOKE"
           echo ""
 
           FAILED=0
@@ -216,6 +259,13 @@ jobs:
             FAILED=1
           else
             echo "✔ Frontend checks passed"
+          fi
+
+          if [[ "$INFRA_SMOKE" != "success" ]]; then
+            echo "✖ Infrastructure smoke failed! (docker compose, nginx, routes, auth, files)"
+            FAILED=1
+          else
+            echo "✔ Infrastructure smoke passed"
           fi
 
           echo ""

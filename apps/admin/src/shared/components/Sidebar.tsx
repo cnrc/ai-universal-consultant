@@ -16,6 +16,7 @@ interface NavItem {
   id: string;
   label: string;
   icon: IconName;
+  path?: string;
   requiresOrg?: boolean;
   adminOnly?: boolean;
 }
@@ -28,7 +29,7 @@ const NAV_ITEMS: NavItem[] = [
   { id: 'prompts', label: 'Промпты', icon: 'FileText', requiresOrg: true },
   { id: 'knowledge', label: 'База знаний', icon: 'Database', requiresOrg: true },
   { id: 'pricing', label: 'Прайс-лист', icon: 'Tag', requiresOrg: true },
-  { id: 'widget', label: 'Виджет сайта', icon: 'Code2', requiresOrg: true },
+  { id: 'widget', label: 'Виджет сайта', icon: 'Code2', requiresOrg: true, path: '/settings/widget' },
   { id: 'chats', label: 'Чаты', icon: 'MessageSquare', requiresOrg: true },
   { id: 'escalations', label: 'Эскалации', icon: 'AlertTriangle', requiresOrg: true },
   { id: 'analytics', label: 'Аналитика', icon: 'ChartBar', adminOnly: true },
@@ -110,12 +111,13 @@ export function Sidebar() {
 
         <nav className="flex-1 px-3 py-4 overflow-y-auto">
           {visibleItems.map((item) => {
-            const isActive = pathname === `/${item.id}` || pathname.startsWith(`/${item.id}/`);
+            const href = item.path ?? `/${item.id}`;
+            const isActive = pathname === href || pathname.startsWith(`${href}/`);
 
             return (
               <Link
                 key={item.id}
-                href={`/${item.id}`}
+                href={href}
                 onClick={() => handleNavClick(item)}
                 className={cn(
                   'flex items-center gap-3 px-3 py-2.5 rounded-md text-sm font-medium transition-colors',

@@ -14,6 +14,7 @@ export function KnowledgePage() {
     isLoading, 
     uploadDocument, 
     deleteDocument,
+    downloadDocument,
     searchDocuments,
     isSearching,
     isUploading,
@@ -79,6 +80,22 @@ export function KnowledgePage() {
       success('Документ удален');
     } catch {
       error('Ошибка при удалении');
+    }
+  };
+
+  const handleDownload = async (doc: Document) => {
+    try {
+      const blob = await downloadDocument.mutateAsync(doc.id);
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = doc.file_name;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+    } catch {
+      error('Ошибка при скачивании');
     }
   };
 
@@ -151,6 +168,7 @@ export function KnowledgePage() {
         searchQuery={searchQuery}
         isSearching={isSearching}
         onDelete={handleDelete}
+        onDownload={handleDownload}
       />
     </div>
   );

@@ -8,7 +8,7 @@ from fastapi.concurrency import run_in_threadpool
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.integrations.storage.exceptions import StorageError
+from app.integrations.storage.exceptions import ObjectNotFoundError, StorageError
 from app.integrations.storage.paths import StorageCategory, build_object_key
 from app.models.phase2 import KnowledgeDocument
 
@@ -167,6 +167,30 @@ class KnowledgeService:
                 detail="Документ не найден или у вас нет к нему доступа.",
             )
         return doc
+
+    async def get_document_bytes(
+        self, customer_id: UUID, document_id: UUID
+    ) -> tuple[bytes, str]:
+        """Возвращает байты исходного файла и его имя с проверкой tenant-изоляции."""
+        doc = await self.get_document_by_id(customer_id, document_id)
+
+        try:
+            data = await run_in_threadpool(
+                self.storage_client.get_bytes, key=doc.file_path
+            )
+        except ObjectNotFoundError:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Файл документа не найден в хранилище.",
+            )
+        except StorageError as exc:
+            logger.error(f"Не удалось скачать объект {doc.file_path!r} из S3: {exc}")
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="Внутренняя ошибка хранилища при скачивании файла.",
+            )
+
+        return data, doc.file_name
 
     async def delete_document(self, customer_id: UUID, document_id: UUID) -> None:
         doc = await self.get_document_by_id(customer_id, document_id)

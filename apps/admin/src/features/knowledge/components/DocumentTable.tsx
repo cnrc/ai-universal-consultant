@@ -1,4 +1,4 @@
-import { Eye, Trash2, FileText, Search } from 'lucide-react';
+import { Download, Eye, Trash2, FileText, Search } from 'lucide-react';
 import { Card, CardContent } from '@/shared/components/ui';
 import { Document } from '../hooks/use-knowledge';
 import { DocumentStatusBadge } from './DocumentStatusBadge';
@@ -9,6 +9,7 @@ interface DocumentTableProps {
   isSearching?: boolean;
   onDelete?: (id: string) => void;
   onView?: (document: Document) => void;
+  onDownload?: (document: Document) => void;
 }
 
 export function DocumentTable({ 
@@ -16,7 +17,8 @@ export function DocumentTable({
   searchQuery = '',
   isSearching = false,
   onDelete, 
-  onView 
+  onView,
+  onDownload
 }: DocumentTableProps) {
   if (isSearching) {
     return (
@@ -134,6 +136,15 @@ export function DocumentTable({
                           aria-label="Просмотр"
                         >
                           <Eye className="w-4 h-4" />
+                        </button>
+                      )}
+                      {onDownload && doc.organization_id && (
+                        <button
+                          onClick={() => onDownload(doc)}
+                          className="p-1 rounded hover:bg-muted transition-colors"
+                          aria-label="Скачать"
+                        >
+                          <Download className="w-4 h-4" />
                         </button>
                       )}
                       {onDelete && (

@@ -65,6 +65,10 @@ export function useKnowledge() {
     },
   });
 
+  const downloadDocument = useMutation({
+    mutationFn: knowledgeApi.downloadDocument,
+  });
+
   const searchDocuments = useMutation({
     mutationFn: knowledgeApi.search,
   });
@@ -76,9 +80,11 @@ export function useKnowledge() {
     refetch: documentsQuery.refetch,
     uploadDocument,
     deleteDocument,
+    downloadDocument,
     searchDocuments,
     isUploading: uploadDocument.isPending,
     isDeleting: deleteDocument.isPending,
+    isDownloading: downloadDocument.isPending,
     isSearching: searchDocuments.isPending,
   };
 }
