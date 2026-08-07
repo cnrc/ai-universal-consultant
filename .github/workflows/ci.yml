@@ -189,12 +189,26 @@ jobs:
         run: |
           if ! ./scripts/smoke-infra.sh; then
             echo ""
-            echo "::group::docker compose ps"
-            docker compose ps
+            echo "::group::docker compose ps -a"
+            docker compose ps -a
+            echo "::endgroup::"
+            echo "::group::container states (exit/oom/restarts)"
+            for svc in nginx backend admin widget minio postgresql redis; do
+              echo "--- ${svc} ---"
+              docker inspect -f 'status={{.State.Status}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}} restarts={{.RestartCount}}' "$svc" || true
+            done
             echo "::endgroup::"
             for svc in nginx backend admin widget minio postgresql redis; do
-              echo "::group::docker compose logs ${svc} (tail 50)"
-              docker compose logs --tail=50 "$svc" || true
+              case "$svc" in
+                widget|admin)
+                  echo "::group::docker compose logs ${svc}"
+                  docker compose logs --tail=200 "$svc" || true
+                  ;;
+                *)
+                  echo "::group::docker compose logs ${svc} (tail 50)"
+                  docker compose logs --tail=50 "$svc" || true
+                  ;;
+              esac
               echo "::endgroup::"
             done
             exit 1

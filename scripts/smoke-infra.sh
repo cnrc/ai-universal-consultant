@@ -224,7 +224,10 @@ echo "[3] Маршруты /, /api, /widget"
 wait_not_502 "GET / → admin (не 502)" "${BASE}/" 420
 assert_http_retry "GET / → admin (200, после редиректа на /login)" 200 "${BASE}/" 60 -L
 assert_http "GET /api/v1/health → backend (200)" 200 "${BASE}/api/v1/health"
-assert_http_retry "GET /widget → widget (200)" 200 "${BASE}/widget" 180
+# dev-сервер widget на слабом CI-раннере стартует долго: сначала ждём,
+# пока upstream перестанет отдавать 502, затем проверяем фактический код.
+wait_not_502 "GET /widget → widget (не 502)" "${BASE}/widget" 420
+assert_http_retry "GET /widget → widget (200)" 200 "${BASE}/widget" 60
 
 # --- 4. Обновление страницы /widget без 404 ---------------------------------
 
@@ -257,12 +260,7 @@ else
         else
             url="${BASE}${asset}"
         fi
-        code="$(http_code "$url")"
-        if [ "$code" = "200" ]; then
-            ok "статический ресурс 200: ${asset}"
-        else
-            fail "статический ресурс HTTP $code: ${asset}"
-        fi
+        assert_http_retry "статический ресурс 200: ${asset}" 200 "$url" 60
     done
 fi
 
