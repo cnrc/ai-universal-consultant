@@ -155,6 +155,7 @@ UPLOAD_JSON=""
 DOWNLOAD_HEADERS=""
 
 NGINX_PORT="$(env_val NGINX_PORT 10000)"
+WIDGET_PATH="$(env_val WIDGET_PATH /widget)"
 ADMIN_EMAIL="$(env_val ADMIN_EMAIL)"
 ADMIN_PASSWORD="$(env_val ADMIN_PASSWORD)"
 
@@ -222,26 +223,26 @@ echo "[3] Маршруты /, /api, /widget"
 # dev-сервер admin может стартовать дольше остальных (много страниц):
 # сначала ждём, пока upstream перестанет отдавать 502, затем проверяем 200.
 wait_not_502 "GET / → admin (не 502)" "${BASE}/" 420
-assert_http_retry "GET / → admin (200, после редиректа на /login)" 200 "${BASE}/" 60 -L
+assert_http_retry "GET / → admin (200, после редиректа на /login)" 200 "${BASE}/" 420 -L
 assert_http "GET /api/v1/health → backend (200)" 200 "${BASE}/api/v1/health"
 # dev-сервер widget на слабом CI-раннере стартует долго: сначала ждём,
 # пока upstream перестанет отдавать 502, затем проверяем фактический код.
-wait_not_502 "GET /widget → widget (не 502)" "${BASE}/widget" 420
-assert_http_retry "GET /widget → widget (200)" 200 "${BASE}/widget" 60
+wait_not_502 "GET ${WIDGET_PATH} → widget (не 502)" "${BASE}${WIDGET_PATH}" 420
+assert_http_retry "GET ${WIDGET_PATH} → widget (200)" 200 "${BASE}${WIDGET_PATH}" 60
 
 # --- 4. Обновление страницы /widget без 404 ---------------------------------
 
 echo ""
 echo "[4] Обновление /widget (повторный GET без 404)"
 
-assert_http_retry "GET /widget повторно (200, не 404)" 200 "${BASE}/widget" 120
+assert_http_retry "GET ${WIDGET_PATH} повторно (200, не 404)" 200 "${BASE}${WIDGET_PATH}" 120
 
 # --- 5. Статические ресурсы /widget -----------------------------------------
 
 echo ""
 echo "[5] Статические ресурсы из /widget"
 
-WIDGET_HTML="$(curl -s --max-time 30 "${BASE}/widget")"
+WIDGET_HTML="$(curl -s --max-time 30 "${BASE}${WIDGET_PATH}")"
 
 mapfile -t WIDGET_ASSETS < <(
     printf '%s' "$WIDGET_HTML" |
@@ -257,8 +258,10 @@ else
     for asset in "${WIDGET_ASSETS[@]}"; do
         if [[ "$asset" == http* ]]; then
             url="$asset"
-        else
+        elif [[ "$asset" == ${WIDGET_PATH}/* ]]; then
             url="${BASE}${asset}"
+        else
+            url="${BASE}${WIDGET_PATH}/${asset#/}"
         fi
         assert_http_retry "статический ресурс 200: ${asset}" 200 "$url" 60
     done
@@ -389,7 +392,7 @@ RESPONSES="${WORKDIR}/responses.txt"
 : > "$RESPONSES"
 
 curl -s --max-time 30 "${BASE}/" >> "$RESPONSES" || true
-curl -s --max-time 30 "${BASE}/widget" >> "$RESPONSES" || true
+curl -s --max-time 30 "${BASE}${WIDGET_PATH}" >> "$RESPONSES" || true
 printf '%s\n' "$LOGIN_JSON" >> "$RESPONSES"
 printf '%s\n' "$UPLOAD_JSON" >> "$RESPONSES"
 printf '%s\n' "$DOWNLOAD_HEADERS" >> "$RESPONSES"
