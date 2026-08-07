@@ -186,7 +186,19 @@ jobs:
         run: docker compose up -d --build
 
       - name: Run infra smoke test
-        run: ./scripts/smoke-infra.sh
+        run: |
+          if ! ./scripts/smoke-infra.sh; then
+            echo ""
+            echo "::group::docker compose ps"
+            docker compose ps
+            echo "::endgroup::"
+            for svc in nginx backend admin widget minio postgresql redis; do
+              echo "::group::docker compose logs ${svc} (tail 50)"
+              docker compose logs --tail=50 "$svc" || true
+              echo "::endgroup::"
+            done
+            exit 1
+          fi
 
   quality-gates:
     name: Quality gates

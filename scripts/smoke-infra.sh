@@ -118,8 +118,41 @@ assert_http_retry() {
     ok "$name"
 }
 
+# wait_not_502 <имя> <url> <секунд> [curl-аргументы...]
+# Ждёт, пока upstream перестанет возвращать 502 (контейнер ещё не готов),
+# затем отдельным assert проверяется фактический HTTP-код.
+wait_not_502() {
+    local name="$1" url="$2" timeout="$3"
+    shift 3
+    local waited=0 code
+    while :; do
+        code="$(http_code "$url" "$@")"
+        [ "$code" != "502" ] && [ -n "$code" ] && break
+        waited=$((waited + 5))
+        if [ "$waited" -ge "$timeout" ]; then
+            fail "$name (HTTP $code, ожидалось не 502)"
+            return 1
+        fi
+        sleep 5
+    done
+    ok "$name (перестал отдавать 502)"
+}
+
+# request <метод> <url> [curl-аргументы...] → выводит "<код> <тело>"
+request_with_body() {
+    local method="$1" url="$2"
+    shift 2
+    local tmp code
+    tmp="$(mktemp "${WORKDIR}/resp.XXXXXX")"
+    code="$(curl -s -o "$tmp" -w '%{http_code}' --max-time 90 -X "$method" "$url" "$@")"
+    echo "${code} $(tr -d '\n' < "$tmp" | cut -c1-500)"
+}
+
 WORKDIR="$(mktemp -d)"
 trap 'rm -rf "$WORKDIR"' EXIT
+
+UPLOAD_JSON=""
+DOWNLOAD_HEADERS=""
 
 NGINX_PORT="$(env_val NGINX_PORT 10000)"
 ADMIN_EMAIL="$(env_val ADMIN_EMAIL)"
@@ -165,10 +198,14 @@ check "nginx -t (конфигурация nginx валидна)" dc exec -T ngin
 echo ""
 echo "[2] Healthcheck Nginx"
 
-if dc ps | grep -E "nginx" | grep -q "(healthy)"; then
+if wait_for 120 \
+    sh -c 'docker compose ps | grep "nginx" | grep -q "(healthy)"'; then
     ok "контейнер nginx в статусе healthy"
 else
-    fail "контейнер nginx не healthy"
+    fail "контейнер nginx не healthy (start_period healthcheck истёк?)"
+    echo ""
+    echo "Текущее состояние nginx:"
+    dc ps nginx
 fi
 
 if wait_for 60 curl -sf --max-time 5 "${BASE}/health" >/dev/null; then
@@ -182,7 +219,10 @@ fi
 echo ""
 echo "[3] Маршруты /, /api, /widget"
 
-assert_http_retry "GET / → admin (200)" 200 "${BASE}/" 180
+# dev-сервер admin может стартовать дольше остальных (много страниц):
+# сначала ждём, пока upstream перестанет отдавать 502, затем проверяем 200.
+wait_not_502 "GET / → admin (не 502)" "${BASE}/" 420
+assert_http_retry "GET / → admin (200)" 200 "${BASE}/" 60
 assert_http "GET /api/v1/health → backend (200)" 200 "${BASE}/api/v1/health"
 assert_http_retry "GET /widget → widget (200)" 200 "${BASE}/widget" 180
 
@@ -286,19 +326,31 @@ fi
 echo ""
 echo "[7] Загрузка и скачивание файлов через Nginx"
 
+if wait_for 120 \
+    sh -c 'docker compose ps | grep "minio" | grep -q "(healthy)"'; then
+    ok "контейнер minio в статусе healthy"
+else
+    fail "контейнер minio не healthy"
+fi
+
 UPLOAD_FILE="${WORKDIR}/smoke-test.pdf"
 printf '%%PDF-1.5\nsmoke test document for infra acceptance\n%%%%EOF\n' > "$UPLOAD_FILE"
 
-UPLOAD_JSON="$(curl -s --max-time 60 -X POST "${BASE}/api/v1/knowledge/documents" \
+UPLOAD_RESP="$(request_with_body POST "${BASE}/api/v1/knowledge/documents" \
     -H "Authorization: Bearer ${TOKEN}" \
     -F "file=@${UPLOAD_FILE};type=application/pdf")"
+UPLOAD_CODE="$(printf '%s\n' "$UPLOAD_RESP" | awk '{print $1}')"
+UPLOAD_JSON="$(printf '%s\n' "$UPLOAD_RESP" | cut -d' ' -f2-)"
 
 DOC_ID="$(printf '%s' "$UPLOAD_JSON" | sed -nE 's/.*"id":"([^"]+)".*/\1/p' | head -1)"
 
 if [ -n "$DOC_ID" ]; then
     ok "POST /api/v1/knowledge/documents через Nginx → загружено ($DOC_ID)"
 else
-    fail "POST /api/v1/knowledge/documents через Nginx (нет id в ответе)"
+    fail "POST /api/v1/knowledge/documents через Nginx → HTTP ${UPLOAD_CODE:-нет ответа}"
+    if [ -n "$UPLOAD_JSON" ]; then
+        echo "      Ответ API: $UPLOAD_JSON"
+    fi
 fi
 
 DOWNLOAD_CODE=""
@@ -312,6 +364,7 @@ if [ -n "$DOC_ID" ]; then
         ok "GET /{id}/download через Nginx → 200"
     else
         fail "GET /{id}/download через Nginx (HTTP ${DOWNLOAD_CODE:-нет ответа})"
+        printf '%s\n' "$DOWNLOAD_HEADERS" | head -5 | sed 's/^/      /'
     fi
 
     if printf '%s' "$DOWNLOAD_HEADERS" | grep -qi "^Content-Disposition: attachment"; then
