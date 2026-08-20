@@ -133,7 +133,7 @@ services:
     <<: *api-base
     container_name: celery-worker
     entrypoint: []
-    command: celery -A app.tasks.celery_app worker --loglevel=info
+    command: celery -A app.tasks.celery_app worker -Q default,documents,embeddings,imports,notifications --loglevel=info
     depends_on:
       - backend
 

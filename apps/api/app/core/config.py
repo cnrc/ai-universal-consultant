@@ -13,6 +13,8 @@ from typing import Literal
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from kombu import Queue
+
 APP_ENCRYPTION_KEY_LENGTH = 32
 DEFAULT_APP_ENCRYPTION_KEY = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
 DEFAULT_APP_ENCRYPTION_KEYS = '{"v1": "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="}'
@@ -493,7 +495,13 @@ class Settings(BaseSettings):
             "worker_prefetch_multiplier": self.CELERY_WORKER_PREFETCH_MULTIPLIER,
             "include": self.CELERY_INCLUDE_MODULES,
             "task_default_queue": "default",
-            "task_queues": None,
+            "task_queues": (
+                Queue("default", routing_key="default"),
+                Queue("documents", routing_key="documents"),
+                Queue("embeddings", routing_key="embeddings"),
+                Queue("imports", routing_key="imports"),
+                Queue("notifications", routing_key="notifications"),
+            ),
             "beat_schedule": {
                 "cleanup_telegram_processed_updates": {
                     "task": "tasks.cleanup_telegram_processed_updates",
@@ -501,8 +509,12 @@ class Settings(BaseSettings):
                 },
             },
             "task_routes": {
+                "tasks.index_knowledge_document": {"queue": "documents"},
+                "tasks.embed_document_chunk": {"queue": "embeddings"},
+                "app.tasks.prices.import_pricelist": {"queue": "imports"},
+                "send_escalation_notification": {"queue": "notifications"},
+                "send_order_notification": {"queue": "notifications"},
                 "tasks.health_check": {"queue": "default"},
-                "tasks.index_knowledge_document": {"queue": "default"},
                 "tasks.cleanup_telegram_processed_updates": {"queue": "default"},
             },
         }
