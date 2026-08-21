@@ -125,7 +125,7 @@ class TestIndexerStatusHandling:
         with pytest.raises(Exception, match="S3 error"):
             asyncio.run(_run_indexing(document_id, customer_id))
 
-        assert doc.status == "error"
+        assert doc.status == "failed"
         assert session.rollback.call_count >= 1
         session.commit.assert_called()
 
@@ -253,7 +253,7 @@ class TestEmbeddingTask:
 
         mock_adapter.embed.assert_awaited_once_with(["chunk1", "chunk2"])
         assert [c.embedding for c in chunks] == vectors
-        assert doc.status == "ready"
+        assert doc.status == "completed"
         session.commit.assert_called_once()
 
     @patch("app.tasks.indexer.SessionLocal")
@@ -269,7 +269,7 @@ class TestEmbeddingTask:
 
         asyncio.run(_run_embedding(document_id, customer_id))
 
-        assert doc.status == "ready"
+        assert doc.status == "completed"
         session.commit.assert_called_once()
 
     @patch("app.tasks.indexer.SessionLocal")
@@ -293,7 +293,7 @@ class TestEmbeddingTask:
         with pytest.raises(Exception, match="embedding failed"):
             asyncio.run(_run_embedding(document_id, customer_id))
 
-        assert doc.status == "error"
+        assert doc.status == "failed"
         session.rollback.assert_called()
 
     @patch("app.tasks.indexer.SessionLocal")

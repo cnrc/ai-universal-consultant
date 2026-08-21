@@ -27,7 +27,7 @@ async def _create_doc(session, customer_id: uuid.UUID, file_name: str) -> uuid.U
         customer_id=customer_id,
         file_name=file_name,
         file_path=f"/tmp/{file_name}",
-        status="ready",
+        status="completed",
     )
     session.add(doc)
     await session.flush()
@@ -168,7 +168,7 @@ class TestIndexingAndSearchFlow:
         async with session_factory() as session:
             doc = await session.get(KnowledgeDocument, doc_id)
             assert doc is not None
-            assert doc.status == "ready"
+            assert doc.status == "completed"
 
         async with session_factory() as session:
             svc = RagService(session, cid)
