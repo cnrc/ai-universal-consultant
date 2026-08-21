@@ -11,7 +11,6 @@ from app.api.dependencies import (
     require_manager_or_admin,
 )
 from app.core.enums import (
-    CELERY_STATE_TO_PROCESSING_STATUS,
     ProcessingStatus,
     to_processing_status,
 )
