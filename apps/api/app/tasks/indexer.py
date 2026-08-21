@@ -81,7 +81,7 @@ async def _run_indexing(document_id: str, customer_id: str) -> None:
                     KnowledgeDocument, doc_uuid, populate_existing=True
                 )
                 if doc is not None:
-                    doc.status = "error"
+                    doc.status = "failed"
                     await session.commit()
             except Exception:
                 await session.rollback()
@@ -112,7 +112,7 @@ async def _run_embedding(document_id: str, customer_id: str) -> None:
             chunks = list(result.scalars().all())
 
             if not chunks:
-                doc.status = "ready"
+                doc.status = "completed"
                 await session.commit()
                 return
 
@@ -121,7 +121,7 @@ async def _run_embedding(document_id: str, customer_id: str) -> None:
 
             for chunk, vector in zip(chunks, embeddings):
                 chunk.embedding = vector
-            doc.status = "ready"
+            doc.status = "completed"
             await session.commit()
 
         except Exception:
@@ -131,7 +131,7 @@ async def _run_embedding(document_id: str, customer_id: str) -> None:
                     KnowledgeDocument, doc_uuid, populate_existing=True
                 )
                 if doc is not None:
-                    doc.status = "error"
+                    doc.status = "failed"
                     await session.commit()
             except Exception:
                 await session.rollback()

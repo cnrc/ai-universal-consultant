@@ -133,21 +133,21 @@ async def import_price_row(
     currency = row.get("currency", "RUB").strip()
 
     if not name:
-        return {"status": "error", "message": "Missing name"}
+        return {"status": "failed", "message": "Missing name"}
 
     if not price_value:
-        return {"status": "error", "message": "Missing price"}
+        return {"status": "failed", "message": "Missing price"}
 
     try:
         price = float(str(price_value).replace(",", "."))
     except (ValueError, TypeError):
-        return {"status": "error", "message": f"Invalid price: {price_value}"}
+        return {"status": "failed", "message": f"Invalid price: {price_value}"}
 
     try:
         if row_type == "product":
             sku = row.get("sku", "").strip()
             if not sku:
-                return {"status": "error", "message": "Missing SKU for product"}
+                return {"status": "failed", "message": "Missing SKU for product"}
 
             product = await product_repo.upsert(
                 customer_id=customer_id,
@@ -221,13 +221,13 @@ async def import_price_row(
 
         else:
             return {
-                "status": "error",
+                "status": "failed",
                 "message": f"Unknown type: {row_type}",
             }
 
     except Exception as e:
         logger.exception(f"Error importing row: {row}")
-        return {"status": "error", "message": str(e)}
+        return {"status": "failed", "message": str(e)}
 
 
 @app.task(bind=True, base=DatabaseTask, name="app.tasks.prices.import_pricelist")
@@ -248,7 +248,7 @@ def import_pricelist(self, customer_id: str, file_url: str) -> dict:
                 rows = parse_excel(content)
             else:
                 return {
-                    "status": "error",
+                    "status": "failed",
                     "message": "Unsupported file format. Use CSV or Excel.",
                 }
 
@@ -284,7 +284,7 @@ def import_pricelist(self, customer_id: str, file_url: str) -> dict:
         except Exception as e:
             logger.exception("Error importing pricelist")
             return {
-                "status": "error",
+                "status": "failed",
                 "message": str(e),
             }
         finally:

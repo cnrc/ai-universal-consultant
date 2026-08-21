@@ -53,7 +53,7 @@ def send_escalation_notification(self, escalation_id: str, customer_id: str) -> 
                         f"to {log.target_value}: {log.subject}"
                     )
 
-                    log.status = "sent"
+                    log.status = "completed"
                     sent += 1
                 except Exception:
                     logger.exception(f"Failed to send notification {log.id}")
