@@ -10,7 +10,11 @@ from app.api.dependencies import (
     get_db,
     require_manager_or_admin,
 )
-from app.core.enums import CELERY_STATE_TO_PROCESSING_STATUS, ProcessingStatus
+from app.core.enums import (
+    CELERY_STATE_TO_PROCESSING_STATUS,
+    ProcessingStatus,
+    to_processing_status,
+)
 from app.models.phase2 import User
 from app.repositories.pricing import (
     PriceItemRepository,
@@ -146,9 +150,7 @@ async def get_import_status(task_id: str) -> PriceImportStatus:
 
     return PriceImportStatus(
         task_id=task_id,
-        status=CELERY_STATE_TO_PROCESSING_STATUS.get(
-            task_result.status, ProcessingStatus.PENDING
-        ),
+        status=to_processing_status(task_result.status),
         result=task_result.result if task_result.ready() else None,
         error=str(task_result.info) if task_result.failed() else None,
     )

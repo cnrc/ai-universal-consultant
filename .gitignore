@@ -41,3 +41,7 @@ dump.rdb
 .coverage
 htmlcov/
 .coverage.*
+
+# Docker
+.cache
+.ash_history
