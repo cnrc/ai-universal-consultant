@@ -142,7 +142,9 @@ class PriceImportResponse(BaseModel):
     """Ответ на запрос импорта."""
 
     task_id: str = Field(..., description="ID задачи Celery")
-    status: ProcessingStatus = Field(default="pending", description="Статус задачи")
+    status: ProcessingStatus = Field(
+        default=ProcessingStatus.PENDING, description="Статус задачи"
+    )
 
 
 class PriceImportStatus(BaseModel):
