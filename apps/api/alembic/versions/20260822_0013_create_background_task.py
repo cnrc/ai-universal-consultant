@@ -39,9 +39,7 @@ def upgrade() -> None:
         sa.Column("resource_id", sa.String(255), nullable=True),
         sa.Column("stage", sa.String(50), nullable=True),
         sa.Column("progress", sa.Integer(), nullable=False, server_default="0"),
-        sa.Column(
-            "status", sa.String(50), nullable=False, server_default="pending"
-        ),
+        sa.Column("status", sa.String(50), nullable=False, server_default="pending"),
         sa.Column("error_code", sa.String(50), nullable=True),
         sa.Column("error_message", sa.Text(), nullable=True),
         sa.Column("started_at", sa.DateTime(timezone=True), nullable=True),

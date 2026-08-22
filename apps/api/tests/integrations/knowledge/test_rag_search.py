@@ -163,7 +163,9 @@ class TestIndexingAndSearchFlow:
             indexer_module, "get_storage_client", return_value=mock_storage
         ):
             with patch.object(indexer_module, "SessionLocal", session_factory):
-                await indexer_module._run_indexing(str(doc_id), str(cid))
+                await indexer_module._run_indexing(
+                    str(doc_id), str(cid), task_id="test-task-id"
+                )
 
         async with session_factory() as session:
             doc = await session.get(KnowledgeDocument, doc_id)
@@ -216,8 +218,12 @@ class TestIndexingAndSearchFlow:
             indexer_module, "get_storage_client", return_value=mock_storage
         ):
             with patch.object(indexer_module, "SessionLocal", session_factory):
-                await indexer_module._run_indexing(str(doc_a_id), str(tenant_a))
-                await indexer_module._run_indexing(str(doc_b_id), str(tenant_b))
+                await indexer_module._run_indexing(
+                    str(doc_a_id), str(tenant_a), task_id="test-task-a"
+                )
+                await indexer_module._run_indexing(
+                    str(doc_b_id), str(tenant_b), task_id="test-task-b"
+                )
 
         async with session_factory() as session:
             svc_a = RagService(session, tenant_a)

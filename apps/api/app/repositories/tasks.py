@@ -1,5 +1,5 @@
 from datetime import datetime, timezone
-from typing import List, Optional
+from typing import Any, List, Optional
 from uuid import UUID
 
 from sqlalchemy import select, update
@@ -45,7 +45,7 @@ class AsyncTaskRepository:
     async def update_progress(
         self, task_id: str, progress: int, stage: Optional[str] = None
     ) -> None:
-        values = {"progress": max(0, min(100, int(progress)))}
+        values: dict[str, Any] = {"progress": max(0, min(100, int(progress)))}
         if stage is not None:
             values["stage"] = stage
         await self._session.execute(

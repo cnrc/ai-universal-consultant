@@ -10,17 +10,27 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
+    func,
     text,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.db.base import BaseModel
+from app.db.base import Base
 
 
-class BackgroundTask(BaseModel):
+class BackgroundTask(Base):
     __tablename__ = "background_task"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+        nullable=False,
+    )
     type: Mapped[str] = mapped_column(String(32), nullable=False)
     customer_id: Mapped[UUID] = mapped_column(
         ForeignKey("customer_account.id"), nullable=False, index=True

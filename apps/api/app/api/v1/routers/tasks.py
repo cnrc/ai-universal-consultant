@@ -8,7 +8,6 @@ from app.core.enums import ProcessingStatus, TaskStage, TaskType
 from app.repositories.tasks import AsyncTaskRepository
 from app.schemas.tasks import TaskStatusResponse
 
-
 router = APIRouter(prefix="/tasks", tags=["tasks"])
 
 

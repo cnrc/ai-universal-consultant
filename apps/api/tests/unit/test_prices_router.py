@@ -41,9 +41,7 @@ class TestGetImportStatus:
         fake = _make_fake_result(
             "FAILURE", ready=True, failed=True, info=RuntimeError("boom")
         )
-        with patch(
-            "app.api.v1.routers.prices.AsyncResult", return_value=fake
-        ):
+        with patch("app.api.v1.routers.prices.AsyncResult", return_value=fake):
             resp = await get_import_status("task-2")
 
         assert resp.status == ProcessingStatus.FAILED
@@ -51,9 +49,7 @@ class TestGetImportStatus:
 
     async def test_pending_maps_to_pending_without_result(self):
         fake = _make_fake_result("PENDING", ready=False, failed=False)
-        with patch(
-            "app.api.v1.routers.prices.AsyncResult", return_value=fake
-        ):
+        with patch("app.api.v1.routers.prices.AsyncResult", return_value=fake):
             resp = await get_import_status("task-3")
 
         assert resp.status == ProcessingStatus.PENDING
@@ -62,18 +58,14 @@ class TestGetImportStatus:
 
     async def test_started_maps_to_processing(self):
         fake = _make_fake_result("STARTED", ready=False)
-        with patch(
-            "app.api.v1.routers.prices.AsyncResult", return_value=fake
-        ):
+        with patch("app.api.v1.routers.prices.AsyncResult", return_value=fake):
             resp = await get_import_status("task-4")
 
         assert resp.status == ProcessingStatus.PROCESSING
 
     async def test_unknown_state_falls_back_to_pending(self):
         fake = _make_fake_result("SOME_WEIRD_STATE", ready=False)
-        with patch(
-            "app.api.v1.routers.prices.AsyncResult", return_value=fake
-        ):
+        with patch("app.api.v1.routers.prices.AsyncResult", return_value=fake):
             resp = await get_import_status("task-5")
 
         assert resp.status == ProcessingStatus.PENDING
@@ -94,9 +86,7 @@ class TestGetImportStatus:
     )
     async def test_never_returns_raw_celery_state(self, celery_state):
         fake = _make_fake_result(celery_state, ready=True)
-        with patch(
-            "app.api.v1.routers.prices.AsyncResult", return_value=fake
-        ):
+        with patch("app.api.v1.routers.prices.AsyncResult", return_value=fake):
             resp = await get_import_status("task-x")
 
         # Всегда каноничный ProcessingStatus, никогда — сырой Celery-state.

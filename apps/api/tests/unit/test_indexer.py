@@ -1,5 +1,5 @@
 import asyncio
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import ANY, AsyncMock, MagicMock, patch
 from uuid import UUID, uuid4
 
 import pytest
@@ -81,12 +81,14 @@ class TestIndexerStatusHandling:
 
         mock_chunk_text.return_value = ["chunk1", "chunk2"]
 
-        asyncio.run(_run_indexing(document_id, customer_id))
+        asyncio.run(_run_indexing(document_id, customer_id, task_id="test-task-id"))
 
         assert doc.status == "processing"
         session.commit.assert_called_once()
         mock_embed_task.delay.assert_called_once_with(
-            document_id=document_id, customer_id=customer_id
+            document_id=document_id,
+            customer_id=customer_id,
+            parent_task_id="test-task-id",
         )
 
         added_chunks = [call.args[0] for call in session.add.call_args_list]
@@ -123,7 +125,7 @@ class TestIndexerStatusHandling:
         mock_get_storage.return_value = mock_storage
 
         with pytest.raises(Exception, match="S3 error"):
-            asyncio.run(_run_indexing(document_id, customer_id))
+            asyncio.run(_run_indexing(document_id, customer_id, task_id="test-task-id"))
 
         assert doc.status == "failed"
         assert session.rollback.call_count >= 1
@@ -142,7 +144,7 @@ class TestIndexerStatusHandling:
         session.__aexit__ = AsyncMock(return_value=False)
         mock_session_local.return_value = session
 
-        asyncio.run(_run_indexing(document_id, customer_id))
+        asyncio.run(_run_indexing(document_id, customer_id, task_id="test-task-id"))
 
         session.get.assert_called_once()
 
@@ -189,12 +191,14 @@ class TestIndexerStatusHandling:
 
         mock_chunk_text.return_value = ["new_chunk1"]
 
-        asyncio.run(_run_indexing(document_id, customer_id))
+        asyncio.run(_run_indexing(document_id, customer_id, task_id="test-task-id"))
 
         session.delete.assert_called_once_with(old_chunk)
         assert doc.status == "processing"
         mock_embed_task.delay.assert_called_once_with(
-            document_id=document_id, customer_id=customer_id
+            document_id=document_id,
+            customer_id=customer_id,
+            parent_task_id="test-task-id",
         )
 
     @patch("app.tasks.indexer._run_indexing")
@@ -205,7 +209,7 @@ class TestIndexerStatusHandling:
 
         result = index_knowledge_document(document_id, customer_id)
 
-        mock_run_indexing.assert_called_once_with(document_id, customer_id)
+        mock_run_indexing.assert_called_once_with(document_id, customer_id, task_id=ANY)
         assert f"Document {document_id} indexed successfully" in result
 
 
@@ -249,7 +253,9 @@ class TestEmbeddingTask:
         mock_adapter.embed = AsyncMock(return_value=vectors)
         mock_create_adapter.return_value = mock_adapter
 
-        asyncio.run(_run_embedding(document_id, customer_id))
+        asyncio.run(
+            _run_embedding(document_id, customer_id, parent_task_id="test-parent-id")
+        )
 
         mock_adapter.embed.assert_awaited_once_with(["chunk1", "chunk2"])
         assert [c.embedding for c in chunks] == vectors
@@ -267,7 +273,9 @@ class TestEmbeddingTask:
         session = self._make_session(doc, [])
         mock_session_local.return_value = session
 
-        asyncio.run(_run_embedding(document_id, customer_id))
+        asyncio.run(
+            _run_embedding(document_id, customer_id, parent_task_id="test-parent-id")
+        )
 
         assert doc.status == "completed"
         session.commit.assert_called_once()
@@ -291,7 +299,11 @@ class TestEmbeddingTask:
         mock_create_adapter.return_value = mock_adapter
 
         with pytest.raises(Exception, match="embedding failed"):
-            asyncio.run(_run_embedding(document_id, customer_id))
+            asyncio.run(
+                _run_embedding(
+                    document_id, customer_id, parent_task_id="test-parent-id"
+                )
+            )
 
         assert doc.status == "failed"
         session.rollback.assert_called()
@@ -309,7 +321,9 @@ class TestEmbeddingTask:
         session.__aexit__ = AsyncMock(return_value=False)
         mock_session_local.return_value = session
 
-        asyncio.run(_run_embedding(document_id, customer_id))
+        asyncio.run(
+            _run_embedding(document_id, customer_id, parent_task_id="test-parent-id")
+        )
 
         session.get.assert_called_once()
 
@@ -321,5 +335,5 @@ class TestEmbeddingTask:
 
         result = embed_document_chunk(document_id, customer_id)
 
-        mock_run_embedding.assert_called_once_with(document_id, customer_id)
+        mock_run_embedding.assert_called_once_with(document_id, customer_id, ANY)
         assert f"Document {document_id} embedded successfully" in result
