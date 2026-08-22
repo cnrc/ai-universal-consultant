@@ -133,10 +133,12 @@ services:
     <<: *api-base
     container_name: celery-worker-heavy
     entrypoint: []
-    command: celery -A app.tasks.celery_app worker \
-            -Q documents,embeddings,imports \
-            -c 2 --prefetch-multiplier 1 --max-tasks-per-child 50 -O fair --loglevel=info
-
+    command: |
+      sh -c '
+        celery -A app.tasks.celery_app worker \
+        -Q documents,embeddings,imports \
+        -c 2 --prefetch-multiplier 1 --max-tasks-per-child 50 -O fair --loglevel=info
+      '
     depends_on:
       - backend
 
@@ -144,9 +146,12 @@ services:
     <<: *api-base
     container_name: celery-worker-light
     entrypoint: []
-    command: celery -A app.tasks.celery_app worker \
-            -Q default,notifications \
-            -c 8 --prefetch-multiplier 4 --max-tasks-per-child 500 --loglevel=info
+    command: |
+      sh -c '
+        celery -A app.tasks.celery_app worker \
+          -Q default,notifications \
+          -c 8 --prefetch-multiplier 4 --max-tasks-per-child 500 --loglevel=info
+      '
     depends_on:
       - backend
 
