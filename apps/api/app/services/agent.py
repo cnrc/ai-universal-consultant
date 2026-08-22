@@ -403,9 +403,9 @@ class AgentService:
             raise
 
         if escalation_id:
-            EscalationService(self._session, self._customer_id).schedule_notifications(
-                escalation_id
-            )
+            await EscalationService(
+                self._session, self._customer_id
+            ).schedule_notifications(escalation_id)
 
         return response
 

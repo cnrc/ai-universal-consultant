@@ -8,9 +8,11 @@ from fastapi.concurrency import run_in_threadpool
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.enums import TaskType
 from app.integrations.storage.exceptions import ObjectNotFoundError, StorageError
 from app.integrations.storage.paths import StorageCategory, build_object_key
 from app.models.phase2 import KnowledgeDocument
+from app.tasks.tracker import record_task_enqueued
 
 logger = logging.getLogger(__name__)
 
@@ -139,10 +141,16 @@ class KnowledgeService:
     async def _trigger_indexing(self, doc: KnowledgeDocument) -> None:
         from app.tasks.indexer import index_knowledge_document
 
-        await run_in_threadpool(
+        task = await run_in_threadpool(
             index_knowledge_document.delay,
             document_id=str(doc.id),
             customer_id=str(doc.customer_id),
+        )
+        await record_task_enqueued(
+            task.id,
+            TaskType.DOCUMENT_INDEXING,
+            doc.customer_id,
+            resource_id=str(doc.id),
         )
 
     async def get_documents(self, customer_id: UUID) -> Sequence[KnowledgeDocument]:

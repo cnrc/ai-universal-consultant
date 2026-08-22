@@ -17,12 +17,14 @@ from celery import Task
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.core.config import settings
+from app.core.enums import TaskErrorCode, TaskStage, TaskType
 from app.repositories.pricing import (
     ProductRepository,
     ServiceRepository,
     PriceItemRepository,
 )
 from app.tasks.celery_app import app
+from app.tasks.tracker import TaskTracker
 
 logger = logging.getLogger(__name__)
 
@@ -236,29 +238,44 @@ def import_pricelist(self, customer_id: str, file_url: str) -> dict:
 
     async def _import():
         db = await self.get_db()
+        customer_uuid = UUID(customer_id)
+        tracker = TaskTracker(
+            db,
+            self.request.id,
+            TaskType.PRICE_IMPORT,
+            customer_uuid,
+            resource_id=file_url,
+        )
+        await tracker.ensure_created()
+
         try:
-            customer_uuid = UUID(customer_id)
+            await tracker.start(TaskStage.DOWNLOAD)
 
             logger.info(f"Downloading file from {file_url}")
             content = download_file(file_url)
+            await tracker.progress(10, TaskStage.PARSE)
 
             if file_url.lower().endswith(".csv"):
                 rows = parse_csv(content)
             elif file_url.lower().endswith((".xlsx", ".xls")):
                 rows = parse_excel(content)
             else:
+                await tracker.fail(
+                    TaskErrorCode.UNSUPPORTED_FORMAT,
+                    "Unsupported file format. Use CSV or Excel.",
+                )
+                await db.commit()
                 return {
                     "status": "failed",
                     "message": "Unsupported file format. Use CSV or Excel.",
                 }
-
-            logger.info(f"Parsed {len(rows)} rows")
 
             product_repo = ProductRepository(db)
             service_repo = ServiceRepository(db)
             price_repo = PriceItemRepository(db)
 
             results = []
+            total = len(rows)
             for idx, row in enumerate(rows, start=1):
                 result = await import_price_row(
                     customer_uuid,
@@ -269,10 +286,16 @@ def import_pricelist(self, customer_id: str, file_url: str) -> dict:
                 )
                 result["row"] = idx
                 results.append(result)
+                if idx % 10 == 0 or idx == total:
+                    await tracker.progress(
+                        round(idx / total * 100), TaskStage.IMPORT_ROWS
+                    )
 
             success_count = sum(1 for r in results if r.get("status") == "success")
             error_count = len(results) - success_count
 
+            await tracker.complete(TaskStage.IMPORT_ROWS)
+            await db.commit()
             return {
                 "status": "completed",
                 "total": len(results),
@@ -281,12 +304,28 @@ def import_pricelist(self, customer_id: str, file_url: str) -> dict:
                 "details": results,
             }
 
+        except ValueError as ve:
+            code = (
+                TaskErrorCode.FILE_TOO_LARGE
+                if "too large" in str(ve).lower()
+                else TaskErrorCode.DOWNLOAD_FAILED
+            )
+            await tracker.fail(code, str(ve))
+            await db.commit()
+            return {
+                "status": "failed",
+                "message": str(ve),
+            }
+
         except Exception as e:
             logger.exception("Error importing pricelist")
+            await tracker.fail(TaskErrorCode.UNEXPECTED_ERROR, str(e))
+            await db.commit()
             return {
                 "status": "failed",
                 "message": str(e),
             }
+
         finally:
             await self.close_db()
 

@@ -10,8 +10,10 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.core.config import settings
+from app.core.enums import TaskStage, TaskType
 from app.models.orders import NotificationLog
 from app.tasks.celery_app import app as celery_app
+from app.tasks.tracker import TaskTracker
 
 logger = logging.getLogger(__name__)
 
@@ -29,6 +31,15 @@ def send_escalation_notification(self, escalation_id: str, customer_id: str) -> 
 
     async def _process() -> dict:
         async with AsyncSessionLocal() as session:
+            tracker = TaskTracker(
+                session,
+                self.request.id,
+                TaskType.NOTIFICATION_SEND,
+                UUID(customer_id),
+                resource_id=str(escalation_id),
+            )
+            await tracker.ensure_created()
+
             stmt = select(NotificationLog).where(
                 NotificationLog.escalation_event_id == UUID(escalation_id),
                 NotificationLog.status == "pending",
@@ -38,12 +49,16 @@ def send_escalation_notification(self, escalation_id: str, customer_id: str) -> 
 
             if not logs:
                 logger.info(f"No pending notifications for escalation {escalation_id}")
+                await tracker.complete(TaskStage.SENDING)
+
+                await session.commit()
                 return {
                     "status": "skipped",
                     "escalation_id": escalation_id,
                     "sent": 0,
                 }
 
+            await tracker.start(TaskStage.SENDING)
             sent = 0
             for log in logs:
                 try:
@@ -58,7 +73,9 @@ def send_escalation_notification(self, escalation_id: str, customer_id: str) -> 
                 except Exception:
                     logger.exception(f"Failed to send notification {log.id}")
                     log.status = "failed"
+                await tracker.progress(round(sent / len(logs) * 100), TaskStage.SENDING)
 
+            await tracker.complete(TaskStage.SENDING)
             await session.commit()
 
             return {
