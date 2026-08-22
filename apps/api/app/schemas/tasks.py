@@ -3,7 +3,7 @@ from typing import Optional
 from uuid import UUID
 
 from app.core.enums import ProcessingStatus, TaskStage, TaskType
-from app.db.base import BaseModel
+from pydantic import BaseModel
 
 
 class TaskStatusResponse(BaseModel):
