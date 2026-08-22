@@ -12,6 +12,7 @@ from app.api.dependencies import (
 )
 from app.core.enums import (
     ProcessingStatus,
+    TaskType,
     to_processing_status,
 )
 from app.models.phase2 import User
@@ -34,6 +35,7 @@ from app.schemas.customer_account import (
 from app.services.customer_account import CustomerAccountService
 from app.services.pricing import PriceLookupService
 from app.tasks.prices import import_pricelist
+from app.tasks.tracker import record_task_enqueued
 
 router = APIRouter(prefix="/prices", tags=["prices"])
 
@@ -132,6 +134,12 @@ async def import_price_list(
     _: User = Depends(require_manager_or_admin),
 ) -> PriceImportResponse:
     task = import_pricelist.delay(str(customer_id), request.file_url)
+    await record_task_enqueued(
+        task.id,
+        TaskType.PRICE_IMPORT,
+        customer_id,
+        resource_id=request.file_url,
+    )
 
     return PriceImportResponse(
         task_id=task.id,
