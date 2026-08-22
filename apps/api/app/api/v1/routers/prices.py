@@ -12,6 +12,7 @@ from app.api.dependencies import (
 )
 from app.core.enums import (
     ProcessingStatus,
+    TaskStage,
     TaskType,
     to_processing_status,
 )
@@ -21,6 +22,7 @@ from app.repositories.pricing import (
     ProductRepository,
     ServiceRepository,
 )
+from app.repositories.tasks import AsyncTaskRepository
 from app.schemas.pricing import (
     PriceImportRequest,
     PriceImportResponse,
@@ -152,14 +154,34 @@ async def import_price_list(
     response_model=PriceImportStatus,
     summary="Проверить статус импорта",
 )
-async def get_import_status(task_id: str) -> PriceImportStatus:
+async def get_import_status(
+    task_id: str,
+    customer_id: UUID = Depends(get_effective_customer_id),
+    db: AsyncSession = Depends(get_db),
+) -> PriceImportStatus:
+    task = await AsyncTaskRepository(db).get(task_id)
     task_result = AsyncResult(task_id)
-
+    if task is None:
+        return PriceImportStatus(
+            task_id=task_id,
+            status=to_processing_status(task_result.status),
+            result=task_result.result if task_result.ready() else None,
+            error=str(task_result.info) if task_result.failed() else None,
+        )
+    if task.customer_id != customer_id:
+        raise HTTPException(status_code=404, detail="Task not found")
     return PriceImportStatus(
-        task_id=task_id,
-        status=to_processing_status(task_result.status),
+        task_id=task.id,
+        status=ProcessingStatus(task.status),
+        progress=task.progress,
+        stage=TaskStage(task.stage) if task.stage else None,
+        error_code=task.error_code,
         result=task_result.result if task_result.ready() else None,
-        error=str(task_result.info) if task_result.failed() else None,
+        error=(
+            task.error_message
+            if task.status == "failed"
+            else (str(task_result.info) if task_result.failed() else None)
+        ),
     )
 
 

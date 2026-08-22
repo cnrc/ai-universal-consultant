@@ -9,7 +9,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from app.core.enums import ProcessingStatus
+from app.core.enums import ProcessingStatus, TaskStage
 
 
 class ProductBase(BaseModel):
@@ -152,5 +152,8 @@ class PriceImportStatus(BaseModel):
 
     task_id: str
     status: ProcessingStatus
+    progress: int = 0
+    stage: Optional[TaskStage] = None
+    error_code: Optional[str] = None
     result: Optional[dict] = None
     error: Optional[str] = None
