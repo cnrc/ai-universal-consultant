@@ -14,6 +14,7 @@ from app.models.phase2 import KnowledgeDocument, KnowledgeChunk
 from app.tasks.chunker import chunk_text
 from app.tasks.embeddings import create_embedding_adapter
 from app.tasks.extractor import get_extractor
+from app.tasks.tenant_limit import acquire_tenant_slot, release_tenant_slot
 from app.tasks.tracker import TaskTracker
 
 logger = logging.getLogger(__name__)
@@ -190,8 +191,13 @@ def index_knowledge_document(
     document_id: str,
     customer_id: str,
 ) -> str:
-    asyncio.run(_run_indexing(document_id, customer_id, task_id=self.request.id))
-    return f"Document {document_id} indexed successfully"
+    if not asyncio.run(acquire_tenant_slot(customer_id)):
+        raise self.retry(countdown=15, max_retries=40)
+    try:
+        asyncio.run(_run_indexing(document_id, customer_id, task_id=self.request.id))
+        return f"Document {document_id} indexed successfully"
+    finally:
+        asyncio.run(release_tenant_slot(customer_id))
 
 
 @shared_task(
@@ -207,7 +213,12 @@ def embed_document_chunk(
     customer_id: str,
     parent_task_id: Optional[str] = None,
 ) -> str:
-    asyncio.run(
-        _run_embedding(document_id, customer_id, parent_task_id or self.request.id)
-    )
-    return f"Document {document_id} embedded successfully"
+    if not asyncio.run(acquire_tenant_slot(customer_id)):
+        raise self.retry(countdown=15, max_retries=40)
+    try:
+        asyncio.run(
+            _run_embedding(document_id, customer_id, parent_task_id or self.request.id)
+        )
+        return f"Document {document_id} embedded successfully"
+    finally:
+        asyncio.run(release_tenant_slot(customer_id))

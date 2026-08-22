@@ -24,6 +24,7 @@ from app.repositories.pricing import (
     PriceItemRepository,
 )
 from app.tasks.celery_app import app
+from app.tasks.tenant_limit import acquire_tenant_slot, release_tenant_slot
 from app.tasks.tracker import TaskTracker
 
 logger = logging.getLogger(__name__)
@@ -329,4 +330,9 @@ def import_pricelist(self, customer_id: str, file_url: str) -> dict:
         finally:
             await self.close_db()
 
-    return asyncio.run(_import())
+    if not asyncio.run(acquire_tenant_slot(customer_id)):
+        raise self.retry(countdown=15, max_retries=40)
+    try:
+        return asyncio.run(_import())
+    finally:
+        asyncio.run(release_tenant_slot(customer_id))

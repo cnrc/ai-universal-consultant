@@ -184,6 +184,16 @@ class Settings(BaseSettings):
         description="Список модулей с задачами Celery для автоимпорта",
     )
 
+    TENANT_MAX_CONCURRENT_HEAVY_TASKS: int = Field(
+        default=1,
+        description="Макс. одновременно запущенных тяжёлых задач на tenant.",
+    )
+
+    TENANT_SLOT_TTL_SECONDS: int = Field(
+        default=1800,
+        description="TTL per-tenant слота в Redis",
+    )
+
     # Безопасность
 
     SECRET_KEY: str = Field(
