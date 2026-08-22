@@ -3,23 +3,54 @@
 ## Переменные окружения (Env Vars)
 Для этого следует инициализировать бэкенд bootstrap-приложение до пятого шага, чтобы все зависимости и конфигурации были корректно подгружены.
 
-Также необходимо дополнить файл ```.env``` следующей строкой: ``` REDIS_URL=redis://localhost:6379/0 ```
+Также необходимо дополнить файл `.env` следующей строкой: `REDIS_URL=redis://localhost:6379/0`
 
-## Запуск инфраструктуры и воркера
+## Запуск инфраструктуры и воркеров
 ### Запуск Redis
-Используйте Docker в корне проекта:
-``` docker-compose up -d redis ```
-### Запуск Celery Worker
-Запуск производится из корневой папки модуля ```apps/api:```
-- Windows 
-```python -m celery -A app.tasks.celery_app worker --loglevel=info -P solo```
+Используйте Docker Compose в корне проекта:
+```bash
+docker compose up -d redis
+```
 
-## Cоздание новой задачи (Task)
-- Создайте файл для задач в папке ```app/tasks/``` (например, ```indexer.py```).
+### Celery workers (Docker Compose)
+В продакшене и локальной разработке через Docker задачи выполняются двумя отдельными
+воркерами, которые слушают разные очереди. Это изолирует тяжёлые операции
+(индексация, эмбеддинги, импорт прайсов) от лёгких (уведомления, фоновые задачи по умолчанию).
 
-- Напишите задачу, используя декоратор``` @shared_task```
+| Воркер | Очереди (`-Q`) | Конкурентность (`-c`) | Назначение |
+| --- | --- | --- | --- |
+| `celery-worker-heavy` | `documents,embeddings,imports` | `2` | Индексация базы знаний, генерация эмбеддингов, импорт прайс-листов (тяжёлые CPU/IO задачи) |
+| `celery-worker-light` | `default,notifications` | `8` | Уведомления и прочие лёгкие фоновые задачи |
 
-- Зарегистрируйте файл в ```app/tasks/celery_app.py```, добавив путь к нему в список include.
+Запуск воркеров из корня проекта:
+```bash
+docker compose up -d celery-worker-heavy
+docker compose up -d celery-worker-light
+```
+
+> Дополнительно тяжёлые задачи ограничены на уровне tenant: одновременно может выполняться
+> не более `TENANT_MAX_CONCURRENT_HEAVY_TASKS` (по умолчанию `1`) тяжёлых задач одного клиента
+> (Redis-семафор в `app/tasks/tenant_limit.py`), даже при `-c 2` на воркере.
+
+Проверить, что воркеры поднялись и видят очереди:
+```bash
+docker compose exec celery-worker-heavy celery -A app.tasks.celery_app inspect ping
+docker compose exec celery-worker-light celery -A app.tasks.celery_app inspect ping
+```
+
+### Локальная разработка без Docker (одиночный воркер)
+Если Docker недоступен (например, Windows без WSL), можно поднять один воркер,
+обрабатывающий все очереди, из папки `apps/api`:
+```bash
+python -m celery -A app.tasks.celery_app worker --loglevel=info -P solo
+```
+
+## Создание новой задачи (Task)
+- Создайте файл для задач в папке `app/tasks/` (например, `indexer.py`).
+
+- Напишите задачу, используя декоратор `@shared_task`
+
+- Зарегистрируйте файл в `app/tasks/celery_app.py`, добавив путь к нему в список include.
 
 ## Когда использовать Celery vs Service Flow
 ### Celery (Background Task)
@@ -36,4 +67,3 @@
 - Примеры: Создание записи в БД, получение профиля, валидация полей
 - UX: Пользователь ждет завершения и получает результат сразу
 - Надежность: Средняя (если соединение оборвется, операция может не дойти до конца)
-
