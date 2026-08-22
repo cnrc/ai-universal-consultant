@@ -33,7 +33,9 @@ class BackgroundTask(Base):
     )
     type: Mapped[str] = mapped_column(String(32), nullable=False)
     customer_id: Mapped[UUID] = mapped_column(
-        ForeignKey("customer_account.id"), nullable=False, index=True
+        ForeignKey("customer_account.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
     )
     resource_id: Mapped[Optional[str]] = mapped_column(
         String(255), nullable=True, index=True

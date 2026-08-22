@@ -185,6 +185,8 @@ async def _run_embedding(
     max_retries=3,
     default_retry_delay=60,
     autoretry_for=(Exception,),
+    time_limit=900,
+    soft_time_limit=840,
 )
 def index_knowledge_document(
     self,
@@ -206,6 +208,8 @@ def index_knowledge_document(
     max_retries=3,
     default_retry_delay=60,
     autoretry_for=(Exception,),
+    time_limit=900,
+    soft_time_limit=840,
 )
 def embed_document_chunk(
     self,

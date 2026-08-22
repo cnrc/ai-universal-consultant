@@ -233,7 +233,13 @@ async def import_price_row(
         return {"status": "failed", "message": str(e)}
 
 
-@app.task(bind=True, base=DatabaseTask, name="app.tasks.prices.import_pricelist")
+@app.task(
+    bind=True,
+    base=DatabaseTask,
+    name="app.tasks.prices.import_pricelist",
+    time_limit=1200,
+    soft_time_limit=1140,
+)
 def import_pricelist(self, customer_id: str, file_url: str) -> dict:
     import asyncio
 

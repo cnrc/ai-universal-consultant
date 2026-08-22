@@ -521,18 +521,12 @@ class Settings(BaseSettings):
             "task_routes": {
                 "tasks.index_knowledge_document": {
                     "queue": "documents",
-                    "time_limit": 900,
-                    "soft_time_limit": 840,
                 },
                 "tasks.embed_document_chunk": {
                     "queue": "embeddings",
-                    "time_limit": 900,
-                    "soft_time_limit": 840,
                 },
                 "app.tasks.prices.import_pricelist": {
                     "queue": "imports",
-                    "time_limit": 1200,
-                    "soft_time_limit": 1140,
                 },
                 "send_escalation_notification": {"queue": "notifications"},
                 "send_order_notification": {"queue": "notifications"},
