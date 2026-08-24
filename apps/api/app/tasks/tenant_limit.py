@@ -53,9 +53,10 @@ async def acquire_tenant_slot(customer_id: str) -> bool:
         )
     except Exception:
         logger.warning(
-            "tenant slot acquire failed (redis down?) -> allow", exc_info=True
+            "tenant slot acquire failed (redis down?) -> deny (fail-closed)",
+            exc_info=True,
         )
-        return True
+        return False
 
 
 async def release_tenant_slot(customer_id: str) -> None:
