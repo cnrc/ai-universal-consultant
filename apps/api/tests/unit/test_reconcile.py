@@ -1,0 +1,142 @@
+"""Юнит-тесты реконсайлера зависших фоновых задач.
+
+Покрывают логику _reconcile / reconcile_stale_background_tasks без Postgres:
+- зависшая задача DOCUMENT_INDEXING помечается failed + документу ставится failed;
+- задачи других типов помечаются failed, но документ не трогается;
+- пустой результат не вызывает mark_failed;
+- порог "зависания" берётся из CELERY_TASK_STALE_TIMEOUT.
+"""
+
+from contextlib import ExitStack
+from datetime import datetime, timedelta, timezone
+from unittest.mock import AsyncMock, MagicMock, patch
+from uuid import UUID, uuid4
+
+from app.core.enums import TaskErrorCode, TaskType
+from app.tasks.reconcile import _reconcile, reconcile_stale_background_tasks
+
+
+def _make_stale(
+    task_id: str,
+    type_: str = TaskType.DOCUMENT_INDEXING.value,
+    resource_id=None,
+    stage="embed",
+):
+    t = MagicMock()
+    t.id = task_id
+    t.type = type_
+    t.resource_id = resource_id
+    t.stage = stage
+    return t
+
+
+def _make_session(doc=None):
+    session = AsyncMock()
+    session.get = AsyncMock(return_value=doc)
+    session.commit = AsyncMock()
+    session.__aenter__ = AsyncMock(return_value=session)
+    session.__aexit__ = AsyncMock(return_value=False)
+    return session
+
+
+def _patch(session, repo, timeout=3600):
+    stack = ExitStack()
+    stack.enter_context(patch("app.tasks.reconcile.SessionLocal", return_value=session))
+    stack.enter_context(patch("app.tasks.reconcile.AsyncTaskRepository", return_value=repo))
+    stack.enter_context(patch("app.core.config.settings.CELERY_TASK_STALE_TIMEOUT", timeout))
+    return stack
+
+
+async def test_stale_document_indexing_marked_failed_and_doc_updated():
+    doc = MagicMock()
+    doc.status = "processing"
+    session = _make_session(doc)
+    repo = MagicMock()
+    repo.find_stale_processing = AsyncMock(
+        return_value=[_make_stale("t1", resource_id=str(uuid4()))]
+    )
+    repo.mark_failed = AsyncMock()
+
+    with _patch(session, repo):
+        count = await _reconcile()
+
+    assert count == 1
+    repo.mark_failed.assert_awaited_once_with(
+        "t1",
+        TaskErrorCode.TASK_STUCK.value,
+        "Задача зависла в processing (timeout)",
+        "embed",
+    )
+    # документ должен быть переведён в failed (регрессия на doc.status == "failed")
+    assert doc.status == "failed"
+    session.commit.assert_awaited_once()
+
+
+async def test_non_indexing_stale_marked_failed_without_loading_doc():
+    session = _make_session(doc=None)
+    repo = MagicMock()
+    repo.find_stale_processing = AsyncMock(
+        return_value=[
+            _make_stale("t2", type_=TaskType.PRICE_IMPORT.value, resource_id="d2")
+        ]
+    )
+    repo.mark_failed = AsyncMock()
+
+    with _patch(session, repo):
+        count = await _reconcile()
+
+    assert count == 1
+    repo.mark_failed.assert_awaited_once()
+    # для не-DOCUMENT_INDEXING документ не загружается и не трогается
+    session.get.assert_not_awaited()
+
+
+async def test_no_stale_returns_zero():
+    session = _make_session()
+    repo = MagicMock()
+    repo.find_stale_processing = AsyncMock(return_value=[])
+    repo.mark_failed = AsyncMock()
+
+    with _patch(session, repo):
+        count = await _reconcile()
+
+    assert count == 0
+    repo.mark_failed.assert_not_awaited()
+    session.commit.assert_awaited_once()
+
+
+async def test_threshold_uses_stale_timeout_setting():
+    session = _make_session()
+    repo = MagicMock()
+    captured = {}
+
+    async def _capture(before):
+        captured["before"] = before
+        return []
+
+    repo.find_stale_processing = AsyncMock(side_effect=_capture)
+
+    with _patch(session, repo, timeout=600):
+        await _reconcile()
+
+    now = datetime.now(timezone.utc)
+    expected = now - timedelta(seconds=600)
+    assert expected - timedelta(seconds=2) <= captured["before"] <= expected + timedelta(seconds=2)
+
+
+def test_celery_task_entrypoint_runs_reconcile():
+    doc = MagicMock()
+    doc.status = "processing"
+    session = _make_session(doc)
+    repo = MagicMock()
+    repo.find_stale_processing = AsyncMock(
+        return_value=[_make_stale("t1", resource_id=str(uuid4()))]
+    )
+    repo.mark_failed = AsyncMock()
+
+    with _patch(session, repo):
+        result = reconcile_stale_background_tasks()
+
+    assert result == 1
+    repo.mark_failed.assert_awaited_once()
+    assert doc.status == "failed"
