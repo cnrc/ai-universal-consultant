@@ -37,8 +37,8 @@ export function useChats() {
 
   const dialogsQuery = useQuery({
     queryKey: [...CHATS_QUERY_KEY, currentTenantId],
-    queryFn: async () => {
-      const response = await chatsApi.getDialogs({ limit: 100 });
+    queryFn: async ({ signal }) => {
+      const response = await chatsApi.getDialogs({ limit: 100 }, signal);
 
       const agents = await agentsApi.getAll();
       const agentMap = new Map(
