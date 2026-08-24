@@ -217,7 +217,7 @@ export function usePricing(filters?: PricingFilters) {
 
   const whitelist = useQuery({
   queryKey: [...PRICING_QUERY_KEY, 'whitelist', currentTenantId],
-  queryFn: pricingApi.getWhitelist,
+  queryFn: ({ signal }) => pricingApi.getWhitelist(signal),
   enabled: !isAdmin || !!currentTenantId,
 });
 
