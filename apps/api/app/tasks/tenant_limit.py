@@ -1,5 +1,4 @@
 import logging
-from typing import Optional
 
 from redis.asyncio import Redis
 
@@ -7,14 +6,14 @@ from app.core.config import settings
 
 logger = logging.getLogger(__name__)
 
-_redis: Optional[Redis] = None
-
 
 def _redis_client() -> Redis:
-    global _redis
-    if _redis is None:
-        _redis = Redis.from_url(settings.CELERY_BROKER_URL, decode_responses=True)
-    return _redis
+    # Новый клиент на каждый вызов: redis.asyncio привязывает пул соединений к
+    # event loop в момент подключения. В prefork-воркере Celery каждый вызов идёт
+    # внутри своего asyncio.run() с отдельным loop, поэтому кэшировать клиент
+    # нельзя — иначе получаем "Future attached to a different loop" /
+    # "Event loop is closed".
+    return Redis.from_url(settings.CELERY_BROKER_URL, decode_responses=True)
 
 
 _ACQUIRE = """
@@ -41,16 +40,15 @@ def _key(customer_id: str) -> str:
 
 async def acquire_tenant_slot(customer_id: str) -> bool:
     try:
-        return bool(
-            await _redis_client().eval(
+        async with _redis_client() as client:
+            result = await client.eval(
                 _ACQUIRE,
                 1,
                 _key(customer_id),
                 settings.TENANT_MAX_CONCURRENT_HEAVY_TASKS,
                 settings.TENANT_SLOT_TTL_SECONDS,
             )
-            == 1
-        )
+            return bool(result == 1)
     except Exception:
         logger.warning(
             "tenant slot acquire failed (redis down?) -> deny (fail-closed)",
@@ -61,6 +59,7 @@ async def acquire_tenant_slot(customer_id: str) -> bool:
 
 async def release_tenant_slot(customer_id: str) -> None:
     try:
-        await _redis_client().eval(_RELEASE, 1, _key(customer_id))
+        async with _redis_client() as client:
+            await client.eval(_RELEASE, 1, _key(customer_id))
     except Exception:
         logger.warning("tenant slot release failed", exc_info=True)

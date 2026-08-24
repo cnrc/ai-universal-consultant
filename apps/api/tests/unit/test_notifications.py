@@ -15,7 +15,10 @@ from celery.exceptions import MaxRetriesExceededError
 
 from app.core.enums import TaskErrorCode, TaskStage, TaskType
 from app.services.orders import OrderService
-from app.tasks.notifications import _mark_notification_terminal_failure, send_order_notification
+from app.tasks.notifications import (
+    _mark_notification_terminal_failure,
+    send_order_notification,
+)
 
 CUSTOMER_ID = str(uuid4())
 
@@ -26,9 +29,9 @@ async def test_helper_marks_background_task_failed():
     session.__aenter__ = AsyncMock(return_value=session)
     session.__aexit__ = AsyncMock(return_value=False)
 
-    with patch("app.tasks.notifications.AsyncSessionLocal", return_value=session), patch(
-        "app.tasks.notifications.TaskTracker"
-    ) as tracker_cls:
+    with patch(
+        "app.tasks.notifications.AsyncSessionLocal", return_value=session
+    ), patch("app.tasks.notifications.TaskTracker") as tracker_cls:
         tracker = MagicMock()
         tracker.ensure_created = AsyncMock()
         tracker.fail = AsyncMock()
@@ -39,7 +42,11 @@ async def test_helper_marks_background_task_failed():
         )
 
     tracker_cls.assert_called_once_with(
-        session, "tid", TaskType.ORDER_NOTIFICATION, UUID(CUSTOMER_ID), resource_id="res"
+        session,
+        "tid",
+        TaskType.ORDER_NOTIFICATION,
+        UUID(CUSTOMER_ID),
+        resource_id="res",
     )
     tracker.ensure_created.assert_awaited_once()
     tracker.fail.assert_awaited_once_with(
@@ -55,9 +62,9 @@ def test_send_order_notification_happy_path_marks_completed():
     session.__aenter__ = AsyncMock(return_value=session)
     session.__aexit__ = AsyncMock(return_value=False)
 
-    with patch("app.tasks.notifications.AsyncSessionLocal", return_value=session), patch(
-        "app.tasks.notifications.TaskTracker"
-    ) as tracker_cls:
+    with patch(
+        "app.tasks.notifications.AsyncSessionLocal", return_value=session
+    ), patch("app.tasks.notifications.TaskTracker") as tracker_cls:
         tracker = MagicMock()
         tracker.ensure_created = AsyncMock()
         tracker.start = AsyncMock()
@@ -71,7 +78,10 @@ def test_send_order_notification_happy_path_marks_completed():
     tracker.complete.assert_awaited_once_with(TaskStage.SENDING)
 
 
-@patch("app.tasks.notifications._mark_notification_terminal_failure", new_callable=AsyncMock)
+@patch(
+    "app.tasks.notifications._mark_notification_terminal_failure",
+    new_callable=AsyncMock,
+)
 def test_send_order_notification_marks_failed_on_retry_exhaustion(mock_mark):
     import asyncio
 
@@ -89,10 +99,15 @@ def test_send_order_notification_marks_failed_on_retry_exhaustion(mock_mark):
         with pytest.raises(MaxRetriesExceededError):
             send_order_notification("oid", CUSTOMER_ID)
 
-    mock_mark.assert_awaited_once_with(None, CUSTOMER_ID, "oid", TaskType.ORDER_NOTIFICATION)
+    mock_mark.assert_awaited_once_with(
+        None, CUSTOMER_ID, "oid", TaskType.ORDER_NOTIFICATION
+    )
 
 
-@patch("app.tasks.notifications._mark_notification_terminal_failure", new_callable=AsyncMock)
+@patch(
+    "app.tasks.notifications._mark_notification_terminal_failure",
+    new_callable=AsyncMock,
+)
 def test_send_escalation_notification_marks_failed_on_retry_exhaustion(mock_mark):
     import asyncio
 
@@ -112,7 +127,9 @@ def test_send_escalation_notification_marks_failed_on_retry_exhaustion(mock_mark
 
             send_escalation_notification("esc-1", CUSTOMER_ID)
 
-    mock_mark.assert_awaited_once_with(None, CUSTOMER_ID, "esc-1", TaskType.NOTIFICATION_SEND)
+    mock_mark.assert_awaited_once_with(
+        None, CUSTOMER_ID, "esc-1", TaskType.NOTIFICATION_SEND
+    )
 
 
 async def test_schedule_order_notification_enqueues_and_records():
@@ -130,7 +147,10 @@ async def test_schedule_order_notification_enqueues_and_records():
         order_id=CUSTOMER_ID, customer_id=CUSTOMER_ID
     )
     record.assert_awaited_once_with(
-        "celery-task-id", TaskType.ORDER_NOTIFICATION, UUID(CUSTOMER_ID), resource_id=CUSTOMER_ID
+        "celery-task-id",
+        TaskType.ORDER_NOTIFICATION,
+        UUID(CUSTOMER_ID),
+        resource_id=CUSTOMER_ID,
     )
 
 

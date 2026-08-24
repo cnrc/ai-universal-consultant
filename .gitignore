@@ -45,3 +45,6 @@ htmlcov/
 # Docker
 .cache
 .ash_history
+
+# Celery
+celerybeat-schedule

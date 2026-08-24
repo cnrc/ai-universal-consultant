@@ -10,7 +10,7 @@
 from contextlib import ExitStack
 from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 from app.core.enums import TaskErrorCode, TaskType
 from app.tasks.reconcile import _reconcile, reconcile_stale_background_tasks
@@ -42,8 +42,12 @@ def _make_session(doc=None):
 def _patch(session, repo, timeout=3600):
     stack = ExitStack()
     stack.enter_context(patch("app.tasks.reconcile.SessionLocal", return_value=session))
-    stack.enter_context(patch("app.tasks.reconcile.AsyncTaskRepository", return_value=repo))
-    stack.enter_context(patch("app.core.config.settings.CELERY_TASK_STALE_TIMEOUT", timeout))
+    stack.enter_context(
+        patch("app.tasks.reconcile.AsyncTaskRepository", return_value=repo)
+    )
+    stack.enter_context(
+        patch("app.core.config.settings.CELERY_TASK_STALE_TIMEOUT", timeout)
+    )
     return stack
 
 
@@ -121,7 +125,11 @@ async def test_threshold_uses_stale_timeout_setting():
 
     now = datetime.now(timezone.utc)
     expected = now - timedelta(seconds=600)
-    assert expected - timedelta(seconds=2) <= captured["before"] <= expected + timedelta(seconds=2)
+    assert (
+        expected - timedelta(seconds=2)
+        <= captured["before"]
+        <= expected + timedelta(seconds=2)
+    )
 
 
 def test_celery_task_entrypoint_runs_reconcile():

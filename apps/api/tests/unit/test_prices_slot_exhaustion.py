@@ -15,7 +15,6 @@ from celery.exceptions import MaxRetriesExceededError
 from app.core.enums import TaskErrorCode, TaskStage, TaskType
 from app.tasks.prices import _mark_price_import_terminal_failure, import_pricelist
 
-
 CUSTOMER_ID = str(uuid4())
 FILE_URL = "https://example.com/prices.csv"
 

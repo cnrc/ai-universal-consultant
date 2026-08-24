@@ -11,7 +11,6 @@ from app.db.session import SessionLocal
 from app.models.phase2 import KnowledgeDocument
 from app.repositories.tasks import AsyncTaskRepository
 
-
 logger = logging.getLogger(__name__)
 
 

@@ -19,6 +19,9 @@ def _mock_redis(eval_return=None, eval_side_effect=None) -> MagicMock:
         redis.eval = AsyncMock(side_effect=eval_side_effect)
     else:
         redis.eval = AsyncMock(return_value=eval_return)
+    # поддержка `async with _redis_client() as client:`
+    redis.__aenter__.return_value = redis
+    redis.__aexit__.return_value = None
     return redis
 
 
