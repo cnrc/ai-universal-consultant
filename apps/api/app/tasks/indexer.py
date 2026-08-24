@@ -179,6 +179,31 @@ async def _run_embedding(
             raise
 
 
+async def _mark_parent_terminal_failure(
+    task_id: str,
+    customer_id: str,
+    document_id: str,
+    stage: TaskStage,
+    message: str,
+    code: TaskErrorCode = TaskErrorCode.UNEXPECTED_ERROR,
+) -> None:
+    cust_uuid = UUID(customer_id)
+    async with SessionLocal() as session:
+        doc = await session.get(KnowledgeDocument, UUID(document_id))
+        if doc is not None and doc.customer_id == customer_id:
+            doc.status = "failed"
+        tracker = TaskTracker(
+            session,
+            task_id,
+            TaskType.DOCUMENT_INDEXING,
+            cust_uuid,
+            resource_id=document_id,
+        )
+        await tracker.ensure_created()
+        await tracker.fail(code, message, stage)
+        await session.commit()
+
+
 @shared_task(
     bind=True,
     name="tasks.index_knowledge_document",
@@ -217,12 +242,22 @@ def embed_document_chunk(
     customer_id: str,
     parent_task_id: Optional[str] = None,
 ) -> str:
-    if not asyncio.run(acquire_tenant_slot(customer_id)):
-        raise self.retry(countdown=15, max_retries=40)
+    tid = parent_task_id or self.request.id
     try:
-        asyncio.run(
-            _run_embedding(document_id, customer_id, parent_task_id or self.request.id)
-        )
+        if not asyncio.run(acquire_tenant_slot(customer_id)):
+            raise self.retry(countdown=15, max_retries=40)
+        asyncio.run(_run_embedding(document_id, customer_id, tid))
         return f"Document {document_id} embedded successfully"
+    except self.MaxRetriesExceededError:
+        asyncio.run(
+            _mark_parent_terminal_failure(
+                tid,
+                customer_id,
+                document_id,
+                TaskStage.EMBED,
+                "Embedding не выполнен: превышен лимит повторов",
+            )
+        )
+        raise
     finally:
         asyncio.run(release_tenant_slot(customer_id))
