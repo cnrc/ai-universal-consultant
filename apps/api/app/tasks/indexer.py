@@ -190,7 +190,7 @@ async def _mark_parent_terminal_failure(
     cust_uuid = UUID(customer_id)
     async with SessionLocal() as session:
         doc = await session.get(KnowledgeDocument, UUID(document_id))
-        if doc is not None and doc.customer_id == customer_id:
+        if doc is not None and doc.customer_id == cust_uuid:
             doc.status = "failed"
         tracker = TaskTracker(
             session,
@@ -223,6 +223,22 @@ def index_knowledge_document(
     try:
         asyncio.run(_run_indexing(document_id, customer_id, task_id=self.request.id))
         return f"Document {document_id} indexed successfully"
+    except self.MaxRetriesExceededError:
+        try:
+            asyncio.run(
+                _mark_parent_terminal_failure(
+                    self.request.id,
+                    customer_id,
+                    document_id,
+                    TaskStage.EXTRACT,
+                    "Индексация не выполнена: превышен лимит повторов",
+                )
+            )
+        except Exception:
+            logger.exception(
+                "Не удалось пометить задачу %s как failed", self.request.id
+            )
+        raise
     finally:
         asyncio.run(release_tenant_slot(customer_id))
 
