@@ -13,6 +13,7 @@ class TaskType(StrEnum):
     PRICE_IMPORT = "price_import"
     DOCUMENT_INDEXING = "document_indexing"
     NOTIFICATION_SEND = "notification_send"
+    ORDER_NOTIFICATION = "order_notification"
 
 
 class TaskStage(StrEnum):
