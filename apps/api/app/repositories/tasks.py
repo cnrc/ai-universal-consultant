@@ -120,3 +120,10 @@ class AsyncTaskRepository:
         stmt = stmt.order_by(BackgroundTask.created_at.desc()).limit(limit)
         result = await self._session.execute(stmt)
         return list(result.scalars().all())
+
+    async def find_stale_processing(self, before: datetime) -> List[BackgroundTask]:
+        stmt = select(BackgroundTask).where(
+            BackgroundTask.status == "processing",
+            BackgroundTask.updated_at < before,
+        )
+        return list((await self._session.execute(stmt)).scalars().all())
