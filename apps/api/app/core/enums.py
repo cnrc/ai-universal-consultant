@@ -37,6 +37,7 @@ class TaskErrorCode(StrEnum):
     DOCUMENT_NOT_FOUND = "document_not_found"
     NOTIFICATION_SEND_FAILED = "notification_send_failed"
     UNEXPECTED_ERROR = "unexpected_error"
+    TASK_STUCK = "task_stuck"
 
 
 def to_processing_status(celery_state: str) -> ProcessingStatus:
