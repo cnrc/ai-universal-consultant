@@ -8,7 +8,7 @@ export function useOrganizations() {
 
   const organizationsQuery = useQuery({
     queryKey: ['organizations'],
-    queryFn: organizationsApi.getAll,
+    queryFn: ({ signal }) => organizationsApi.getAll(signal),
   });
 
   const agentsCountQuery = useQuery({
