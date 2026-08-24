@@ -38,6 +38,7 @@ class TaskErrorCode(StrEnum):
     NOTIFICATION_SEND_FAILED = "notification_send_failed"
     UNEXPECTED_ERROR = "unexpected_error"
     TASK_STUCK = "task_stuck"
+    TENANT_SLOT_UNAVAILABLE = "tenant_slot_unavailable"
 
 
 def to_processing_status(celery_state: str) -> ProcessingStatus:

@@ -233,6 +233,23 @@ async def import_price_row(
         return {"status": "failed", "message": str(e)}
 
 
+async def _mark_price_import_terminal_failure(
+    task_id: str, customer_id: str, resource_id: str
+) -> None:
+    cust_uuid = UUID(customer_id)
+    async with AsyncSessionLocal() as session:
+        tracker = TaskTracker(
+            session, task_id, TaskType.PRICE_IMPORT, cust_uuid, resource_id=resource_id
+        )
+        await tracker.ensure_created()
+        await tracker.fail(
+            TaskErrorCode.TENANT_SLOT_UNAVAILABLE,
+            "Превышено число попыток получить слот организации; импорт отменён",
+            TaskStage.DOWNLOAD,
+        )
+        await session.commit()
+
+
 @app.task(
     bind=True,
     base=DatabaseTask,
@@ -336,9 +353,19 @@ def import_pricelist(self, customer_id: str, file_url: str) -> dict:
         finally:
             await self.close_db()
 
-    if not asyncio.run(acquire_tenant_slot(customer_id)):
-        raise self.retry(countdown=15, max_retries=40)
     try:
+        if not asyncio.run(acquire_tenant_slot(customer_id)):
+            raise self.retry(countdown=15, max_retries=40)
         return asyncio.run(_import())
+    except self.MaxRetriesExceededError:
+        try:
+            asyncio.run(
+                _mark_price_import_terminal_failure(
+                    self.request.id, customer_id, file_url
+                )
+            )
+        except Exception:
+            logger.exception("Не удалось пометить import_pricelist как failed")
+        raise
     finally:
         asyncio.run(release_tenant_slot(customer_id))
