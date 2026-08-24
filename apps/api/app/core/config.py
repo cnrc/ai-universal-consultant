@@ -167,6 +167,11 @@ class Settings(BaseSettings):
         description="Отслеживание статуса started для задач",
     )
 
+    CELERY_TASK_STALE_TIMEOUT: int = Field(
+        default=3600,
+        description="Лимит времени для зависшей задачи",
+    )
+
     CELERY_WORKER_PREFETCH_MULTIPLIER: int = Field(
         default=1,
         description="Количество задач, которые воркер забирает за раз",
@@ -180,6 +185,7 @@ class Settings(BaseSettings):
             "app.tasks.analytics",
             "app.tasks.retry",
             "app.tasks.cleanup",
+            "app.tasks.reconcile",
         ],
         description="Список модулей с задачами Celery для автоимпорта",
     )
@@ -516,6 +522,10 @@ class Settings(BaseSettings):
                 "cleanup_telegram_processed_updates": {
                     "task": "tasks.cleanup_telegram_processed_updates",
                     "schedule": 86400,
+                },
+                "reconcile_stale_background_tasks": {
+                    "task": "tasks.reconcile_stale_background_tasks",
+                    "schedule": 300,
                 },
             },
             "task_routes": {
