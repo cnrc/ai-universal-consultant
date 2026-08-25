@@ -34,8 +34,8 @@ export const knowledgeApi = {
     });
   },
   
-  getDocuments: () => apiClient<KnowledgeDocument[]>('/knowledge/documents'),
-  getDocument: (id: string) => apiClient<KnowledgeDocument>(`/knowledge/documents/${id}`),
+  getDocuments: (signal?: AbortSignal) => apiClient<KnowledgeDocument[]>('/knowledge/documents', { signal }),
+  getDocument: (id: string, signal?: AbortSignal) => apiClient<KnowledgeDocument>(`/knowledge/documents/${id}`, { signal }),
   deleteDocument: (id: string) =>
     apiClient<void>(`/knowledge/documents/${id}`, {
       method: 'DELETE',

@@ -111,17 +111,17 @@ export type PriceSearchResult = {
 };
 
 export const pricingApi = {
-  getProducts: (params?: ProductListParams) => {
+  getProducts: (params?: ProductListParams, signal?: AbortSignal) => {
     const searchParams = new URLSearchParams();
     if (params?.skip) searchParams.append('skip', String(params.skip));
     if (params?.limit) searchParams.append('limit', String(params.limit));
     if (params?.category) searchParams.append('category', params.category);
     if (params?.search) searchParams.append('search', params.search);
     const query = searchParams.toString();
-    return apiClient<Product[]>(`/products${query ? `?${query}` : ''}`);
+    return apiClient<Product[]>(`/products${query ? `?${query}` : ''}`, { signal });
   },
 
-  getProduct: (id: string) => apiClient<Product>(`/products/${id}`),
+  getProduct: (id: string, signal?: AbortSignal) => apiClient<Product>(`/products/${id}`, { signal }),
 
   createProduct: (data: ProductCreate) =>
     apiClient<Product>('/products', {
@@ -140,17 +140,17 @@ export const pricingApi = {
       method: 'DELETE',
     }),
 
-  getServices: (params?: ServiceListParams) => {
+  getServices: (params?: ServiceListParams, signal?: AbortSignal) => {
     const searchParams = new URLSearchParams();
     if (params?.skip) searchParams.append('skip', String(params.skip));
     if (params?.limit) searchParams.append('limit', String(params.limit));
     if (params?.category) searchParams.append('category', params.category);
     if (params?.search) searchParams.append('search', params.search);
     const query = searchParams.toString();
-    return apiClient<Service[]>(`/services${query ? `?${query}` : ''}`);
+    return apiClient<Service[]>(`/services${query ? `?${query}` : ''}`, { signal });
   },
 
-  getService: (id: string) => apiClient<Service>(`/services/${id}`),
+  getService: (id: string, signal?: AbortSignal) => apiClient<Service>(`/services/${id}`, { signal }),
 
   createService: (data: ServiceCreate) =>
     apiClient<Service>('/services', {
@@ -169,15 +169,15 @@ export const pricingApi = {
       method: 'DELETE',
     }),
 
-  getPrices: (params?: PriceListParams) => {
+  getPrices: (params?: PriceListParams, signal?: AbortSignal) => {
     const searchParams = new URLSearchParams();
     if (params?.skip) searchParams.append('skip', String(params.skip));
     if (params?.limit) searchParams.append('limit', String(params.limit));
     const query = searchParams.toString();
-    return apiClient<PriceItem[]>(`/prices${query ? `?${query}` : ''}`);
+    return apiClient<PriceItem[]>(`/prices${query ? `?${query}` : ''}`, { signal });
   },
 
-  getPrice: (id: string) => apiClient<PriceItem>(`/prices/${id}`),
+  getPrice: (id: string, signal?: AbortSignal) => apiClient<PriceItem>(`/prices/${id}`, { signal }),
 
   createPrice: (data: PriceItemCreate) =>
     apiClient<PriceItem>('/prices', {
@@ -217,8 +217,8 @@ export const pricingApi = {
   searchPrice: (query: string) =>
     apiClient<PriceSearchResult>(`/prices/lookup/search?query=${encodeURIComponent(query)}`),
   
-  getWhitelist: () => {
-    return apiClient<string[]>('/prices/whitelist');
+  getWhitelist: (signal?: AbortSignal) => {
+    return apiClient<string[]>('/prices/whitelist', { signal });
   },
 
   addToWhitelist: (domain: string) => {
