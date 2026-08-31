@@ -2,6 +2,7 @@
 Celery задачи для импорта прайс-листа из Excel/CSV.
 """
 
+import asyncio
 import csv
 import io
 import logging
@@ -24,7 +25,7 @@ from app.repositories.pricing import (
     PriceItemRepository,
 )
 from app.tasks.celery_app import app
-from app.tasks.tenant_limit import acquire_tenant_slot, release_tenant_slot
+from app.tasks.tenant_limit import tenant_slot
 from app.tasks.tracker import TaskTracker
 
 logger = logging.getLogger(__name__)
@@ -258,7 +259,9 @@ async def _mark_price_import_terminal_failure(
     soft_time_limit=1140,
 )
 def import_pricelist(self, customer_id: str, file_url: str) -> dict:
-    import asyncio
+    async def _process():
+        async with tenant_slot(customer_id, self):
+            return await _import()
 
     async def _import():
         db = await self.get_db()
@@ -354,9 +357,7 @@ def import_pricelist(self, customer_id: str, file_url: str) -> dict:
             await self.close_db()
 
     try:
-        if not asyncio.run(acquire_tenant_slot(customer_id)):
-            raise self.retry(countdown=15, max_retries=40)
-        return asyncio.run(_import())
+        return asyncio.run(_process())
     except self.MaxRetriesExceededError:
         try:
             asyncio.run(
@@ -367,5 +368,3 @@ def import_pricelist(self, customer_id: str, file_url: str) -> dict:
         except Exception:
             logger.exception("Не удалось пометить import_pricelist как failed")
         raise
-    finally:
-        asyncio.run(release_tenant_slot(customer_id))

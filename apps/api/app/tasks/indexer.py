@@ -14,7 +14,7 @@ from app.models.phase2 import KnowledgeDocument, KnowledgeChunk
 from app.tasks.chunker import chunk_text
 from app.tasks.embeddings import create_embedding_adapter
 from app.tasks.extractor import get_extractor
-from app.tasks.tenant_limit import acquire_tenant_slot, release_tenant_slot
+from app.tasks.tenant_limit import tenant_slot
 from app.tasks.tracker import TaskTracker
 
 logger = logging.getLogger(__name__)
@@ -218,10 +218,14 @@ def index_knowledge_document(
     document_id: str,
     customer_id: str,
 ) -> str:
-    if not asyncio.run(acquire_tenant_slot(customer_id)):
-        raise self.retry(countdown=15, max_retries=40)
+    async def _process():
+        async with tenant_slot(customer_id, self):
+            return await _run_indexing(
+                document_id, customer_id, task_id=self.request.id,
+            )
+
     try:
-        asyncio.run(_run_indexing(document_id, customer_id, task_id=self.request.id))
+        asyncio.run(_process())
         return f"Document {document_id} indexed successfully"
     except self.MaxRetriesExceededError:
         try:
@@ -239,8 +243,6 @@ def index_knowledge_document(
                 "Не удалось пометить задачу %s как failed", self.request.id
             )
         raise
-    finally:
-        asyncio.run(release_tenant_slot(customer_id))
 
 
 @shared_task(
@@ -259,10 +261,13 @@ def embed_document_chunk(
     parent_task_id: Optional[str] = None,
 ) -> str:
     tid = parent_task_id or self.request.id
+
+    async def _process():
+        async with tenant_slot(customer_id, self):
+            return await _run_embedding(document_id, customer_id, tid)
+
     try:
-        if not asyncio.run(acquire_tenant_slot(customer_id)):
-            raise self.retry(countdown=15, max_retries=40)
-        asyncio.run(_run_embedding(document_id, customer_id, tid))
+        asyncio.run(_process())
         return f"Document {document_id} embedded successfully"
     except self.MaxRetriesExceededError:
         asyncio.run(
@@ -275,5 +280,3 @@ def embed_document_chunk(
             )
         )
         raise
-    finally:
-        asyncio.run(release_tenant_slot(customer_id))
