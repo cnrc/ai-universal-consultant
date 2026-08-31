@@ -47,7 +47,7 @@ export const keysApi = {
       body: JSON.stringify(data),
     }),
   
-  getAll: () => apiClient<ApiKey[]>('/widget-access/keys'),
+  getAll: (signal?: AbortSignal) => apiClient<ApiKey[]>('/widget-access/keys', { signal }),
   
   rotate: (id: string) =>
     apiClient<ApiKeyCreated>(`/widget-access/keys/${id}/rotate`, {
@@ -66,8 +66,8 @@ export const keysApi = {
       body: JSON.stringify(data),
     }),
   
-  getDomains: (keyId: string) =>
-    apiClient<Domain[]>(`/widget-access/domains/by-key/${keyId}`),
+  getDomains: (keyId: string, signal?: AbortSignal) =>
+    apiClient<Domain[]>(`/widget-access/domains/by-key/${keyId}`, { signal }),
   
   updateDomain: (id: string, data: UpdateDomainDto) =>
     apiClient<Domain>(`/widget-access/domains/${id}`, {
