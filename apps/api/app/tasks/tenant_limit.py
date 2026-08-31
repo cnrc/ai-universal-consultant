@@ -1,4 +1,6 @@
 import logging
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
 
 from redis.asyncio import Redis
 
@@ -63,3 +65,35 @@ async def release_tenant_slot(customer_id: str) -> None:
             await client.eval(_RELEASE, 1, _key(customer_id))
     except Exception:
         logger.warning("tenant slot release failed", exc_info=True)
+
+
+@asynccontextmanager
+async def tenant_slot(
+    customer_id: str,
+    task=None,
+    max_retries: int = 40,
+    countdown: int = 15,
+) -> AsyncGenerator[None, None]:
+    """Async context manager for tenant heavy-task slot ownership.
+
+    Guarantees:
+        - Slot is released only by the holder (acquired flag).
+        - A retry attempt does not release a slot it never acquired.
+        - An error before acquire results in no release.
+        - An error after acquire guarantees release (via finally).
+    """
+    acquired = False
+    try:
+        acquired = await acquire_tenant_slot(customer_id)
+        if not acquired:
+            if task is not None:
+                raise task.retry(countdown=countdown, max_retries=max_retries)
+            raise RuntimeError(
+                f"Tenant slot unavailable for {customer_id} "
+                "(no task instance to retry)"
+            )
+        yield
+    finally:
+        if acquired:
+            await release_tenant_slot(customer_id)
+            acquired = False
