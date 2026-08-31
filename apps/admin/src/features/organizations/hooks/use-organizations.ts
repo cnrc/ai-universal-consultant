@@ -13,7 +13,7 @@ export function useOrganizations() {
 
   const agentsCountQuery = useQuery({
     queryKey: ['organizations-agents-count'],
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       const organizations = organizationsQuery.data || [];
       const counts: Record<string, number> = {};
 
@@ -21,7 +21,8 @@ export function useOrganizations() {
         organizations.map(async (org) => {
           try {
             const agents = await apiClient<Agent[]>('/agents/', {
-              params: { customer_id: org.id }
+              params: { customer_id: org.id },
+              signal,
             });
             counts[org.id] = agents.length;
           } catch {
