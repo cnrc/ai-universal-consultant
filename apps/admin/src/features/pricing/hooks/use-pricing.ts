@@ -61,12 +61,12 @@ export function usePricing(filters?: PricingFilters) {
 
   const productsQuery = useQuery({
     queryKey: [...PRICING_QUERY_KEY, 'products', currentTenantId, search, category],
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       const params: { search?: string; category?: string } = {};
       if (search) params.search = search;
       if (category && category !== 'all') params.category = category;
       
-      const data = await pricingApi.getProducts(params);
+      const data = await pricingApi.getProducts(params, signal);
       const orgName = 'Организация';
       
       return data.map((item: ApiProduct) => ({
@@ -87,12 +87,12 @@ export function usePricing(filters?: PricingFilters) {
 
   const servicesQuery = useQuery({
     queryKey: [...PRICING_QUERY_KEY, 'services', currentTenantId, search, category],
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       const params: { search?: string; category?: string } = {};
       if (search) params.search = search;
       if (category && category !== 'all') params.category = category;
       
-      const data = await pricingApi.getServices(params);
+      const data = await pricingApi.getServices(params, signal);
       const orgName = 'Организация';
       
       return data.map((item: ApiService) => ({
@@ -112,8 +112,8 @@ export function usePricing(filters?: PricingFilters) {
 
   const pricesQuery = useQuery({
     queryKey: [...PRICING_QUERY_KEY, 'prices', currentTenantId],
-    queryFn: async () => {
-      const data = await pricingApi.getPrices();
+    queryFn: async ({ signal }) => {
+      const data = await pricingApi.getPrices(undefined, signal);
       const orgName = 'Организация';
       return data.map((item: ApiPriceItem) => ({
         id: item.id,
