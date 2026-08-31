@@ -38,10 +38,10 @@ export function useWidget() {
 
   const keysQuery = useQuery({
     queryKey: [...WIDGET_QUERY_KEY, 'keys', currentTenantId],
-    queryFn: async () => {
-      const keys = await keysApi.getAll();
+    queryFn: async ({ signal }) => {
+      const keys = await keysApi.getAll(signal);
       
-      const agents = await agentsApi.getAll();
+      const agents = await agentsApi.getAll(undefined, signal);
       const agentMap = new Map(
         agents.map((a) => [a.id, a.name])
       );
@@ -63,13 +63,13 @@ export function useWidget() {
 
   const domainsQuery = useQuery({
     queryKey: [...WIDGET_QUERY_KEY, 'domains', currentTenantId],
-    queryFn: async () => {
-      const keys = await keysApi.getAll();
+    queryFn: async ({ signal }) => {
+      const keys = await keysApi.getAll(signal);
       const allDomains: ApiKeyDomain[] = [];
       
       for (const key of keys) {
         try {
-          const domains = await keysApi.getDomains(key.id);
+          const domains = await keysApi.getDomains(key.id, signal);
           allDomains.push(...domains.map((d) => ({
             id: d.id,
             api_key_id: d.api_key_id,
