@@ -45,7 +45,6 @@ def downgrade() -> None:
 
     op.drop_constraint("ck_notification_log_status", "notification_log", type_="check")
     op.execute("UPDATE notification_log SET status='sent' WHERE status='completed'")
-    op.execute("UPDATE notification_log SET status='failed' WHERE status='error'")
 
     op.create_check_constraint(
         "ck_notification_log_status",
