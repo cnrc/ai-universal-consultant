@@ -5,6 +5,10 @@
  * в памяти вкладки браузера, чтобы можно было снять исходный профиль
  * (baseline) до оптимизаций и сравнивать после.
  *
+ * В production выключен по умолчанию: ни сбор данных, ни window.__perfMetrics
+ * не активируются, если явно не включено переменной окружения
+ * NEXT_PUBLIC_ENABLE_PERF_METRICS=true. В dev включён всегда.
+ *
  * Как посмотреть результаты:
  *   1. Открыть DevTools → Console
  *   2. Выполнить: __perfMetrics.printMetricsReport()
@@ -60,6 +64,15 @@ export interface RenderEntry {
 const MAX_ENTRIES = 500;
 const isDev = process.env.NODE_ENV !== 'production';
 
+/**
+ * Общий выключатель сбора метрик. В dev — всегда включён. В production —
+ * выключен по умолчанию (метрики раскрывают внутренние URL эндпоинтов и
+ * их тайминги через глобальный window всем, у кого открыт DevTools, и
+ * нет смысла держать это в памяти каждой сессии реального пользователя).
+ * Явно включить в production: NEXT_PUBLIC_ENABLE_PERF_METRICS=true.
+ */
+const metricsEnabled = isDev || process.env.NEXT_PUBLIC_ENABLE_PERF_METRICS === 'true';
+
 const apiTimings: ApiTimingEntry[] = [];
 const pageLoads: PageLoadEntry[] = [];
 const renders: RenderEntry[] = [];
@@ -72,6 +85,7 @@ function pushBounded<T>(arr: T[], entry: T) {
 }
 
 export function recordApiTiming(entry: ApiTimingEntry) {
+  if (!metricsEnabled) return;
   pushBounded(apiTimings, entry);
   if (isDev) {
     console.debug(
@@ -81,6 +95,7 @@ export function recordApiTiming(entry: ApiTimingEntry) {
 }
 
 export function recordPageLoad(entry: PageLoadEntry) {
+  if (!metricsEnabled) return;
   pushBounded(pageLoads, entry);
   if (isDev) {
     console.debug(
@@ -97,6 +112,7 @@ export function recordPageLoad(entry: PageLoadEntry) {
  * и есть кандидаты на лишние re-render, которые ТЗ просит найти.
  */
 export function recordRender(entry: RenderEntry) {
+  if (!metricsEnabled) return;
   pushBounded(renders, entry);
   if (isDev && entry.actualDurationMs > 16) {
     // Дольше одного кадра (16ms @ 60fps) — стоит присмотреться.
@@ -105,7 +121,9 @@ export function recordRender(entry: RenderEntry) {
     );
   }
 }
-/*
+
+/**
+ * Максимальная длительность среди API-запросов, завершившихся в указанном
  * окне времени (по Date.now()-меткам recordApiTiming). Используется, чтобы
  * прикинуть, сколько из времени загрузки страницы ушло на ожидание сети,
  * а не на React. Небольшой буфер (bufferMs) страхует от пограничных
@@ -295,7 +313,7 @@ declare global {
   }
 }
 
-if (typeof window !== 'undefined') {
+if (typeof window !== 'undefined' && metricsEnabled) {
   window.__perfMetrics = {
     getApiMetricsSummary,
     getPageMetricsSummary,
