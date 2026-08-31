@@ -58,12 +58,14 @@ def test_task_marks_failed_on_slot_retry_exhaustion(mock_tenant_slot, mock_mark)
     @asynccontextmanager
     async def _slot_unavailable(customer_id, task, **kwargs):
         raise MaxRetriesExceededError("forced")
-        yield  # unreachable, but needed for async generator protocol
+        yield  # type: ignore[unreachable]
 
     mock_tenant_slot.side_effect = _slot_unavailable
 
     with pytest.raises(MaxRetriesExceededError):
         import_pricelist(CUSTOMER_ID, FILE_URL)
 
-    mock_tenant_slot.assert_called_once_with(CUSTOMER_ID, mock_tenant_slot.call_args[0][1])
+    mock_tenant_slot.assert_called_once_with(
+        CUSTOMER_ID, mock_tenant_slot.call_args[0][1]
+    )
     mock_mark.assert_awaited_once_with(None, CUSTOMER_ID, FILE_URL)

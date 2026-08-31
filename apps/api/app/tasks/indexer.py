@@ -221,7 +221,9 @@ def index_knowledge_document(
     async def _process():
         async with tenant_slot(customer_id, self):
             return await _run_indexing(
-                document_id, customer_id, task_id=self.request.id,
+                document_id,
+                customer_id,
+                task_id=self.request.id,
             )
 
     try:
