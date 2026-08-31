@@ -149,12 +149,28 @@ export async function apiClient<T>(
   // переданной вызывающим кодом через options.signal. Оба источника
   // "гасят" один и тот же внутренний контроллер, чтобы fetch реально
   // прерывался в обоих случаях, а не просто переставал ждаться в JS.
-  const timeoutController = new AbortController();
-  const timeoutId = setTimeout(() => timeoutController.abort(), timeoutMs);
+  //
+  // Причину отмены фиксируем ЯВНО, в момент самого вызова abort() —
+  // а не постфактум чтением externalSignal.aborted в catch-блоке.
+  // Иначе возможна гонка: если timeout и внешняя отмена срабатывают
+  // почти одновременно, externalSignal может успеть стать aborted=true
+  // к моменту проверки, даже если реальной причиной ИМЕННО ЭТОЙ отмены
+  // был таймаут — и тогда таймаут ошибочно запишется как внешняя отмена.
+  let abortCause: 'timeout' | 'external' | null = null;
 
-  const onExternalAbort = () => timeoutController.abort();
+  const timeoutController = new AbortController();
+  const timeoutId = setTimeout(() => {
+    if (abortCause === null) abortCause = 'timeout';
+    timeoutController.abort();
+  }, timeoutMs);
+
+  const onExternalAbort = () => {
+    if (abortCause === null) abortCause = 'external';
+    timeoutController.abort();
+  };
   if (externalSignal) {
     if (externalSignal.aborted) {
+      abortCause = 'external';
       timeoutController.abort();
     } else {
       externalSignal.addEventListener('abort', onExternalAbort);
@@ -177,18 +193,23 @@ export async function apiClient<T>(
     clearTimeout(timeoutId);
     if (externalSignal) externalSignal.removeEventListener('abort', onExternalAbort);
 
-    const wasExternallyAborted = externalSignal?.aborted ?? false;
-
     if (err instanceof Error && err.name === 'AbortError') {
+      // На случай если fetch сам по себе бросил AbortError раньше, чем
+      // сработал любой из двух обработчиков выше (защитный дефолт —
+      // не должно происходить при нормальном потоке, но безопаснее
+      // считать неопознанную отмену таймаутом, а не внешней отменой,
+      // чтобы пользователь не терял сообщение об ошибке молча).
+      const cause = abortCause ?? 'timeout';
+
       recordApiTiming({
         endpoint,
         method,
         durationMs,
-        status: wasExternallyAborted ? 'aborted' : 'timeout',
+        status: cause === 'external' ? 'aborted' : 'timeout',
         ok: false,
         timestamp: Date.now(),
       });
-      throw wasExternallyAborted ? new ApiAbortError() : new ApiTimeoutError(endpoint, timeoutMs);
+      throw cause === 'external' ? new ApiAbortError() : new ApiTimeoutError(endpoint, timeoutMs);
     }
 
     recordApiTiming({
