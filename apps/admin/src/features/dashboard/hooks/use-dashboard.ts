@@ -66,12 +66,12 @@ interface Order {
 }
 
 const dashboardApi = {
-  getAgents: () => apiClient<Agent[]>('/agents'),
-  getDocuments: () => apiClient<Document[]>('/knowledge/documents'),
-  getPrices: () => apiClient<Price[]>('/prices'),
-  getKeys: () => apiClient<Key[]>('/widget-access/keys'),
-  getDialogs: () => apiClient<DialogListResponse>('/dialogs'),
-  getOrders: () => apiClient<Order[]>('/orders'),
+  getAgents: (signal?: AbortSignal) => apiClient<Agent[]>('/agents', { signal }),
+  getDocuments: (signal?: AbortSignal) => apiClient<Document[]>('/knowledge/documents', { signal }),
+  getPrices: (signal?: AbortSignal) => apiClient<Price[]>('/prices', { signal }),
+  getKeys: (signal?: AbortSignal) => apiClient<Key[]>('/widget-access/keys', { signal }),
+  getDialogs: (signal?: AbortSignal) => apiClient<DialogListResponse>('/dialogs', { signal }),
+  getOrders: (signal?: AbortSignal) => apiClient<Order[]>('/orders', { signal }),
 };
 
 export function useDashboard() {
@@ -80,37 +80,37 @@ export function useDashboard() {
 
   const agentsQuery = useQuery({
     queryKey: ['dashboard', 'agents', currentTenantId],
-    queryFn: dashboardApi.getAgents,
+    queryFn: ({ signal }) => dashboardApi.getAgents(signal),
     enabled: !isAdmin || !!currentTenantId,
   });
 
   const documentsQuery = useQuery({
     queryKey: ['dashboard', 'documents', currentTenantId],
-    queryFn: dashboardApi.getDocuments,
+    queryFn: ({ signal }) => dashboardApi.getDocuments(signal),
     enabled: !isAdmin || !!currentTenantId,
   });
 
   const pricesQuery = useQuery({
     queryKey: ['dashboard', 'prices', currentTenantId],
-    queryFn: dashboardApi.getPrices,
+    queryFn: ({ signal }) => dashboardApi.getPrices(signal),
     enabled: !isAdmin || !!currentTenantId,
   });
 
   const keysQuery = useQuery({
     queryKey: ['dashboard', 'keys', currentTenantId],
-    queryFn: dashboardApi.getKeys,
+    queryFn: ({ signal }) => dashboardApi.getKeys(signal),
     enabled: !isAdmin || !!currentTenantId,
   });
 
   const dialogsQuery = useQuery({
     queryKey: ['dashboard', 'dialogs', currentTenantId],
-    queryFn: dashboardApi.getDialogs,
+    queryFn: ({ signal }) => dashboardApi.getDialogs(signal),
     enabled: !isAdmin || !!currentTenantId,
   });
 
   const ordersQuery = useQuery({
     queryKey: ['dashboard', 'orders', currentTenantId],
-    queryFn: dashboardApi.getOrders,
+    queryFn: ({ signal }) => dashboardApi.getOrders(signal),
     enabled: !isAdmin || !!currentTenantId,
   });
 
