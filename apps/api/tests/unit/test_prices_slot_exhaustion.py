@@ -3,9 +3,10 @@
 Покрывают, что при исчерпании повторных попыток получить tenant-слот
 BackgroundTask переводится в failed (код tenant_slot_unavailable) вместо
 зависания в pending. Без Postgres/Redis — мокаются AsyncSessionLocal,
-TaskTracker и tenant_limit.
+TaskTracker и tenant_slot.
 """
 
+from contextlib import asynccontextmanager
 from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import UUID, uuid4
 
@@ -48,19 +49,21 @@ async def test_helper_marks_background_task_failed():
 
 
 @patch("app.tasks.prices._mark_price_import_terminal_failure", new_callable=AsyncMock)
-@patch("app.tasks.prices.release_tenant_slot", new_callable=AsyncMock)
-@patch("app.tasks.prices.acquire_tenant_slot")
-def test_task_marks_failed_on_slot_retry_exhaustion(
-    mock_acquire, mock_release, mock_mark
-):
-    # имитируем окончательный отказ слота (MaxRetriesExceededError)
-    mock_acquire.side_effect = MaxRetriesExceededError("forced")
+@patch("app.tasks.prices.tenant_slot")
+def test_task_marks_failed_on_slot_retry_exhaustion(mock_tenant_slot, mock_mark):
+    """tenant_slot context manager вызывает task.retry() при недоступности слота;
+    если retries исчерпаны — Celery бросает MaxRetriesExceededError,
+    который ловит import_pricelist и финализирует задачу как failed."""
+
+    @asynccontextmanager
+    async def _slot_unavailable(customer_id, task, **kwargs):
+        raise MaxRetriesExceededError("forced")
+        yield  # unreachable, but needed for async generator protocol
+
+    mock_tenant_slot.side_effect = _slot_unavailable
 
     with pytest.raises(MaxRetriesExceededError):
         import_pricelist(CUSTOMER_ID, FILE_URL)
 
-    # запись BackgroundTask помечена failed с понятными аргументами
-    # (первый аргумент — task_id из self.request.id, при прямом вызове None)
+    mock_tenant_slot.assert_called_once_with(CUSTOMER_ID, mock_tenant_slot.call_args[0][1])
     mock_mark.assert_awaited_once_with(None, CUSTOMER_ID, FILE_URL)
-    # слот всё равно освобождаем в finally
-    mock_release.assert_awaited_once_with(CUSTOMER_ID)
