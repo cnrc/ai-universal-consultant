@@ -93,20 +93,6 @@ async def _run_indexing(document_id: str, customer_id: str, task_id: str) -> Non
             )
         except Exception:
             await session.rollback()
-            try:
-                doc = await session.get(
-                    KnowledgeDocument, doc_uuid, populate_existing=True
-                )
-                if doc is not None:
-                    doc.status = "failed"
-                    await tracker.fail(
-                        TaskErrorCode.UNEXPECTED_ERROR,
-                        "Indexing failed",
-                        TaskStage.CHUNK,
-                    )
-                    await session.commit()
-            except Exception:
-                await session.rollback()
             raise
 
 
@@ -162,20 +148,6 @@ async def _run_embedding(
 
         except Exception:
             await session.rollback()
-            try:
-                doc = await session.get(
-                    KnowledgeDocument, doc_uuid, populate_existing=True
-                )
-                if doc is not None:
-                    doc.status = "failed"
-                    await tracker.fail(
-                        TaskErrorCode.UNEXPECTED_ERROR,
-                        "Embedding failed",
-                        TaskStage.EMBED,
-                    )
-                    await session.commit()
-            except Exception:
-                await session.rollback()
             raise
 
 
