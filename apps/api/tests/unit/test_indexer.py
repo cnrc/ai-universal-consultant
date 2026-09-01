@@ -388,9 +388,7 @@ class TestRetryBehavior:
         mock_get_storage.return_value = mock_storage
 
         with pytest.raises(Exception, match="transient S3 error"):
-            asyncio.run(
-                _run_indexing(document_id, customer_id, task_id="test-task-id")
-            )
+            asyncio.run(_run_indexing(document_id, customer_id, task_id="test-task-id"))
 
         assert doc.status == "processing"
         fail_session.rollback.assert_called_once()
@@ -400,9 +398,7 @@ class TestRetryBehavior:
         mock_get_extractor.return_value.extract.return_value = "ok"
         mock_chunk_text.return_value = ["c1"]
 
-        asyncio.run(
-            _run_indexing(document_id, customer_id, task_id="test-task-id")
-        )
+        asyncio.run(_run_indexing(document_id, customer_id, task_id="test-task-id"))
 
         assert doc.status == "processing"
         success_session.commit.assert_called_once()
