@@ -10,8 +10,8 @@ export interface UpdateOrganizationData {
 }
 
 export const settingsApi = {
-  getOrganization: (id: string) => 
-    apiClient<Organization>(`/customers/${id}`),
+  getOrganization: (id: string, signal?: AbortSignal) => 
+    apiClient<Organization>(`/customers/${id}`, { signal }),
   
   updateOrganization: (id: string, data: UpdateOrganizationData) =>
     apiClient<Organization>(`/customers/${id}`, {

@@ -12,8 +12,8 @@ export function useEscalations(statusFilter?: string) {
 
   const query = useQuery({
     queryKey: [...ESCALATIONS_QUERY_KEY, currentTenantId, statusFilter],
-    queryFn: async () => {
-      const data = await escalationsApi.getEscalations(statusFilter ? { status: statusFilter } : {});
+    queryFn: async ({ signal }) => {
+      const data = await escalationsApi.getEscalations(statusFilter ? { status: statusFilter } : {}, signal);
       return data.escalations;
     },
     enabled: !isAdmin || !!currentTenantId,

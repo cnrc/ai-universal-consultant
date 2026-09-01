@@ -22,10 +22,10 @@ export interface UpdateOrganizationDto {
 }
 
 export const organizationsApi = {
-  getAll: () => apiClient<Organization[]>('/customers/'),
-  getById: (id: string) => apiClient<Organization>(`/customers/${id}`),
-  getAgentsCount: (id: string) => 
-    apiClient<{ count: number }>(`/customers/${id}/agents-count`),
+  getAll: (signal?: AbortSignal) => apiClient<Organization[]>('/customers/', { signal }),
+  getById: (id: string, signal?: AbortSignal) => apiClient<Organization>(`/customers/${id}`, { signal }),
+  getAgentsCount: (id: string, signal?: AbortSignal) =>
+    apiClient<{ count: number }>(`/customers/${id}/agents-count`, { signal }),
   create: (data: CreateOrganizationDto) =>
     apiClient<Organization>('/customers/', {
       method: 'POST',
@@ -40,5 +40,5 @@ export const organizationsApi = {
     apiClient<void>(`/customers/${id}`, {
       method: 'DELETE',
     }),
-  getMyOrganization: () => apiClient<Organization>('/customers/me'),
+  getMyOrganization: (signal?: AbortSignal) => apiClient<Organization>('/customers/me', { signal }),
 };

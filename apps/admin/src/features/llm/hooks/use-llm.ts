@@ -5,7 +5,7 @@ export type LLMProvider = ApiLLMProvider;
 export function useSupportedProviderTypes() {
   const query = useQuery<SupportedProviderType[]>({
     queryKey: ['llm-supported-provider-types'],
-    queryFn: llmApi.getSupportedTypes,
+    queryFn: ({ signal }) => llmApi.getSupportedTypes(signal),
     staleTime: 10 * 60 * 1000,
   });
 
@@ -21,7 +21,7 @@ export function useLLM() {
 
   const query = useQuery<LLMProvider[]>({
     queryKey: ['llm-providers'],
-    queryFn: llmApi.getAll,
+    queryFn: ({ signal }) => llmApi.getAll(signal),
   });
 
   const createProvider = useMutation({

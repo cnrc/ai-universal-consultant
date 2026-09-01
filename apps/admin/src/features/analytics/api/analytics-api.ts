@@ -47,9 +47,9 @@ export interface AnalyticsFilters {
 }
 
 export const analyticsApi = {
-  getAgents: () => apiClient<Agent[]>('/agents/'),
-  getDialogs: (limit?: number) => 
-    apiClient<DialogListResponse>(`/dialogs/?limit=${limit || 500}`),
-  getPrices: () => apiClient<PriceItem[]>('/prices/'),
-  getDocuments: () => apiClient<KnowledgeDocument[]>('/knowledge/documents'),
+  getAgents: (signal?: AbortSignal) => apiClient<Agent[]>('/agents/', { signal }),
+  getDialogs: (limit?: number, signal?: AbortSignal) =>
+    apiClient<DialogListResponse>(`/dialogs/?limit=${limit || 500}`, { signal }),
+  getPrices: (signal?: AbortSignal) => apiClient<PriceItem[]>('/prices/', { signal }),
+  getDocuments: (signal?: AbortSignal) => apiClient<KnowledgeDocument[]>('/knowledge/documents', { signal }),
 };

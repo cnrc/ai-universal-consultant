@@ -79,7 +79,7 @@ export interface OrderUpdate {
 }
 
 export const ordersApi = {
-  getOrders: (params: GetOrdersParams = {}) => {
+  getOrders: (params: GetOrdersParams = {}, signal?: AbortSignal) => {
     const searchParams = new URLSearchParams();
     
     if (params.status) {
@@ -95,7 +95,7 @@ export const ordersApi = {
     const queryString = searchParams.toString();
     const endpoint = queryString ? `/orders/?${queryString}` : '/orders/';
     
-    return apiClient<OrderListResponse>(endpoint);
+    return apiClient<OrderListResponse>(endpoint, { signal });
   },
 
   getOrder: (id: string) => apiClient<PreliminaryOrder>(`/orders/${id}`),

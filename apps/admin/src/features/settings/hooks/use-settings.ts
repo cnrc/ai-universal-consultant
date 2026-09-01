@@ -38,9 +38,9 @@ export function useSettings() {
 
   const organizationQuery = useQuery({
     queryKey: [...SETTINGS_QUERY_KEY, 'organization', currentTenantId],
-    queryFn: () => {
+    queryFn: ({ signal }) => {
       if (currentTenantId) {
-        return settingsApi.getOrganization(currentTenantId);
+        return settingsApi.getOrganization(currentTenantId, signal);
       }
       return null;
     },
@@ -74,6 +74,7 @@ export function useSettings() {
 
   const orgData = organizationQuery.data;
   const isLoading = organizationQuery.isLoading;
+  const isError = organizationQuery.isError;
 
   const user: UserProfile = {
     id: authUser?.id || '',
@@ -112,6 +113,7 @@ export function useSettings() {
     organization,
     technical,
     isLoading,
+    isError,
     refetch: organizationQuery.refetch,
     updateOrganization,
     archiveOrganization,

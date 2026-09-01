@@ -1,16 +1,25 @@
 'use client';
 
 import { useState, useEffect } from 'react';
+import dynamic from 'next/dynamic';
 import { Search, Filter, X } from 'lucide-react';
 import { useChats, Chat } from './hooks/use-chats';
 import { ChatList } from './components/ChatList';
 import { ChatWindow } from './components/ChatWindow';
-import { ClientCardModal } from './components/ClientCardModal';
 import { OrdersTab } from '@/features/orders/components/OrdersTab';
-import { Button } from '@/shared/components/ui';
+import { Button, DataState } from '@/shared/components/ui';
+import { usePagePerformance } from '@/shared/hooks/use-page-performance';
+import { PagePerfProfiler } from '@/shared/components/ui/PagePerfProfiler';
+
+const ClientCardModal = dynamic(
+  () => import('./components/ClientCardModal').then((m) => m.ClientCardModal),
+  { ssr: false }
+);
 
 export function ChatsPage() {
-  const { chats, isLoading, getMessagesAsync } = useChats();
+  const { chats, isLoading, isError, refetch, getMessagesAsync } = useChats();
+
+  usePagePerformance('chats', isLoading);
   const [selectedChat, setSelectedChat] = useState<Chat | null>(null);
   const [selectedChatWithMessages, setSelectedChatWithMessages] = useState<Chat | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
@@ -62,17 +71,10 @@ export function ChatsPage() {
     setShowClientCard(true);
   };
 
-  if (isLoading) {
-    return (
-      <div className="flex items-center justify-center min-h-[60vh]">
-        <div className="animate-pulse text-muted-foreground">Загрузка...</div>
-      </div>
-    );
-  }
-
   const displayChat = selectedChatWithMessages || selectedChat;
 
   return (
+    <PagePerfProfiler id="chats">
     <div className="space-y-4 relative">
       <div>
         <h1 className="text-2xl font-bold">Чаты</h1>
@@ -110,11 +112,22 @@ export function ChatsPage() {
       <div className="border rounded-lg overflow-hidden bg-background h-150 flex relative">
         {/* Список чатов */}
         <div className="w-full sm:w-80 border-r shrink-0 overflow-y-auto z-0">
-          <ChatList
-            chats={filtered}
-            selectedId={selectedChat?.id || null}
-            onSelect={setSelectedChat}
-          />
+          {isLoading || isError ? (
+            <DataState
+              isLoading={isLoading}
+              isError={isError}
+              onRetry={refetch}
+              loadingLabel="Загружаем чаты…"
+              errorLabel="Не удалось загрузить список чатов"
+              minHeight="min-h-[300px]"
+            />
+          ) : (
+            <ChatList
+              chats={filtered}
+              selectedId={selectedChat?.id || null}
+              onSelect={setSelectedChat}
+            />
+          )}
         </div>
 
         {/* Чат */}
@@ -185,5 +198,6 @@ export function ChatsPage() {
         />
       )}
     </div>
+    </PagePerfProfiler>
   );
 }
