@@ -2,13 +2,17 @@
 
 import asyncio
 import logging
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from typing import Callable, TypeVar, Awaitable
 
 import httpx
 
+from app.core.config import settings
 from app.core.provider_errors import (
     ProviderBudgetExhaustedError,
     ProviderClientError,
+    ProviderNetworkError,
     ProviderRateLimitError,
     ProviderServerError,
     ProviderTimeoutError,
@@ -16,6 +20,26 @@ from app.core.provider_errors import (
 from app.core.request_context import TimeBudget
 
 logger = logging.getLogger(__name__)
+
+
+def _parse_retry_after(raw: str | None) -> float:
+    """Разобрать заголовок Retry-After."""
+    if not raw:
+        return 2.0
+
+    try:
+        return float(raw)
+    except (ValueError, OverflowError):
+        pass
+
+    try:
+        dt = parsedate_to_datetime(raw)
+        delta = (dt - datetime.now(timezone.utc)).total_seconds()
+        return max(0.0, delta)
+    except (ValueError, TypeError, OverflowError):
+        pass
+
+    return 2.0
 
 
 def classify_error(
@@ -29,7 +53,7 @@ def classify_error(
 
         if code == 429:
             raw = response.headers.get("Retry-After")
-            delay = float(raw) if raw else 2.0
+            delay = _parse_retry_after(raw)
             return True, min(delay, 10.0)
 
         if code == 408:
@@ -63,25 +87,29 @@ T = TypeVar("T")
 async def call_with_retry(
     *,
     provider: str,
-    func: Callable[[], Awaitable[T]],
+    func: Callable[[httpx.Timeout], Awaitable[T]],
     max_retries: int,
     backoff_base: float,
     budget: TimeBudget | None = None,
     timeout: httpx.Timeout,
 ) -> T:
-    """Вызывает func() с retry по типу ошибки и учётом бюджета."""
+    """Вызывает func(effective_timeout) с retry по типу ошибки и учётом бюджета."""
     last_exc: Exception | None = None
+    min_budget = settings.MIN_RETRY_BUDGET_SECONDS
 
     for attempt in range(max_retries + 1):
-        if budget is not None and attempt > 0:
-            min_needed = timeout.read or 10.0
-            if not budget.has_time_for(min_needed):
+        if budget is not None:
+            if budget.remaining() < min_budget:
                 raise ProviderBudgetExhaustedError(
                     provider=provider, elapsed=budget.elapsed
                 )
 
+        effective_timeout = (
+            budget.clamp_timeout(timeout) if budget is not None else timeout
+        )
+
         try:
-            return await func()
+            return await func(effective_timeout)
 
         except httpx.HTTPStatusError as exc:
             last_exc = exc
@@ -174,6 +202,10 @@ async def call_with_retry(
                 await asyncio.sleep(delay)
                 continue
 
-            raise ProviderTimeoutError(provider=provider, timeout=0) from exc
+            raise ProviderNetworkError(
+                provider=provider,
+                error_type=type(exc).__name__,
+                detail=str(exc),
+            ) from exc
 
     raise last_exc or RuntimeError(f"{provider}: unexpected retry exit")
