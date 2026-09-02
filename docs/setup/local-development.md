@@ -48,10 +48,11 @@ docker-compose exec redis redis-cli -a ${REDIS_PASSWORD} ping
 curl http://localhost:${MINIO_API_PORT}/minio/health/live
 ```
 
-## Проверка Celery worker
+## Проверка Celery workers
 
 ```bash
-docker-compose exec celery-worker celery -A app.tasks.celery_app inspect ping
+docker-compose exec celery-worker-heavy celery -A app.tasks.celery_app inspect ping
+docker-compose exec celery-worker-light celery -A app.tasks.celery_app inspect ping
 ```
 
 ## Запуск admin и widget через docker-compose

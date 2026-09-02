@@ -10,12 +10,19 @@ from app.api.dependencies import (
     get_db,
     require_manager_or_admin,
 )
+from app.core.enums import (
+    ProcessingStatus,
+    TaskStage,
+    TaskType,
+    to_processing_status,
+)
 from app.models.phase2 import User
 from app.repositories.pricing import (
     PriceItemRepository,
     ProductRepository,
     ServiceRepository,
 )
+from app.repositories.tasks import AsyncTaskRepository
 from app.schemas.pricing import (
     PriceImportRequest,
     PriceImportResponse,
@@ -30,6 +37,7 @@ from app.schemas.customer_account import (
 from app.services.customer_account import CustomerAccountService
 from app.services.pricing import PriceLookupService
 from app.tasks.prices import import_pricelist
+from app.tasks.tracker import record_task_enqueued
 
 router = APIRouter(prefix="/prices", tags=["prices"])
 
@@ -128,10 +136,16 @@ async def import_price_list(
     _: User = Depends(require_manager_or_admin),
 ) -> PriceImportResponse:
     task = import_pricelist.delay(str(customer_id), request.file_url)
+    await record_task_enqueued(
+        task.id,
+        TaskType.PRICE_IMPORT,
+        customer_id,
+        resource_id=request.file_url,
+    )
 
     return PriceImportResponse(
         task_id=task.id,
-        status="pending",
+        status=ProcessingStatus.PENDING,
     )
 
 
@@ -140,14 +154,34 @@ async def import_price_list(
     response_model=PriceImportStatus,
     summary="Проверить статус импорта",
 )
-async def get_import_status(task_id: str) -> PriceImportStatus:
+async def get_import_status(
+    task_id: str,
+    customer_id: UUID = Depends(get_effective_customer_id),
+    db: AsyncSession = Depends(get_db),
+) -> PriceImportStatus:
+    task = await AsyncTaskRepository(db).get(task_id)
     task_result = AsyncResult(task_id)
-
+    if task is None:
+        return PriceImportStatus(
+            task_id=task_id,
+            status=to_processing_status(task_result.status),
+            result=task_result.result if task_result.ready() else None,
+            error=str(task_result.info) if task_result.failed() else None,
+        )
+    if task.customer_id != customer_id:
+        raise HTTPException(status_code=404, detail="Task not found")
     return PriceImportStatus(
-        task_id=task_id,
-        status=task_result.status,
+        task_id=task.id,
+        status=ProcessingStatus(task.status),
+        progress=task.progress,
+        stage=TaskStage(task.stage) if task.stage else None,
+        error_code=task.error_code,
         result=task_result.result if task_result.ready() else None,
-        error=str(task_result.info) if task_result.failed() else None,
+        error=(
+            task.error_message
+            if task.status == "failed"
+            else (str(task_result.info) if task_result.failed() else None)
+        ),
     )
 
 

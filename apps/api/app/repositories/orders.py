@@ -283,7 +283,7 @@ class NotificationLogRepository(BaseTenantRepository[NotificationLog]):
         if log is None:
             return None
 
-        log.status = "sent"
+        log.status = "completed"
         log.sent_at = datetime.now(timezone.utc)
         await self._session.flush()
         return log

@@ -13,6 +13,7 @@ from app.api.dependencies import (
     get_effective_customer_id,
     require_manager_or_admin,
 )
+from app.core.enums import ProcessingStatus
 from app.services.knowledge.documents import KnowledgeService
 
 router = APIRouter(prefix="/knowledge/documents", tags=["Knowledge Base"])
@@ -26,7 +27,7 @@ class KnowledgeDocumentResponse(BaseModel):
     file_name: str = Field(...)
     file_path: str = Field(...)
     source_url: Optional[str] = Field(default=None)
-    status: str = Field(...)
+    status: ProcessingStatus = Field(...)
     created_at: datetime = Field(...)
     updated_at: datetime = Field(...)
 
@@ -36,7 +37,7 @@ class KnowledgeDocumentResponse(BaseModel):
     @classmethod
     def validate_status(cls, value: str) -> str:
         """Кастомная проверка допустимых статусов жизненного цикла документа."""
-        allowed_statuses = {"pending", "processing", "ready", "error"}
+        allowed_statuses = {"pending", "processing", "completed", "failed"}
         if value not in allowed_statuses:
             raise ValueError(f"Недопустимый статус документа: {value}")
         return value
@@ -44,7 +45,7 @@ class KnowledgeDocumentResponse(BaseModel):
     @computed_field
     def is_processed(self) -> bool:
         """Вычисляемое read-only поле для проверки готовности документа к RAG-поиску."""
-        return self.status == "ready"
+        return self.status == ProcessingStatus.COMPLETED
 
 
 @router.post(

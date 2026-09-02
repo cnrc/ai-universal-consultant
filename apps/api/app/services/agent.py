@@ -376,10 +376,11 @@ class AgentService:
         )
 
         escalation_id: Optional[UUID] = None
+        order_id: Optional[UUID] = None
 
         try:
             if response.intent == "order" and response.suggested_order_items:
-                await self._create_preliminary_order(
+                order_id = await self._create_preliminary_order(
                     dialog=dialog,
                     lead=lead,
                     agent_id=agent_id,
@@ -403,9 +404,14 @@ class AgentService:
             raise
 
         if escalation_id:
-            EscalationService(self._session, self._customer_id).schedule_notifications(
-                escalation_id
-            )
+            await EscalationService(
+                self._session, self._customer_id
+            ).schedule_notifications(escalation_id)
+
+        if order_id:
+            await OrderService(
+                self._session, self._customer_id
+            ).schedule_order_notification(order_id)
 
         return response
 
@@ -415,7 +421,7 @@ class AgentService:
         lead,
         agent_id: UUID,
         suggested_items: List[dict],
-    ) -> None:
+    ) -> Optional[UUID]:
         order_service = OrderService(self._session, self._customer_id)
 
         items = []
@@ -468,7 +474,10 @@ class AgentService:
                 total_amount=Decimal(0),
                 notes=f"Auto-created from dialog {dialog.id}",
             )
-            await order_service.create_preliminary_order(order_data)
+            order = await order_service.create_preliminary_order(order_data)
+            return order.id
+
+        return None
 
     async def _escalate_to_manager(
         self,

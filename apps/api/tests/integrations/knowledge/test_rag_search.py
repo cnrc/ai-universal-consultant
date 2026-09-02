@@ -27,7 +27,7 @@ async def _create_doc(session, customer_id: uuid.UUID, file_name: str) -> uuid.U
         customer_id=customer_id,
         file_name=file_name,
         file_path=f"/tmp/{file_name}",
-        status="ready",
+        status="completed",
     )
     session.add(doc)
     await session.flush()
@@ -163,12 +163,20 @@ class TestIndexingAndSearchFlow:
             indexer_module, "get_storage_client", return_value=mock_storage
         ):
             with patch.object(indexer_module, "SessionLocal", session_factory):
-                await indexer_module._run_indexing(str(doc_id), str(cid))
+                with patch.object(
+                    indexer_module.embed_document_chunk, "delay", return_value=None
+                ):
+                    await indexer_module._run_indexing(
+                        str(doc_id), str(cid), task_id="test-task-id"
+                    )
+                    await indexer_module._run_embedding(
+                        str(doc_id), str(cid), "test-task-id"
+                    )
 
         async with session_factory() as session:
             doc = await session.get(KnowledgeDocument, doc_id)
             assert doc is not None
-            assert doc.status == "ready"
+            assert doc.status == "completed"
 
         async with session_factory() as session:
             svc = RagService(session, cid)
@@ -216,8 +224,21 @@ class TestIndexingAndSearchFlow:
             indexer_module, "get_storage_client", return_value=mock_storage
         ):
             with patch.object(indexer_module, "SessionLocal", session_factory):
-                await indexer_module._run_indexing(str(doc_a_id), str(tenant_a))
-                await indexer_module._run_indexing(str(doc_b_id), str(tenant_b))
+                with patch.object(
+                    indexer_module.embed_document_chunk, "delay", return_value=None
+                ):
+                    await indexer_module._run_indexing(
+                        str(doc_a_id), str(tenant_a), task_id="test-task-a"
+                    )
+                    await indexer_module._run_indexing(
+                        str(doc_b_id), str(tenant_b), task_id="test-task-b"
+                    )
+                    await indexer_module._run_embedding(
+                        str(doc_a_id), str(tenant_a), "test-task-a"
+                    )
+                    await indexer_module._run_embedding(
+                        str(doc_b_id), str(tenant_b), "test-task-b"
+                    )
 
         async with session_factory() as session:
             svc_a = RagService(session, tenant_a)

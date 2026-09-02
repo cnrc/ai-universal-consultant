@@ -129,13 +129,40 @@ services:
       retries: 3
       start_period: 60s
 
-  celery-worker:
+  celery-worker-heavy:
     <<: *api-base
-    container_name: celery-worker
+    container_name: celery-worker-heavy
     entrypoint: []
-    command: celery -A app.tasks.celery_app worker --loglevel=info
+    command: |
+      sh -c '
+        celery -A app.tasks.celery_app worker \
+        -Q documents,embeddings,imports \
+        -c 2 --prefetch-multiplier 1 --max-tasks-per-child 50 -O fair --loglevel=info
+      '
     depends_on:
       - backend
+
+  celery-worker-light:
+    <<: *api-base
+    container_name: celery-worker-light
+    entrypoint: []
+    command: |
+      sh -c '
+        celery -A app.tasks.celery_app worker \
+          -Q default,notifications \
+          -c 8 --prefetch-multiplier 4 --max-tasks-per-child 500 --loglevel=info
+      '
+    depends_on:
+      - backend
+
+  celery-beat:
+    <<: *api-base
+    container_name: celery-beat
+    entrypoint: []
+    command: celery -A app.tasks.celery_app beat --loglevel=info
+    depends_on:
+      - redis 
+      - postgresql
 
   admin:
     <<: *frontend-base
