@@ -65,6 +65,18 @@ class ProviderClientError(ProviderError):
         )
 
 
+class ProviderNetworkError(ProviderError):
+    """Сетевая ошибка."""
+
+    def __init__(self, provider: str, error_type: str, detail: str = "") -> None:
+        super().__init__(
+            f"{provider}: сетевая ошибка ({error_type}) {detail}".rstrip(),
+            provider=provider,
+            is_retryable=True,
+        )
+        self.error_type = error_type
+
+
 class ProviderBudgetExhaustedError(ProviderError):
     """Бюджет времени исчерпан."""
 
