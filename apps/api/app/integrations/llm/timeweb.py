@@ -40,7 +40,7 @@ class TimewebLLMProvider(LLMProvider):
             pool=settings.LLM_TIMEOUT_POOL,
         )
 
-        async def _single_call() -> str:
+        async def _single_call(effective_timeout: httpx.Timeout) -> str:
             resp = await client.post(
                 url,
                 headers={
@@ -48,7 +48,7 @@ class TimewebLLMProvider(LLMProvider):
                     "Content-Type": "application/json",
                 },
                 json=payload,
-                timeout=timeout,
+                timeout=effective_timeout,
             )
             if resp.is_success:
                 data = resp.json()

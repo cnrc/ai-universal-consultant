@@ -37,7 +37,7 @@ async def embed_text(text: str, budget: TimeBudget | None = None) -> list[float]
         pool=settings.EMBEDDING_TIMEOUT_POOL,
     )
 
-    async def _single_call() -> list[float]:
+    async def _single_call(effective_timeout: httpx.Timeout) -> list[float]:
         resp = await client.post(
             url,
             headers={
@@ -45,7 +45,7 @@ async def embed_text(text: str, budget: TimeBudget | None = None) -> list[float]
                 "Content-Type": "application/json",
             },
             json={"model": model, "input": text},
-            timeout=timeout,
+            timeout=effective_timeout,
         )
         if resp.is_success:
             data = resp.json()
