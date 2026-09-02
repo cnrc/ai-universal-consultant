@@ -4,6 +4,8 @@ import time
 import uuid
 from contextvars import ContextVar
 
+import httpx
+
 import structlog
 
 _request_id_var: ContextVar[str] = ContextVar("request_id", default="")
@@ -46,3 +48,13 @@ class TimeBudget:
     def has_time_for(self, seconds: float) -> bool:
         """Хватит ли времени на операцию длительностью seconds."""
         return self.remaining() >= seconds
+
+    def clamp_timeout(self, timeout: httpx.Timeout) -> httpx.Timeout:
+        """Вернуть таймаут, ограниченный оставшимся бюджетом."""
+        rem = self.remaining()
+        return httpx.Timeout(
+            connect=min(timeout.connect or rem, rem),
+            read=min(timeout.read or rem, rem),
+            write=min(timeout.write or rem, rem),
+            pool=min(timeout.pool or rem, rem),
+        )
