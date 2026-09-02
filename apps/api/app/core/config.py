@@ -472,6 +472,11 @@ class Settings(BaseSettings):
         description="Сколько соединений держать открытыми между запросами",
     )
 
+    MIN_RETRY_BUDGET_SECONDS: float = Field(
+        default=2.0,
+        description="Минимальный остаток бюджета для запуска retry (секунды)",
+    )
+
     # RAG
 
     RAG_TOP_K: int = Field(
