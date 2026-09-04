@@ -42,6 +42,29 @@ class TaskErrorCode(StrEnum):
     TENANT_SLOT_UNAVAILABLE = "tenant_slot_unavailable"
 
 
+class DocumentStage(StrEnum):
+    UPLOADED = "uploaded"
+    PARSING = "parsing"
+    PARSED = "parsed"
+    CHUNKING = "chunking"
+    EMBEDDING = "embedding"
+    INDEXING = "indexing"
+    READY = "ready"
+    FAILED = "failed"
+
+
+class DocumentErrorCode(StrEnum):
+    DOWNLOAD_FAILED = "download_failed"
+    PARSE_ERROR = "parse_error"
+    CHUNK_ERROR = "chunk_error"
+    EMBEDDING_FAILED = "embedding_failed"
+    INDEX_ERROR = "index_error"
+    UNSUPPORTED_FORMAT = "unsupported_format"
+    FILE_TOO_LARGE = "file_too_large"
+    DOCUMENT_NOT_FOUND = "document_not_found"
+    UNEXPECTED_ERROR = "unexpected_error"
+
+
 def to_processing_status(celery_state: str) -> ProcessingStatus:
     return CELERY_STATE_TO_PROCESSING_STATUS.get(celery_state, ProcessingStatus.PENDING)
 
