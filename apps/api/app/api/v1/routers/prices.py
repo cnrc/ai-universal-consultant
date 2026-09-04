@@ -11,10 +11,10 @@ from app.api.dependencies import (
     require_manager_or_admin,
 )
 from app.core.enums import (
-    ProcessingStatus,
+    TaskStatus,
     TaskStage,
     TaskType,
-    to_processing_status,
+    to_task_status,
 )
 from app.models.phase2 import User
 from app.repositories.pricing import (
@@ -145,7 +145,7 @@ async def import_price_list(
 
     return PriceImportResponse(
         task_id=task.id,
-        status=ProcessingStatus.PENDING,
+        status=TaskStatus.PENDING,
     )
 
 
@@ -164,7 +164,7 @@ async def get_import_status(
     if task is None:
         return PriceImportStatus(
             task_id=task_id,
-            status=to_processing_status(task_result.status),
+            status=to_task_status(task_result.status),
             result=task_result.result if task_result.ready() else None,
             error=str(task_result.info) if task_result.failed() else None,
         )
@@ -172,7 +172,7 @@ async def get_import_status(
         raise HTTPException(status_code=404, detail="Task not found")
     return PriceImportStatus(
         task_id=task.id,
-        status=ProcessingStatus(task.status),
+        status=TaskStatus(task.status),
         progress=task.progress,
         stage=TaskStage(task.stage) if task.stage else None,
         error_code=task.error_code,

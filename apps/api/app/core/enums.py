@@ -66,19 +66,19 @@ class DocumentErrorCode(StrEnum):
     UNEXPECTED_ERROR = "unexpected_error"
 
 
-def to_processing_status(celery_state: str) -> ProcessingStatus:
-    return CELERY_STATE_TO_PROCESSING_STATUS.get(celery_state, ProcessingStatus.PENDING)
+def to_task_status(celery_state: str) -> TaskStatus:
+    return CELERY_STATE_TO_TASK_STATUS.get(celery_state, TaskStatus.PENDING)
 
 
-PROCESSING_STATUS_VALUES = tuple(ProcessingStatus.__members__.values())
+TASK_STATUS_VALUES = tuple(TaskStatus.__members__.values())
 
-CELERY_STATE_TO_PROCESSING_STATUS: dict[str, "ProcessingStatus"] = {
-    "PENDING": ProcessingStatus.PENDING,
-    "RECEIVED": ProcessingStatus.PENDING,
-    "STARTED": ProcessingStatus.PROCESSING,
-    "PROGRESS": ProcessingStatus.PROCESSING,
-    "RETRY": ProcessingStatus.PENDING,
-    "SUCCESS": ProcessingStatus.COMPLETED,
-    "FAILURE": ProcessingStatus.FAILED,
-    "REVOKED": ProcessingStatus.FAILED,
+CELERY_STATE_TO_TASK_STATUS: dict[str, "TaskStatus"] = {
+    "PENDING": TaskStatus.PENDING,
+    "RECEIVED": TaskStatus.PENDING,
+    "STARTED": TaskStatus.PROCESSING,
+    "PROGRESS": TaskStatus.PROCESSING,
+    "RETRY": TaskStatus.PENDING,
+    "SUCCESS": TaskStatus.COMPLETED,
+    "FAILURE": TaskStatus.FAILED,
+    "REVOKED": TaskStatus.FAILED,
 }

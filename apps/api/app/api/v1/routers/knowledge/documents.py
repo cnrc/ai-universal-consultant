@@ -13,7 +13,7 @@ from app.api.dependencies import (
     get_effective_customer_id,
     require_manager_or_admin,
 )
-from app.core.enums import ProcessingStatus
+from app.core.enums import TaskStatus
 from app.services.knowledge.documents import KnowledgeService
 
 router = APIRouter(prefix="/knowledge/documents", tags=["Knowledge Base"])
@@ -27,7 +27,7 @@ class KnowledgeDocumentResponse(BaseModel):
     file_name: str = Field(...)
     file_path: str = Field(...)
     source_url: Optional[str] = Field(default=None)
-    status: ProcessingStatus = Field(...)
+    status: TaskStatus = Field(...)
     created_at: datetime = Field(...)
     updated_at: datetime = Field(...)
 
@@ -45,7 +45,7 @@ class KnowledgeDocumentResponse(BaseModel):
     @computed_field
     def is_processed(self) -> bool:
         """Вычисляемое read-only поле для проверки готовности документа к RAG-поиску."""
-        return self.status == ProcessingStatus.COMPLETED
+        return self.status == TaskStatus.COMPLETED
 
 
 @router.post(
