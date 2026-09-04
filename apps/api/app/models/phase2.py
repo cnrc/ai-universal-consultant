@@ -250,13 +250,74 @@ class KnowledgeDocument(BaseModel):
     __tablename__ = "knowledge_document"
 
     customer_id: Mapped[UUID] = mapped_column(
-        ForeignKey("customer_account.id"), nullable=False, index=True
+        ForeignKey("customer_account.id"),
+        nullable=False,
+        index=True,
     )
-    file_name: Mapped[str] = mapped_column(String(255), nullable=False)
-    file_path: Mapped[str] = mapped_column(Text, nullable=False)
-    source_url: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    file_name: Mapped[str] = mapped_column(
+        String(255),
+        nullable=False,
+    )
+    file_path: Mapped[str] = mapped_column(
+        Text,
+        nullable=False,
+    )
+    source_url: Mapped[Optional[str]] = mapped_column(
+        Text,
+        nullable=True,
+    )
+
     status: Mapped[str] = mapped_column(
-        String(50), nullable=False, default="pending", server_default=text("'pending'")
+        String(50),
+        nullable=False,
+        default="uploaded",
+        server_default=text("'uploaded'"),
+    )
+    progress: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=0,
+        server_default=text("0"),
+    )
+
+    chunk_count: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=0,
+        server_default=text("0"),
+    )
+    embedded_chunk_count: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=0,
+        server_default=text("0"),
+    )
+
+    started_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    finished_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True),
+        nullabe=True,
+    )
+    parsed_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+
+    error_code: Mapped[Optional[str]] = mapped_column(
+        String(50),
+        nullable=True,
+    )
+    error_message: Mapped[Optional[str]] = mapped_column(
+        Text,
+        nullable=True,
+    )
+
+    parsed_artifact_path: Mapped[Optional[str]] = mapped_column(
+        Text,
+        nullable=True,
     )
 
     __table_args__ = (
@@ -270,8 +331,12 @@ class KnowledgeDocument(BaseModel):
             "customer_id", "id", name="uk_knowledge_document_customer_identity"
         ),
         CheckConstraint(
-            "status IN ('pending', 'processing', 'completed', 'failed')",
+            "status IN ('uploaded', 'parsing', 'parsed', 'chunking', 'embedding', 'indexing', 'ready', 'failed')",
             name="ck_knowledge_document_status",
+        ),
+        CheckConstraint(
+            "progress BETWEEN 0 AND 100",
+            name="ck_knowledge_document_progress",
         ),
     )
 
