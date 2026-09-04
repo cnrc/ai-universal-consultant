@@ -23,6 +23,7 @@ class TaskStage(StrEnum):
     EXTRACT = "extract"
     CHUNK = "chunk"
     EMBED = "embed"
+    INDEX = "index"
     SENDING = "sending"
 
 
