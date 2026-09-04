@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies import get_db, get_effective_customer_id
-from app.core.enums import ProcessingStatus, TaskStage, TaskType
+from app.core.enums import TaskStatus, TaskStage, TaskType
 from app.models.tasks import BackgroundTask
 from app.repositories.tasks import AsyncTaskRepository
 from app.schemas.tasks import TaskStatusResponse
@@ -20,7 +20,7 @@ def _to_response(task: BackgroundTask) -> TaskStatusResponse:
         customer_id=task.customer_id,
         resource_id=task.resource_id,
         stage=TaskStage(task.stage) if task.stage else None,
-        status=ProcessingStatus(task.status),
+        status=TaskStatus(task.status),
         progress=task.progress,
         error_code=task.error_code,
         error_message=task.error_message,
