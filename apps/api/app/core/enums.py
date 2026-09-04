@@ -1,7 +1,7 @@
 from enum import StrEnum
 
 
-class ProcessingStatus(StrEnum):
+class TaskStatus(StrEnum):
     PENDING = "pending"
     PROCESSING = "processing"
     COMPLETED = "completed"
@@ -43,7 +43,7 @@ class TaskErrorCode(StrEnum):
     TENANT_SLOT_UNAVAILABLE = "tenant_slot_unavailable"
 
 
-class DocumentStage(StrEnum):
+class DocumentStatus(StrEnum):
     UPLOADED = "uploaded"
     PARSING = "parsing"
     PARSED = "parsed"
