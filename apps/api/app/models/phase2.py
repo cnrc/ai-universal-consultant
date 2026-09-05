@@ -299,7 +299,7 @@ class KnowledgeDocument(BaseModel):
     )
     finished_at: Mapped[Optional[datetime]] = mapped_column(
         DateTime(timezone=True),
-        nullabe=True,
+        nullable=True,
     )
     parsed_at: Mapped[Optional[datetime]] = mapped_column(
         DateTime(timezone=True),

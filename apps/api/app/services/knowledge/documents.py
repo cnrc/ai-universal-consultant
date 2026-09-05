@@ -8,7 +8,7 @@ from fastapi.concurrency import run_in_threadpool
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.enums import TaskType
+from app.core.enums import DocumentStatus, TaskType
 from app.integrations.storage.exceptions import ObjectNotFoundError, StorageError
 from app.integrations.storage.paths import StorageCategory, build_object_key
 from app.models.phase2 import KnowledgeDocument
@@ -41,7 +41,7 @@ class KnowledgeService:
         if ext not in self.allowed_extensions:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Недопустимый формат файла. Разрешены: {', '.join(self.allowed_extensions)}",
+                detail=f"Unsupported format. Allowed: {', '.join(self.allowed_extensions)}",
             )
 
         file_data = bytearray()
@@ -50,18 +50,18 @@ class KnowledgeService:
             if len(file_data) > self.max_file_size:
                 raise HTTPException(
                     status_code=status.HTTP_413_CONTENT_TOO_LARGE,
-                    detail="Файл слишком большой. Максимальный размер: 10 МБ.",
+                    detail="File too large. Max: 10 MB.",
                 )
 
         if ext == ".pdf" and not file_data.startswith(b"%PDF"):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Файл поврежден или расширение .pdf не соответствует реальному содержимому.",
+                detail="File corrupted or .pdf extension doesn't match content.",
             )
         elif ext == ".docx" and not file_data.startswith(b"PK\x03\x04"):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Файл поврежден или расширение .docx не соответствует реальному содержимому.",
+                detail="File corrupted or .docx extension doesn't match content.",
             )
 
         dup_stmt = select(KnowledgeDocument).where(
@@ -72,7 +72,7 @@ class KnowledgeService:
         if dup_res.scalar_one_or_none():
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Файл с таким именем уже загружен в вашу базу знаний.",
+                detail="A file with this name already exists in your knowledge base.",
             )
 
         document_id = uuid4()
@@ -92,7 +92,7 @@ class KnowledgeService:
         except StorageError as exc:
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=f"Ошибка физического сохранения в MinIO: {exc}",
+                detail=f"S3 save error: {exc}",
             )
 
         doc = KnowledgeDocument(
@@ -100,7 +100,7 @@ class KnowledgeService:
             customer_id=customer_id,
             file_name=filename,
             file_path=object_key,
-            status="pending",
+            status=DocumentStatus.UPLOADED,
         )
         self.db.add(doc)
 
@@ -110,7 +110,8 @@ class KnowledgeService:
         except Exception as db_exc:
             await self.db.rollback()
             logger.error(
-                f"БД упала при сохранении метаданных документа. Запускаем compensating cleanup для S3: {db_exc}"
+                "DB commit failed for document metadata. Running S3 compensating cleanup: %s",
+                db_exc,
             )
             try:
                 await run_in_threadpool(
@@ -118,38 +119,38 @@ class KnowledgeService:
                 )
             except StorageError as s3_exc:
                 logger.critical(
-                    f"Критическая ошибка: не удалось удалить orphan-файл {object_key} из S3: {s3_exc}"
+                    "Failed to delete orphan S3 object %s: %s", object_key, s3_exc
                 )
 
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail="Внутренняя ошибка сервера при регистрации документа.",
+                detail="Internal error registering document.",
             )
 
         try:
-            await self._trigger_indexing(doc)
+            await self._trigger_pipeline(doc)
         except Exception:
             logger.exception(
-                "Не удалось отправить задачу индексации в Celery. "
-                "Документ %s сохранён со статусом 'pending', "
-                "индексация не запущена.",
+                "Failed to enqueue document pipeline. "
+                "Document %s saved with status 'uploaded', "
+                "pipeline not started.",
                 doc.id,
             )
 
         return doc
 
-    async def _trigger_indexing(self, doc: KnowledgeDocument) -> None:
-        from app.tasks.indexer import index_knowledge_document
+    async def _trigger_pipeline(self, doc: KnowledgeDocument) -> None:
+        from app.tasks.indexer import parse_document
 
         task = await run_in_threadpool(
-            index_knowledge_document.delay,
+            parse_document.delay,
             document_id=str(doc.id),
             customer_id=str(doc.customer_id),
         )
         await record_task_enqueued(
-            task.id,
-            TaskType.DOCUMENT_INDEXING,
-            doc.customer_id,
+            task_id=task.id,
+            type=TaskType.DOCUMENT_INDEXING,
+            customer_id=doc.customer_id,
             resource_id=str(doc.id),
         )
 
@@ -203,17 +204,41 @@ class KnowledgeService:
     async def delete_document(self, customer_id: UUID, document_id: UUID) -> None:
         doc = await self.get_document_by_id(customer_id, document_id)
 
+        processing_statuses = {
+            DocumentStatus.PARSING,
+            DocumentStatus.PARSED,
+            DocumentStatus.CHUNKING,
+            DocumentStatus.EMBEDDING,
+            DocumentStatus.INDEXING,
+        }
+        if doc.status in processing_statuses:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Cannot delete document while it is being processed (status: {doc.status}). "
+                "Retry or wait for completion first.",
+            )
+
+        if doc.parsed_artifact_path:
+            try:
+                await run_in_threadpool(
+                    self.storage_client.delete_object, key=doc.file_path
+                )
+            except StorageError as exc:
+                logger.error(
+                    "Failed to delete S3 object for document %s: %s", document_id, exc
+                )
+
         try:
             await run_in_threadpool(
                 self.storage_client.delete_object, key=doc.file_path
             )
         except StorageError as exc:
             logger.error(
-                f"Не удалось удалить объект из S3 для документа {document_id}: {exc}"
+                f"Failed to delete S3 object for document {document_id}: {exc}"
             )
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail="Не удалось удалить физический файл из хранилища. Запись в БД сохранена.",
+                detail="Failed to delete physical file. DB record preserved.",
             )
 
         await self.db.delete(doc)
