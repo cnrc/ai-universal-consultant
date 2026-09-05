@@ -159,7 +159,7 @@ services:
     <<: *api-base
     container_name: celery-beat
     entrypoint: []
-    command: celery -A app.tasks.celery_app beat --loglevel=info
+    command: celery -A app.tasks.celery_app beat --loglevel=info --schedule /tmp/celerybeat-schedule
     depends_on:
       - redis 
       - postgresql
