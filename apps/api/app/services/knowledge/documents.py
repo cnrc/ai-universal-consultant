@@ -12,9 +12,18 @@ from app.core.enums import DocumentStatus, TaskType
 from app.integrations.storage.exceptions import ObjectNotFoundError, StorageError
 from app.integrations.storage.paths import StorageCategory, build_object_key
 from app.models.phase2 import KnowledgeDocument
+from app.models.tasks import BackgroundTask
 from app.tasks.tracker import record_task_enqueued
 
 logger = logging.getLogger(__name__)
+
+PROCESSING_STATUSES = {
+    DocumentStatus.PARSING,
+    DocumentStatus.PARSED,
+    DocumentStatus.CHUNKING,
+    DocumentStatus.EMBEDDING,
+    DocumentStatus.INDEXING,
+}
 
 
 class KnowledgeService:
@@ -204,28 +213,20 @@ class KnowledgeService:
     async def delete_document(self, customer_id: UUID, document_id: UUID) -> None:
         doc = await self.get_document_by_id(customer_id, document_id)
 
-        processing_statuses = {
-            DocumentStatus.PARSING,
-            DocumentStatus.PARSED,
-            DocumentStatus.CHUNKING,
-            DocumentStatus.EMBEDDING,
-            DocumentStatus.INDEXING,
-        }
-        if doc.status in processing_statuses:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail=f"Cannot delete document while it is being processed (status: {doc.status}). "
-                "Retry or wait for completion first.",
-            )
+        if doc.status in PROCESSING_STATUSES:
+            await self._cancel_inflight_tasks(doc)
 
         if doc.parsed_artifact_path:
             try:
                 await run_in_threadpool(
-                    self.storage_client.delete_object, key=doc.file_path
+                    self.storage_client.delete_object, key=doc.parsed_artifact_path
                 )
             except StorageError as exc:
                 logger.error(
-                    "Failed to delete S3 object for document %s: %s", document_id, exc
+                    "Failed to delete parsed artifact %s for document %s: %s",
+                    doc.parsed_artifact_path,
+                    document_id,
+                    exc,
                 )
 
         try:
@@ -243,3 +244,44 @@ class KnowledgeService:
 
         await self.db.delete(doc)
         await self.db.commit()
+
+    async def _cancel_inflight_tasks(self, doc: KnowledgeDocument) -> None:
+        """Revoke Celery tasks and mark BackgroundTask records as cancelled."""
+        stmt = select(BackgroundTask).where(
+            BackgroundTask.customer_id == doc.customer_id,
+            BackgroundTask.resource_id == str(doc.id),
+            BackgroundTask.type == TaskType.DOCUMENT_INDEXING.value,
+            BackgroundTask.status.in_(["pending", "processing"]),
+        )
+        result = await self.db.execute(stmt)
+        tasks = result.scalars().all()
+
+        if not tasks:
+            return
+
+        try:
+            from celery import current_app as celery_app
+
+            for task in tasks:
+                celery_app.control.revoke(task.id, terminate=True)
+        except Exception:
+            logger.warning(
+                "Failed to revoke Celery tasks for document %s", doc.id, exc_info=True
+            )
+
+        from app.tasks.tenant_limit import release_tenant_slot
+
+        for task in tasks:
+            task.status = "cancelled"
+            task.finished_at = task.started_at  # preserve timing
+            try:
+                await run_in_threadpool(
+                    release_tenant_slot, customer_id=str(doc.customer_id)
+                )
+            except Exception:
+                logger.warning(
+                    "Failed to release tenant slot for document %s", doc.id,
+                    exc_info=True,
+                )
+
+        await self.db.flush()
