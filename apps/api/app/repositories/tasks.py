@@ -121,6 +121,18 @@ class AsyncTaskRepository:
         result = await self._session.execute(stmt)
         return list(result.scalars().all())
 
+    async def mark_cancelled(self, task_id: str, stage: Optional[str] = None) -> None:
+        values = {
+            "status": "cancelled",
+            "finished_at": datetime.now(timezone.utc),
+        }
+        if stage is not None:
+            values["stage"] = stage
+        await self._session.execute(
+            update(BackgroundTask).where(BackgroundTask.id == task_id).values(**values)
+        )
+        await self._session.flush()
+
     async def find_stale_processing(self, before: datetime) -> List[BackgroundTask]:
         stmt = select(BackgroundTask).where(
             BackgroundTask.status == "processing",

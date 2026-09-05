@@ -41,6 +41,9 @@ class TaskTracker:
     ) -> None:
         await self._repo.mark_failed(self._task_id, code.value, message, _stage(stage))
 
+    async def cancelled(self, stage: Optional[TaskStage] = None) -> None:
+        await self._repo.mark_cancelled(self._task_id, _stage(stage))
+
     async def ensure_created(self) -> None:
         if await self._repo.get(self._task_id) is None:
             await self._repo.create(

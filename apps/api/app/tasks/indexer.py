@@ -27,6 +27,26 @@ from app.tasks.tracker import TaskTracker
 
 logger = logging.getLogger(__name__)
 
+PROCESSING_STATUSES = {
+    DocumentStatus.PARSING,
+    DocumentStatus.PARSED,
+    DocumentStatus.CHUNKING,
+    DocumentStatus.EMBEDDING,
+    DocumentStatus.INDEXING,
+}
+
+
+async def _is_document_cancellable(
+    session, doc_uuid: UUID, cust_uuid: UUID, expected_statuses: tuple
+) -> bool:
+    """Re-fetch document and return True if it was deleted or left the expected pipeline."""
+    doc = await session.get(KnowledgeDocument, doc_uuid)
+    if doc is None or doc.customer_id != cust_uuid:
+        return True
+    if doc.status not in expected_statuses:
+        return True
+    return False
+
 
 async def _mark_parent_terminal_failure(
     task_id: str,
@@ -378,6 +398,14 @@ async def _run_embedding(
                 return
 
             adapter = create_embedding_adapter()
+            if await _is_document_cancellable(
+                session, doc_uuid, cust_uuid, (DocumentStatus.EMBEDDING,)
+            ):
+                logger.info(
+                    "Document %s cancelled or deleted before embedding, aborting",
+                    document_id,
+                )
+                return
             embeddings = await adapter.embed([c.content for c in chunks])
 
             for i, (chunk, vector) in enumerate(zip(chunks, embeddings)):
