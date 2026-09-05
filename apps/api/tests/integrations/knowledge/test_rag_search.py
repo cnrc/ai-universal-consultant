@@ -164,7 +164,7 @@ class TestIndexingAndSearchFlow:
         ):
             with patch.object(indexer_module, "SessionLocal", session_factory):
                 with patch.object(
-                    indexer_module.embed_document_chunk, "delay", return_value=None
+                    indexer_module.embed_document, "delay", return_value=None
                 ):
                     await indexer_module._run_indexing(
                         str(doc_id), str(cid), task_id="test-task-id"
@@ -225,7 +225,7 @@ class TestIndexingAndSearchFlow:
         ):
             with patch.object(indexer_module, "SessionLocal", session_factory):
                 with patch.object(
-                    indexer_module.embed_document_chunk, "delay", return_value=None
+                    indexer_module.embed_document, "delay", return_value=None
                 ):
                     await indexer_module._run_indexing(
                         str(doc_a_id), str(tenant_a), task_id="test-task-a"

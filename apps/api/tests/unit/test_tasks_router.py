@@ -11,7 +11,7 @@ import pytest
 from fastapi import HTTPException
 
 from app.api.v1.routers.tasks import get_task_status, list_tasks
-from app.core.enums import ProcessingStatus, TaskStage, TaskType
+from app.core.enums import TaskStatus, TaskStage, TaskType
 
 CUSTOMER = uuid4()
 
@@ -57,7 +57,7 @@ class TestGetTaskStatus:
         resp = await get_task_status("t1", customer_id=CUSTOMER, db=MagicMock())
 
         assert resp.task_id == "t1"
-        assert resp.status == ProcessingStatus.COMPLETED
+        assert resp.status == TaskStatus.COMPLETED
         assert resp.progress == 100
         assert resp.stage == TaskStage.EMBED
         assert resp.type == TaskType.DOCUMENT_INDEXING
@@ -91,7 +91,7 @@ class TestListTasks:
 
         assert len(resp) == 2
         assert resp[0].task_id == "t1"
-        assert resp[1].status == ProcessingStatus.FAILED
+        assert resp[1].status == TaskStatus.FAILED
         assert resp[1].stage == TaskStage.PARSE
         repo.list_by_customer.assert_called_once_with(
             CUSTOMER, type=TaskType.DOCUMENT_INDEXING, status="completed", limit=10

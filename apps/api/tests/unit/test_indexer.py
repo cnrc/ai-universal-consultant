@@ -8,8 +8,8 @@ from app.models.phase2 import KnowledgeDocument, KnowledgeChunk
 from app.tasks.indexer import (
     _run_embedding,
     _run_indexing,
-    embed_document_chunk,
-    index_knowledge_document,
+    embed_document,
+    index_document,
 )
 
 
@@ -56,7 +56,7 @@ class TestIndexerStatusHandling:
     @patch("app.tasks.indexer.get_storage_client")
     @patch("app.tasks.indexer.get_extractor")
     @patch("app.tasks.indexer.chunk_text")
-    @patch("app.tasks.indexer.embed_document_chunk")
+    @patch("app.tasks.indexer.embed_document")
     def test_success_sets_status_processing_and_triggers_embedding(
         self,
         mock_embed_task,
@@ -151,7 +151,7 @@ class TestIndexerStatusHandling:
     @patch("app.tasks.indexer.get_storage_client")
     @patch("app.tasks.indexer.get_extractor")
     @patch("app.tasks.indexer.chunk_text")
-    @patch("app.tasks.indexer.embed_document_chunk")
+    @patch("app.tasks.indexer.embed_document")
     def test_existing_chunks_are_deleted_on_reindex(
         self,
         mock_embed_task,
@@ -214,7 +214,7 @@ class TestIndexerStatusHandling:
         mock_tenant_slot.side_effect = _noop
         mock_run_indexing.return_value = None
 
-        result = index_knowledge_document(document_id, customer_id)
+        result = index_document(document_id, customer_id)
 
         mock_run_indexing.assert_called_once_with(document_id, customer_id, task_id=ANY)
         assert f"Document {document_id} indexed successfully" in result
@@ -348,7 +348,7 @@ class TestEmbeddingTask:
         mock_tenant_slot.side_effect = _noop
         mock_run_embedding.return_value = None
 
-        result = embed_document_chunk(document_id, customer_id)
+        result = embed_document(document_id, customer_id)
 
         mock_run_embedding.assert_called_once_with(document_id, customer_id, ANY)
         assert f"Document {document_id} embedded successfully" in result
@@ -363,7 +363,7 @@ class TestRetryBehavior:
     @patch("app.tasks.indexer.get_storage_client")
     @patch("app.tasks.indexer.get_extractor")
     @patch("app.tasks.indexer.chunk_text")
-    @patch("app.tasks.indexer.embed_document_chunk")
+    @patch("app.tasks.indexer.embed_document")
     def test_indexing_retry_then_success_never_fails(
         self,
         mock_embed_task,
@@ -467,7 +467,7 @@ class TestRetryBehavior:
         mock_tenant_slot.side_effect = _always_fail_slot
 
         with pytest.raises(MaxRetriesExceededError):
-            index_knowledge_document.__wrapped__(document_id, customer_id)
+            index_document.__wrapped__(document_id, customer_id)
 
         mock_terminal_failure.assert_awaited_once()
 

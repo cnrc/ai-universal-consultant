@@ -7,6 +7,7 @@ from unittest.mock import MagicMock, patch
 import io
 
 from app.api import dependencies as api_dependencies
+from app.core.enums import DocumentStatus
 from app.core.security import hash_password, create_access_token
 from app.integrations.storage.exceptions import ObjectNotFoundError, StorageError
 from app.models.phase2 import User, KnowledgeDocument
@@ -444,3 +445,155 @@ class TestKnowledgeBaseFlow:
         assert response.status_code == status.HTTP_400_BAD_REQUEST
         assert "не соответствует реальному содержимому" in response.json()["detail"]
         mock_put.assert_not_called()
+
+
+class TestDocumentDeletion:
+    """Tests for document deletion including during processing."""
+
+    @patch("sqlalchemy.ext.asyncio.AsyncSession.execute")
+    @patch("sqlalchemy.ext.asyncio.AsyncSession.delete")
+    @patch("app.integrations.storage.s3_client.Boto3S3StorageClient.delete_object")
+    def test_delete_ready_document_success(
+        self,
+        mock_delete_object,
+        mock_db_delete,
+        mock_execute,
+        client: TestClient,
+        tenant_a_headers: dict,
+    ):
+        doc = MagicMock(spec=KnowledgeDocument)
+        doc.id = TEST_DOC_ID
+        doc.customer_id = TENANT_A_CUSTOMER_ID
+        doc.status = DocumentStatus.READY
+        doc.file_path = TEST_FILE_PATH
+        doc.parsed_artifact_path = None
+
+        mock_user_res = MagicMock()
+        mock_user_res.scalars.return_value.first.return_value = MOCK_USER_TENANT_A
+        mock_doc_res = MagicMock()
+        mock_doc_res.scalar_one_or_none.return_value = doc
+        mock_execute.side_effect = [mock_user_res, mock_doc_res]
+
+        response = client.delete(
+            f"/api/v1/knowledge/documents/{TEST_DOC_ID}",
+            headers=tenant_a_headers,
+        )
+        assert response.status_code == status.HTTP_204_NO_CONTENT
+        mock_delete_object.assert_called_once_with(key=TEST_FILE_PATH)
+        mock_db_delete.assert_called_once_with(doc)
+
+    @patch("sqlalchemy.ext.asyncio.AsyncSession.execute")
+    @patch("sqlalchemy.ext.asyncio.AsyncSession.delete")
+    @patch("app.integrations.storage.s3_client.Boto3S3StorageClient.delete_object")
+    @patch("app.services.knowledge.documents.KnowledgeService._cancel_inflight_tasks")
+    def test_delete_parsing_document_cancels_tasks(
+        self,
+        mock_cancel,
+        mock_delete_object,
+        mock_db_delete,
+        mock_execute,
+        client: TestClient,
+        tenant_a_headers: dict,
+    ):
+        doc = MagicMock(spec=KnowledgeDocument)
+        doc.id = TEST_DOC_ID
+        doc.customer_id = TENANT_A_CUSTOMER_ID
+        doc.status = DocumentStatus.PARSING
+        doc.file_path = TEST_FILE_PATH
+        doc.parsed_artifact_path = None
+
+        mock_user_res = MagicMock()
+        mock_user_res.scalars.return_value.first.return_value = MOCK_USER_TENANT_A
+        mock_doc_res = MagicMock()
+        mock_doc_res.scalar_one_or_none.return_value = doc
+        mock_execute.side_effect = [mock_user_res, mock_doc_res]
+
+        response = client.delete(
+            f"/api/v1/knowledge/documents/{TEST_DOC_ID}",
+            headers=tenant_a_headers,
+        )
+        assert response.status_code == status.HTTP_204_NO_CONTENT
+        mock_cancel.assert_called_once_with(doc)
+
+    @patch("sqlalchemy.ext.asyncio.AsyncSession.execute")
+    @patch("sqlalchemy.ext.asyncio.AsyncSession.delete")
+    @patch("app.integrations.storage.s3_client.Boto3S3StorageClient.delete_object")
+    def test_delete_document_with_parsed_artifact(
+        self,
+        mock_delete_object,
+        mock_db_delete,
+        mock_execute,
+        client: TestClient,
+        tenant_a_headers: dict,
+    ):
+        parsed_path = TEST_FILE_PATH + ".parsed.txt"
+        doc = MagicMock(spec=KnowledgeDocument)
+        doc.id = TEST_DOC_ID
+        doc.customer_id = TENANT_A_CUSTOMER_ID
+        doc.status = DocumentStatus.READY
+        doc.file_path = TEST_FILE_PATH
+        doc.parsed_artifact_path = parsed_path
+
+        mock_user_res = MagicMock()
+        mock_user_res.scalars.return_value.first.return_value = MOCK_USER_TENANT_A
+        mock_doc_res = MagicMock()
+        mock_doc_res.scalar_one_or_none.return_value = doc
+        mock_execute.side_effect = [mock_user_res, mock_doc_res]
+
+        response = client.delete(
+            f"/api/v1/knowledge/documents/{TEST_DOC_ID}",
+            headers=tenant_a_headers,
+        )
+        assert response.status_code == status.HTTP_204_NO_CONTENT
+        assert mock_delete_object.call_count == 2
+        mock_delete_object.assert_any_call(key=parsed_path)
+        mock_delete_object.assert_any_call(key=TEST_FILE_PATH)
+
+    @patch("sqlalchemy.ext.asyncio.AsyncSession.execute")
+    @patch("sqlalchemy.ext.asyncio.AsyncSession.delete")
+    @patch("app.integrations.storage.s3_client.Boto3S3StorageClient.delete_object")
+    def test_delete_failed_document_success(
+        self,
+        mock_delete_object,
+        mock_db_delete,
+        mock_execute,
+        client: TestClient,
+        tenant_a_headers: dict,
+    ):
+        doc = MagicMock(spec=KnowledgeDocument)
+        doc.id = TEST_DOC_ID
+        doc.customer_id = TENANT_A_CUSTOMER_ID
+        doc.status = DocumentStatus.FAILED
+        doc.file_path = TEST_FILE_PATH
+        doc.parsed_artifact_path = None
+
+        mock_user_res = MagicMock()
+        mock_user_res.scalars.return_value.first.return_value = MOCK_USER_TENANT_A
+        mock_doc_res = MagicMock()
+        mock_doc_res.scalar_one_or_none.return_value = doc
+        mock_execute.side_effect = [mock_user_res, mock_doc_res]
+
+        response = client.delete(
+            f"/api/v1/knowledge/documents/{TEST_DOC_ID}",
+            headers=tenant_a_headers,
+        )
+        assert response.status_code == status.HTTP_204_NO_CONTENT
+
+    @patch("sqlalchemy.ext.asyncio.AsyncSession.execute")
+    def test_delete_nonexistent_document_returns_404(
+        self,
+        mock_execute,
+        client: TestClient,
+        tenant_a_headers: dict,
+    ):
+        mock_user_res = MagicMock()
+        mock_user_res.scalars.return_value.first.return_value = MOCK_USER_TENANT_A
+        mock_doc_res = MagicMock()
+        mock_doc_res.scalar_one_or_none.return_value = None
+        mock_execute.side_effect = [mock_user_res, mock_doc_res]
+
+        response = client.delete(
+            f"/api/v1/knowledge/documents/{uuid4()}",
+            headers=tenant_a_headers,
+        )
+        assert response.status_code == status.HTTP_404_NOT_FOUND
