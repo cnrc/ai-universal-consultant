@@ -23,5 +23,8 @@ class RagService:
         async with timed("embed_for_search"):
             embedding = await embed_text(query, budget=budget)
 
+        if budget is not None:
+            budget.check_budget("vector_search_db")
+
         async with timed("vector_search_db", top_k=k):
             return await self._repo.similarity_search(embedding, k)
