@@ -649,3 +649,90 @@ class TestAgentReply:
         config_arg = mock_provider_factory.call_args[0][1]
         assert config_arg.api_key == "sk-custom"
         assert config_arg.base_url == "https://custom.api.example.com/v1"
+
+    async def test_reply_budget_exhausted_before_llm(
+        self,
+        service: AgentService,
+        mock_agent,
+        mock_provider_config,
+        mock_prompt_template,
+        mock_chunks,
+    ):
+        from app.core.provider_errors import ProviderBudgetExhaustedError
+        from app.core.request_context import TimeBudget
+
+        tiny_budget = TimeBudget(0.05)
+
+        async def _slow_search(*args, **kwargs):
+            import asyncio
+
+            await asyncio.sleep(0.06)
+            return mock_chunks
+
+        with (
+            patch.object(service._repo, "get", return_value=mock_agent),
+            patch.object(
+                service._provider_repo, "get", return_value=mock_provider_config
+            ),
+            patch.object(
+                service._prompt_repo, "get", return_value=mock_prompt_template
+            ),
+            patch("app.services.agent.decrypt_value", return_value="sk-test-key"),
+            patch(
+                "app.services.agent.RagService.similarity_search",
+                side_effect=_slow_search,
+            ),
+            patch(
+                "app.services.agent.PriceLookupService.get_full_pricelist",
+                return_value={"products": [], "services": []},
+            ),
+            patch("app.services.agent.create_llm_provider") as mock_provider_factory,
+            patch("app.services.agent.TimeBudget", return_value=tiny_budget),
+        ):
+            mock_llm = AsyncMock()
+            mock_llm.generate.return_value = '{"answer":"ok","intent":"other","need_escalation":false,"confidence":0.9,"suggested_order_items":[]}'
+            mock_provider_factory.return_value = mock_llm
+
+            with pytest.raises(ProviderBudgetExhaustedError):
+                await service.reply(
+                    agent_id=mock_agent.id,
+                    message="test",
+                )
+
+            mock_llm.generate.assert_not_called()
+
+    async def test_reply_budget_exhausted_before_rag(
+        self,
+        service: AgentService,
+        mock_agent,
+        mock_provider_config,
+        mock_prompt_template,
+    ):
+        import asyncio
+        from app.core.provider_errors import ProviderBudgetExhaustedError
+        from app.core.request_context import TimeBudget
+
+        tiny_budget = TimeBudget(0.01)
+        await asyncio.sleep(0.02)
+
+        with (
+            patch.object(service._repo, "get", return_value=mock_agent),
+            patch.object(
+                service._provider_repo, "get", return_value=mock_provider_config
+            ),
+            patch.object(
+                service._prompt_repo, "get", return_value=mock_prompt_template
+            ),
+            patch("app.services.agent.decrypt_value", return_value="sk-test-key"),
+            patch(
+                "app.services.agent.RagService.similarity_search",
+            ) as mock_rag,
+            patch("app.services.agent.TimeBudget", return_value=tiny_budget),
+        ):
+            with pytest.raises(ProviderBudgetExhaustedError):
+                await service.reply(
+                    agent_id=mock_agent.id,
+                    message="test",
+                )
+
+            mock_rag.assert_not_called()
