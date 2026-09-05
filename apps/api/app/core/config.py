@@ -529,15 +529,11 @@ class Settings(BaseSettings):
                 },
             },
             "task_routes": {
-                "tasks.index_knowledge_document": {
-                    "queue": "documents",
-                },
-                "tasks.embed_document_chunk": {
-                    "queue": "embeddings",
-                },
-                "app.tasks.prices.import_pricelist": {
-                    "queue": "imports",
-                },
+                "tasks.parse_document": {"queue": "documents"},
+                "tasks.chunk_document": {"queue": "documents"},
+                "tasks.embed_document": {"queue": "embeddings"},
+                "tasks.index_document": {"queue": "documents"},
+                "app.tasks.prices.import_pricelist": {"queue": "imports"},
                 "send_escalation_notification": {"queue": "notifications"},
                 "send_order_notification": {"queue": "notifications"},
                 "tasks.health_check": {"queue": "default"},
