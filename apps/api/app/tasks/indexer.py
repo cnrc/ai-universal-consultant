@@ -1,13 +1,21 @@
 import asyncio
+from datetime import datetime, timezone
 import logging
 from typing import Optional
 from uuid import UUID
 
+from app.integrations.storage.paths import PARSED_ARTIFACT_SUFFIX
 from celery import shared_task
 from sqlalchemy import select
 
 from app.core.config import settings
-from app.core.enums import TaskErrorCode, TaskStage, TaskType
+from app.core.enums import (
+    DocumentErrorCode,
+    DocumentStatus,
+    TaskErrorCode,
+    TaskStage,
+    TaskType,
+)
 from app.db.session import SessionLocal
 from app.integrations.storage.factory import get_storage_client
 from app.models.phase2 import KnowledgeDocument, KnowledgeChunk
@@ -20,7 +28,66 @@ from app.tasks.tracker import TaskTracker
 logger = logging.getLogger(__name__)
 
 
-async def _run_indexing(document_id: str, customer_id: str, task_id: str) -> None:
+async def _mark_parent_terminal_failure(
+    task_id: str,
+    customer_id: str,
+    document_id: str,
+    stage: TaskStage,
+    message: str,
+    code: TaskErrorCode = TaskErrorCode.UNEXPECTED_ERROR,
+) -> None:
+    cust_uuid = UUID(customer_id)
+    async with SessionLocal() as session:
+        doc = await session.get(entity=KnowledgeDocument, ident=UUID(document_id))
+        if doc is not None and doc.customer_id == cust_uuid:
+            doc.status = "failed"
+        tracker = TaskTracker(
+            session,
+            task_id,
+            TaskType.DOCUMENT_INDEXING,
+            cust_uuid,
+            resource_id=document_id,
+        )
+        await tracker.ensure_created()
+        await tracker.fail(code, message, stage)
+        await session.commit()
+
+
+@shared_task(
+    bind=True,
+    name="tasks.parse_document",
+    max_retries=3,
+    default_retry_delay=60,
+    autoretry_for=(Exception,),
+    time_limit=600,
+    soft_time_limit=540,
+)
+def parse_document(self, document_id: str, customer_id: str) -> str:
+    async def _process() -> None:
+        async with tenant_slot(customer_id=customer_id, task=self):
+            return await _run_parsing(
+                document_id=document_id,
+                customer_id=customer_id,
+                task_id=self.request.id,
+            )
+
+    try:
+        asyncio.run(_process())
+        return f"Document {document_id} parsed successfully"
+    except self.MaxRetriesExceededError:
+        asyncio.run(
+            _mark_parent_terminal_failure(
+                task_id=self.request.id,
+                customer_id=customer_id,
+                document_id=document_id,
+                stage=TaskStage.PARSE,
+                message="Parsing not complete: repetition limit exceeded",
+            )
+        )
+        raise
+
+
+async def _run_parsing(document_id: str, customer_id: str, task_id: str) -> None:
     doc_uuid = UUID(document_id)
     cust_uuid = UUID(customer_id)
 
@@ -28,31 +95,145 @@ async def _run_indexing(document_id: str, customer_id: str, task_id: str) -> Non
         doc = await session.get(KnowledgeDocument, doc_uuid)
         if doc is None or doc.customer_id != cust_uuid:
             logger.error(
-                "Документ %s не найден для customer %s", document_id, customer_id
+                "Document %s not found for customer %s", document_id, customer_id
             )
             return
-        doc.status = "processing"
+
+        if doc.status not in (DocumentStatus.UPLOADED, DocumentStatus.FAILED):
+            logger.info(
+                "Document %s in status %s, skipping parsing", document_id, doc.status
+            )
+            return
+
+        doc.status = DocumentStatus.PARSING
+        doc.started_at = doc.started_at or datetime.now(timezone.utc)
         await session.flush()
 
         tracker = TaskTracker(
-            session,
-            task_id,
-            TaskType.DOCUMENT_INDEXING,
-            cust_uuid,
+            session=session,
+            task_id=task_id,
+            type=TaskType.DOCUMENT_INDEXING,
+            customer_id=cust_uuid,
             resource_id=str(doc_uuid),
         )
         await tracker.ensure_created()
-        await tracker.start(TaskStage.EXTRACT)
+        await tracker.start(TaskStage.PARSE)
 
         try:
             storage = get_storage_client()
-            file_bytes = storage.get_bytes(key=doc.file_path)
+            file_bytes = storage.get_bytes(doc.file_path)
             extractor = get_extractor(doc.file_name)
             raw_text = extractor.extract(file_bytes)
-            await tracker.progress(30, TaskStage.CHUNK)
+
+            artifact_key = doc.file_path + PARSED_ARTIFACT_SUFFIX
+            storage.put_bytes(
+                key=artifact_key,
+                data=raw_text.encode("utf-8"),
+                content_type="text/plain; charset=utf-8",
+            )
+
+            doc.parsed_artifact_path = artifact_key
+            doc.parsed_at = datetime.now(timezone.utc)
+            doc.status = DocumentStatus.PARSED
+            doc.progress = 25
+            await tracker.progress(percent=25, stage=TaskStage.PARSE)
+            await session.commit()
+
+            chunk_document.delay(
+                document_id=document_id,
+                customer_id=customer_id,
+                parent_task_id=task_id,
+            )
+        except Exception as e:
+            doc.status = DocumentStatus.FAILED
+            doc.error_code = DocumentErrorCode.PARSE_ERROR
+            doc.error_message = str(e)
+            await session.commit()
+            raise
+
+
+@shared_task(
+    bind=True,
+    name="tasks.chunk_document",
+    max_retries=3,
+    default_retry_delay=60,
+    autoretry_for=(Exception,),
+    time_limit=600,
+    soft_time_limit=540,
+)
+def chunk_document(
+    self, document_id: str, customer_id: str, parent_task_id: Optional[str] = None
+) -> str:
+    tid: str = parent_task_id or self.request.id
+
+    async def _process() -> None:
+        async with tenant_slot(customer_id=customer_id, task=self):
+            return await _run_chunking(
+                document_id=document_id, customer_id=customer_id, parent_task_id=tid
+            )
+
+    try:
+        asyncio.run(_process())
+        return f"Document {document_id} chunked successfully"
+    except self.MaxRetriesExceededError:
+        asyncio.run(
+            _mark_parent_terminal_failure(
+                task_id=tid,
+                customer_id=customer_id,
+                document_id=document_id,
+                stage=TaskStage.CHUNK,
+                message="Chunking not complete: repetition limit exceeded",
+            )
+        )
+        raise
+
+
+async def _run_chunking(
+    document_id: str,
+    customer_id: str,
+    parent_task_id: str,
+) -> None:
+    doc_uuid = UUID(document_id)
+    cust_uuid = UUID(customer_id)
+
+    async with SessionLocal() as session:
+        doc = await session.get(entity=KnowledgeDocument, ident=doc_uuid)
+        if doc is None or doc.customer_id != cust_uuid:
+            logger.error(
+                "Document %s not found for customer %s", document_id, customer_id
+            )
+            return
+
+        if doc.status not in (DocumentStatus.PARSED, DocumentStatus.FAILED):
+            logger.info(
+                "Document %s in status %s, skipping chunking", document_id, doc.status
+            )
+            return
+
+        doc.status = DocumentStatus.CHUNKING
+        await session.flush()
+
+        tracker = TaskTracker(
+            session=session,
+            task_id=parent_task_id,
+            type=TaskType.DOCUMENT_INDEXING,
+            customer_id=cust_uuid,
+            resource_id=str(doc_uuid),
+        )
+        await tracker.ensure_created()
+        await tracker.start(TaskStage.CHUNK)
+
+        try:
+            storage = get_storage_client()
+
+            if doc.parsed_artifact_path:
+                raw_text = storage.get_bytes(doc.parsed_artifact_path).decode("utf-8")
+            else:
+                file_bytes = storage.get_bytes(doc.file_path)
+                raw_text = get_extractor(doc.file_name).extract(file_bytes)
 
             chunks = chunk_text(
-                raw_text,
+                text=raw_text,
                 chunk_size=settings.KNOWLEDGE_CHUNK_SIZE,
                 overlap=settings.KNOWLEDGE_CHUNK_OVERLAP,
             )
@@ -78,22 +259,63 @@ async def _run_indexing(document_id: str, customer_id: str, task_id: str) -> Non
                     )
                 )
 
-            await tracker.progress(50, TaskStage.EMBED)
-
+            doc.chunk_count = len(chunks)
+            doc.status = DocumentStatus.CHUNKING
+            doc.progress = 50
+            await tracker.progress(percent=50, stage=TaskStage.CHUNK)
             await session.commit()
 
-            embed_document_chunk.delay(
-                document_id=document_id, customer_id=customer_id, parent_task_id=task_id
+            embed_document.delay(
+                document_id=document_id,
+                customer_id=customer_id,
+                parent_task_id=parent_task_id,
             )
 
-            logger.info(
-                "Документ %s проиндексирован: %d чанков",
-                document_id,
-                len(chunks),
-            )
-        except Exception:
-            await session.rollback()
+        except Exception as e:
+            doc.status = DocumentStatus.FAILED
+            doc.error_code = DocumentErrorCode.CHUNK_ERROR
+            doc.error_message = str(e)
+            await session.commit()
             raise
+
+
+@shared_task(
+    bind=True,
+    name="tasks.embed_document",
+    max_retries=3,
+    default_retry_delay=60,
+    autoretry_for=(Exception,),
+    time_limit=900,
+    soft_time_limit=840,
+)
+def embed_document(
+    self,
+    document_id: str,
+    customer_id: str,
+    parent_task_id: Optional[str] = None,
+) -> str:
+    tid: str = parent_task_id or self.request.id
+
+    async def _process():
+        async with tenant_slot(customer_id=customer_id, task=self):
+            return await _run_embedding(
+                document_id=document_id, customer_id=customer_id, parent_task_id=tid
+            )
+
+    try:
+        asyncio.run(_process())
+        return f"Document {document_id} embedded successfully"
+    except self.MaxRetriesExceededError:
+        asyncio.run(
+            _mark_parent_terminal_failure(
+                task_id=tid,
+                customer_id=customer_id,
+                document_id=document_id,
+                stage=TaskStage.EMBED,
+                message="Embedding not complete: repetition limit exceeded",
+            )
+        )
+        raise
 
 
 async def _run_embedding(
@@ -105,16 +327,29 @@ async def _run_embedding(
     async with SessionLocal() as session:
         doc = await session.get(KnowledgeDocument, doc_uuid)
         if doc is None or doc.customer_id != cust_uuid:
+            logger.error(
+                "Document %s not found for customer %s", document_id, customer_id
+            )
             return
 
+        if doc.status not in (DocumentStatus.CHUNKING, DocumentStatus.FAILED):
+            logger.info(
+                "Document %s in status %s, skipping embedding", document_id, doc.status
+            )
+            return
+
+        doc.status = DocumentStatus.EMBEDDING
+        await session.flush()
+
         tracker = TaskTracker(
-            session,
-            parent_task_id,
-            TaskType.DOCUMENT_INDEXING,
-            cust_uuid,
+            session=session,
+            task_id=parent_task_id,
+            type=TaskType.DOCUMENT_INDEXING,
+            customer_id=cust_uuid,
             resource_id=str(doc_uuid),
         )
         await tracker.ensure_created()
+        await tracker.start(TaskStage.EMBED)
 
         try:
             result = await session.execute(
@@ -128,9 +363,18 @@ async def _run_embedding(
             chunks = list(result.scalars().all())
 
             if not chunks:
-                doc.status = "completed"
-                await tracker.complete(TaskStage.EMBED)
+                doc.status = DocumentStatus.EMBEDDING
+                doc.embedded_chunk_count = doc.chunk_count
+                doc.progress = 75
+                await tracker.progress(percent=75, stage=TaskStage.EMBED)
                 await session.commit()
+
+                index_document.delay(
+                    document_id=document_id,
+                    customer_id=customer_id,
+                    parent_task_id=parent_task_id,
+                )
+
                 return
 
             adapter = create_embedding_adapter()
@@ -140,117 +384,109 @@ async def _run_embedding(
                 chunk.embedding = vector
                 if i % 20 == 0:
                     await tracker.progress(
-                        round(i / len(chunks) * 100), TaskStage.EMBED
+                        percent=round(50 + i / len(chunks) * 25),
+                        stage=TaskStage.EMBED,
                     )
-            doc.status = "completed"
-            await tracker.complete(TaskStage.EMBED)
+            doc.embedded_chunk_count = doc.chunk_count
+            doc.progress = 75
+            await tracker.progress(percent=75, stage=TaskStage.EMBED)
             await session.commit()
 
-        except Exception:
-            await session.rollback()
+        except Exception as e:
+            doc.status = DocumentStatus.FAILED
+            doc.error_code = DocumentErrorCode.EMBEDDING_FAILED
+            doc.error_message = str(e)
+            await session.commit()
             raise
 
 
-async def _mark_parent_terminal_failure(
-    task_id: str,
-    customer_id: str,
-    document_id: str,
-    stage: TaskStage,
-    message: str,
-    code: TaskErrorCode = TaskErrorCode.UNEXPECTED_ERROR,
-) -> None:
-    cust_uuid = UUID(customer_id)
-    async with SessionLocal() as session:
-        doc = await session.get(KnowledgeDocument, UUID(document_id))
-        if doc is not None and doc.customer_id == cust_uuid:
-            doc.status = "failed"
-        tracker = TaskTracker(
-            session,
-            task_id,
-            TaskType.DOCUMENT_INDEXING,
-            cust_uuid,
-            resource_id=document_id,
-        )
-        await tracker.ensure_created()
-        await tracker.fail(code, message, stage)
-        await session.commit()
-
-
 @shared_task(
     bind=True,
-    name="tasks.index_knowledge_document",
+    name="tasks.index_document",
     max_retries=3,
     default_retry_delay=60,
     autoretry_for=(Exception,),
-    time_limit=900,
-    soft_time_limit=840,
+    time_limit=300,
+    soft_time_limit=240,
 )
-def index_knowledge_document(
-    self,
-    document_id: str,
-    customer_id: str,
+def index_document(
+    self, document_id: str, customer_id: str, parent_task_id: Optional[str]
 ) -> str:
+    tid: str = parent_task_id or self.request.id
+
     async def _process():
-        async with tenant_slot(customer_id, self):
+        async with tenant_slot(customer_id=customer_id, task=self):
             return await _run_indexing(
-                document_id,
-                customer_id,
-                task_id=self.request.id,
+                document_id=document_id, customer_id=customer_id, task_id=tid
             )
 
     try:
         asyncio.run(_process())
-        return f"Document {document_id} indexed successfully"
-    except self.MaxRetriesExceededError:
-        try:
-            asyncio.run(
-                _mark_parent_terminal_failure(
-                    self.request.id,
-                    customer_id,
-                    document_id,
-                    TaskStage.EXTRACT,
-                    "Индексация не выполнена: превышен лимит повторов",
-                )
-            )
-        except Exception:
-            logger.exception(
-                "Не удалось пометить задачу %s как failed", self.request.id
-            )
-        raise
-
-
-@shared_task(
-    bind=True,
-    name="tasks.embed_document_chunk",
-    max_retries=3,
-    default_retry_delay=60,
-    autoretry_for=(Exception,),
-    time_limit=900,
-    soft_time_limit=840,
-)
-def embed_document_chunk(
-    self,
-    document_id: str,
-    customer_id: str,
-    parent_task_id: Optional[str] = None,
-) -> str:
-    tid = parent_task_id or self.request.id
-
-    async def _process():
-        async with tenant_slot(customer_id, self):
-            return await _run_embedding(document_id, customer_id, tid)
-
-    try:
-        asyncio.run(_process())
-        return f"Document {document_id} embedded successfully"
+        return f"Document {document_id} ready"
     except self.MaxRetriesExceededError:
         asyncio.run(
             _mark_parent_terminal_failure(
-                tid,
-                customer_id,
-                document_id,
-                TaskStage.EMBED,
-                "Embedding не выполнен: превышен лимит повторов",
+                task_id=tid,
+                customer_id=customer_id,
+                document_id=document_id,
+                stage=TaskStage.INDEX,
+                message="Indexing not complete: repetition limit exceeded",
             )
         )
         raise
+
+
+async def _run_indexing(document_id: str, customer_id: str, task_id: str) -> None:
+    doc_uuid = UUID(document_id)
+    cust_uuid = UUID(customer_id)
+
+    async with SessionLocal() as session:
+        doc = await session.get(KnowledgeDocument, doc_uuid)
+        if doc is None or doc.customer_id != cust_uuid:
+            logger.error(
+                "Document %s not found for customer %s", document_id, customer_id
+            )
+            return
+
+        if doc.status not in (DocumentStatus.EMBEDDING, DocumentStatus.FAILED):
+            logger.info(
+                "Document %s in status %s, skipping indexing", document_id, doc.status
+            )
+            return
+
+        doc.status = DocumentStatus.INDEXING
+        await session.flush()
+
+        tracker = TaskTracker(
+            session=session,
+            task_id=task_id,
+            type=TaskType.DOCUMENT_INDEXING,
+            customer_id=cust_uuid,
+            resource_id=str(doc_uuid),
+        )
+        await tracker.ensure_created()
+        await tracker.start(TaskStage.INDEX)
+
+        try:
+            result = await session.execute(
+                select(KnowledgeChunk).where(
+                    KnowledgeChunk.customer_id == cust_uuid,
+                    KnowledgeChunk.document_id == doc_uuid,
+                    KnowledgeChunk.embedding.is_(None),
+                )
+            )
+            unembedded = result.scalar()
+            if unembedded:
+                raise RuntimeError(f"{unembedded} chunks without embeddings")
+
+            doc.status = DocumentStatus.READY
+            doc.progress = 100
+            doc.finished_at = datetime.now(timezone.utc)
+            await tracker.complete(TaskStage.INDEX)
+            await session.commit()
+        except Exception as e:
+            doc.status = DocumentStatus.FAILED
+            doc.error_code = DocumentErrorCode.INDEX_ERROR
+            doc.error_message = str(e)
+            await session.commit()
+            raise
