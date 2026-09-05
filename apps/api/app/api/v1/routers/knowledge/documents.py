@@ -13,7 +13,7 @@ from app.api.dependencies import (
     get_effective_customer_id,
     require_manager_or_admin,
 )
-from app.core.enums import TaskStatus
+from app.core.enums import DocumentErrorCode, DocumentStatus, TaskStatus
 from app.services.knowledge.documents import KnowledgeService
 
 router = APIRouter(prefix="/knowledge/documents", tags=["Knowledge Base"])
@@ -27,25 +27,39 @@ class KnowledgeDocumentResponse(BaseModel):
     file_name: str = Field(...)
     file_path: str = Field(...)
     source_url: Optional[str] = Field(default=None)
-    status: TaskStatus = Field(...)
+
+    status: DocumentStatus = Field(...)
+    progress: int = Field(..., ge=0, le=100)
+
+    chunk_count: int = Field(default=0)
+    embedded_chunk_count: int = Field(default=0)
+
     created_at: datetime = Field(...)
     updated_at: datetime = Field(...)
+    started_at: Optional[datetime] = Field(default=None)
+    finished_at: Optional[datetime] = Field(default=None)
+    parsed_at: Optional[datetime] = Field(default=None)
+
+    error_code: Optional[DocumentErrorCode] = Field(default=None)
+    error_message: Optional[str] = Field(default=None)
+
+    parsed_artifact_path: Optional[str] = Field(default=None)
 
     model_config = ConfigDict(from_attributes=True)
 
     @field_validator("status", mode="after")
     @classmethod
     def validate_status(cls, value: str) -> str:
-        """Кастомная проверка допустимых статусов жизненного цикла документа."""
-        allowed_statuses = {"pending", "processing", "completed", "failed"}
-        if value not in allowed_statuses:
-            raise ValueError(f"Недопустимый статус документа: {value}")
+        """Проверка допустимых статусов жизненного цикла документа."""
+        allowed = {status.value for status in DocumentStatus}
+        if value not in allowed:
+            raise ValueError(f"Invalid document status: {value}")
         return value
 
     @computed_field
     def is_processed(self) -> bool:
-        """Вычисляемое read-only поле для проверки готовности документа к RAG-поиску."""
-        return self.status == TaskStatus.COMPLETED
+        """Готов ли документ к RAG-поиску."""
+        return self.status == DocumentStatus.READY
 
 
 @router.post(
