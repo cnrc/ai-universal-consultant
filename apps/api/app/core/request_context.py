@@ -58,3 +58,12 @@ class TimeBudget:
             write=min(timeout.write or rem, rem),
             pool=min(timeout.pool or rem, rem),
         )
+
+    def check_budget(self, stage: str) -> None:
+        """Проверить остаток бюджета."""
+        from app.core.config import settings
+
+        if self.remaining() < settings.MIN_RETRY_BUDGET_SECONDS:
+            from app.core.provider_errors import ProviderBudgetExhaustedError
+
+            raise ProviderBudgetExhaustedError(provider=stage, elapsed=self.elapsed)
