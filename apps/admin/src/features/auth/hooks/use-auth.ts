@@ -42,6 +42,7 @@ export function useAuth() {
               ...profile,
               customer_id: decoded?.customer_id || '',
               role: decoded?.role || 'manager',
+              capabilities: profile.capabilities ?? [],
             },
             isAuthenticated: true,
             isLoading: false,
@@ -129,5 +130,8 @@ export function useAuth() {
     isManager: state.user?.role === 'manager',
     hasRole: (role: 'admin' | 'manager') => state.user?.role === role,
     getCustomerId: () => getTenantId() || state.user?.customer_id || null,
+    capabilities: state.user?.capabilities ?? [],
+    hasCapability: (capability: string) =>
+      (state.user?.capabilities ?? []).includes(capability),
   };
 }

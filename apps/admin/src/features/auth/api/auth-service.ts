@@ -11,6 +11,14 @@ export interface UserResponse {
   customer_id: string;
   email: string;
   role: 'admin' | 'manager';
+  /**
+   * Возможности роли пользователя, вычисленные на backend
+   * (см. app.core.capabilities на backend). Используются на frontend
+   * ТОЛЬКО для построения интерфейса (скрытие пунктов меню,
+   * недоступные действия) — реальная проверка прав на любое действие
+   * всегда выполняется на backend заново.
+   */
+  capabilities: string[];
 }
 
 export interface DecodedToken {
@@ -53,6 +61,7 @@ class AuthService {
       ...userProfile,
       customer_id: decoded.customer_id,
       role: decoded.role,
+      capabilities: userProfile.capabilities ?? [],
     };
     this.setUserData(userData);
 
