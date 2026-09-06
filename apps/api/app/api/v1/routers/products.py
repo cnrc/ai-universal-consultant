@@ -11,8 +11,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.dependencies import (
     get_effective_customer_id,
     get_db,
-    require_manager_or_admin,
+    require_capability,
 )
+from app.core.capabilities import Capability
 from app.models.phase2 import User
 from app.repositories.pricing import ProductRepository
 from app.schemas.pricing import ProductCreate, ProductResponse, ProductUpdate
@@ -30,7 +31,7 @@ async def create_product(
     product: ProductCreate,
     customer_id: UUID = Depends(get_effective_customer_id),
     db: AsyncSession = Depends(get_db),
-    _: User = Depends(require_manager_or_admin),
+    _: User = Depends(require_capability(Capability.PRICING_WRITE)),
 ) -> ProductResponse:
     """Создать новый товар в прайс-листе."""
     repo = ProductRepository(db)
@@ -59,6 +60,7 @@ async def list_products(
     category: Optional[str] = Query(None, description="Фильтр по категории"),
     customer_id: UUID = Depends(get_effective_customer_id),
     db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_capability(Capability.PRICING_READ)),
 ) -> list[ProductResponse]:
     """Получить список товаров клиента."""
     repo = ProductRepository(db)
@@ -77,6 +79,7 @@ async def get_product(
     product_id: UUID,
     customer_id: UUID = Depends(get_effective_customer_id),
     db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_capability(Capability.PRICING_READ)),
 ) -> ProductResponse:
     """Получить товар по ID."""
     repo = ProductRepository(db)
@@ -99,7 +102,7 @@ async def update_product(
     product_update: ProductUpdate,
     customer_id: UUID = Depends(get_effective_customer_id),
     db: AsyncSession = Depends(get_db),
-    _: User = Depends(require_manager_or_admin),
+    _: User = Depends(require_capability(Capability.PRICING_WRITE)),
 ) -> ProductResponse:
     """Обновить товар."""
     repo = ProductRepository(db)
@@ -127,7 +130,7 @@ async def delete_product(
     product_id: UUID,
     customer_id: UUID = Depends(get_effective_customer_id),
     db: AsyncSession = Depends(get_db),
-    _: User = Depends(require_manager_or_admin),
+    _: User = Depends(require_capability(Capability.PRICING_WRITE)),
 ) -> None:
     """Удалить товар."""
     repo = ProductRepository(db)
