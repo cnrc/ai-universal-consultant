@@ -8,8 +8,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.dependencies import (
     get_effective_customer_id,
     get_db,
-    require_manager_or_admin,
+    require_capability,
 )
+from app.core.capabilities import Capability
 from app.core.enums import (
     ProcessingStatus,
     TaskStage,
@@ -52,7 +53,7 @@ async def create_price(
     price: PriceItemCreate,
     customer_id: UUID = Depends(get_effective_customer_id),
     db: AsyncSession = Depends(get_db),
-    _: User = Depends(require_manager_or_admin),
+    _: User = Depends(require_capability(Capability.PRICING_WRITE)),
 ) -> PriceItemResponse:
     if not price.product_id and not price.service_id:
         raise HTTPException(
@@ -118,6 +119,7 @@ async def list_prices(
     limit: int = Query(100, ge=1, le=1000, description="Сколько вернуть"),
     customer_id: UUID = Depends(get_effective_customer_id),
     db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_capability(Capability.PRICING_READ)),
 ) -> list[PriceItemResponse]:
     repo = PriceItemRepository(db)
     prices = await repo.list_by_customer(customer_id, skip=skip, limit=limit)
@@ -133,7 +135,7 @@ async def list_prices(
 async def import_price_list(
     request: PriceImportRequest,
     customer_id: UUID = Depends(get_effective_customer_id),
-    _: User = Depends(require_manager_or_admin),
+    _: User = Depends(require_capability(Capability.PRICING_WRITE)),
 ) -> PriceImportResponse:
     task = import_pricelist.delay(str(customer_id), request.file_url)
     await record_task_enqueued(
@@ -158,6 +160,7 @@ async def get_import_status(
     task_id: str,
     customer_id: UUID = Depends(get_effective_customer_id),
     db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_capability(Capability.PRICING_READ)),
 ) -> PriceImportStatus:
     task = await AsyncTaskRepository(db).get(task_id)
     task_result = AsyncResult(task_id)
@@ -192,6 +195,7 @@ async def get_import_status(
 async def get_full_pricelist(
     customer_id: UUID = Depends(get_effective_customer_id),
     db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_capability(Capability.PRICING_READ)),
 ) -> dict:
     service = PriceLookupService(db)
     return await service.get_full_pricelist(customer_id)
@@ -205,6 +209,7 @@ async def lookup_product_price(
     sku: str,
     customer_id: UUID = Depends(get_effective_customer_id),
     db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_capability(Capability.PRICING_READ)),
 ) -> dict:
     service = PriceLookupService(db)
     result = await service.get_product_price(customer_id, sku)
@@ -224,6 +229,7 @@ async def lookup_service_price(
     name: str,
     customer_id: UUID = Depends(get_effective_customer_id),
     db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_capability(Capability.PRICING_READ)),
 ) -> dict:
     service = PriceLookupService(db)
     result = await service.get_service_price(customer_id, name)
@@ -243,6 +249,7 @@ async def search_price(
     query: str = Query(..., description="SKU товара или название услуги"),
     customer_id: UUID = Depends(get_effective_customer_id),
     db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_capability(Capability.PRICING_READ)),
 ) -> dict:
     service = PriceLookupService(db)
     result = await service.search_price(customer_id, query)
@@ -263,7 +270,7 @@ async def search_price(
 async def get_allowed_import_urls(
     customer_id: UUID,
     db: AsyncSession = Depends(get_db),
-    _: User = Depends(require_manager_or_admin),
+    _: User = Depends(require_capability(Capability.PRICING_READ)),
     effective_customer_id: UUID = Depends(get_effective_customer_id),
 ) -> List[str]:
     """Получить список разрешенных URL для импорта"""
@@ -294,7 +301,7 @@ async def get_allowed_import_urls(
 )
 async def get_whitelist(
     db: AsyncSession = Depends(get_db),
-    _: User = Depends(require_manager_or_admin),
+    _: User = Depends(require_capability(Capability.PRICING_READ)),
     effective_customer_id: UUID = Depends(get_effective_customer_id),
 ) -> List[str]:
     """Получить список разрешенных URL для текущей организации."""
@@ -311,7 +318,7 @@ async def get_whitelist(
 async def add_to_whitelist(
     data: AllowedImportUrlCreate,
     db: AsyncSession = Depends(get_db),
-    _: User = Depends(require_manager_or_admin),
+    _: User = Depends(require_capability(Capability.PRICING_WRITE)),
     effective_customer_id: UUID = Depends(get_effective_customer_id),
 ) -> dict:
     """Добавить URL в список разрешенных."""
@@ -344,7 +351,7 @@ async def add_to_whitelist(
 async def remove_from_whitelist(
     domain: str,
     db: AsyncSession = Depends(get_db),
-    _: User = Depends(require_manager_or_admin),
+    _: User = Depends(require_capability(Capability.PRICING_WRITE)),
     effective_customer_id: UUID = Depends(get_effective_customer_id),
 ) -> None:
     """Удалить URL из списка разрешенных."""
@@ -375,6 +382,7 @@ async def get_price(
     price_id: UUID,
     customer_id: UUID = Depends(get_effective_customer_id),
     db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_capability(Capability.PRICING_READ)),
 ) -> PriceItemResponse:
     repo = PriceItemRepository(db)
     price = await repo.get_by_id(price_id, customer_id)
@@ -396,7 +404,7 @@ async def update_price(
     price_update: PriceItemUpdate,
     customer_id: UUID = Depends(get_effective_customer_id),
     db: AsyncSession = Depends(get_db),
-    _: User = Depends(require_manager_or_admin),
+    _: User = Depends(require_capability(Capability.PRICING_WRITE)),
 ) -> PriceItemResponse:
     repo = PriceItemRepository(db)
     existing = await repo.get_by_id(price_id, customer_id)
@@ -423,7 +431,7 @@ async def delete_price(
     price_id: UUID,
     customer_id: UUID = Depends(get_effective_customer_id),
     db: AsyncSession = Depends(get_db),
-    _: User = Depends(require_manager_or_admin),
+    _: User = Depends(require_capability(Capability.PRICING_WRITE)),
 ) -> None:
     repo = PriceItemRepository(db)
     deleted = await repo.delete(price_id, customer_id)
