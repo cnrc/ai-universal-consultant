@@ -3,7 +3,8 @@ from fastapi import APIRouter, Depends, status
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.dependencies import get_db, get_current_user, get_effective_customer_id
+from app.api.dependencies import get_db, get_effective_customer_id, require_capability
+from app.core.capabilities import Capability
 from app.models.phase2 import User, ApiKeyDomain
 from app.services.api_key import ApiKeyService
 
@@ -47,7 +48,7 @@ class DomainResponse(DomainBase):
 async def create_domain(
     payload: DomainCreate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_capability(Capability.INTEGRATIONS_MANAGE)),
     customer_id: UUID = Depends(get_effective_customer_id),
 ) -> ApiKeyDomain:
     service = ApiKeyService(db)
@@ -68,7 +69,7 @@ async def create_domain(
 async def get_domains(
     api_key_id: UUID,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_capability(Capability.INTEGRATIONS_MANAGE)),
     customer_id: UUID = Depends(get_effective_customer_id),
 ) -> list[ApiKeyDomain]:
     service = ApiKeyService(db)
@@ -87,7 +88,7 @@ async def update_domain(
     domain_id: UUID,
     payload: DomainUpdate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_capability(Capability.INTEGRATIONS_MANAGE)),
     customer_id: UUID = Depends(get_effective_customer_id),
 ) -> ApiKeyDomain:
     service = ApiKeyService(db)
@@ -107,7 +108,7 @@ async def update_domain(
 async def delete_domain(
     domain_id: UUID,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_capability(Capability.INTEGRATIONS_MANAGE)),
     customer_id: UUID = Depends(get_effective_customer_id),
 ) -> None:
     service = ApiKeyService(db)
