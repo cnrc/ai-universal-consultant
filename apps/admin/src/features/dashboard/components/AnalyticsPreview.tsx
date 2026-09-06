@@ -4,6 +4,7 @@ import { useRouter } from 'next/navigation';
 import { Card, CardContent, CardHeader, CardTitle } from '@/shared/components/ui';
 import { Icon, type IconName } from '@/shared/components/ui/Icons';
 import { useAuth } from '@/features/auth/hooks/use-auth';
+import { CAPABILITIES } from '@/shared/lib/capabilities';
 
 interface AnalyticsPreviewProps {
   data?: {
@@ -25,7 +26,8 @@ interface AnalyticsItem {
 
 export function AnalyticsPreview({ data }: AnalyticsPreviewProps) {
   const router = useRouter();
-  const { isAdmin } = useAuth();
+  const { isAdmin, hasCapability } = useAuth();
+  const canOpenAnalyticsPage = isAdmin || hasCapability(CAPABILITIES.ANALYTICS_READ);
 
   const safeData = {
     totalRequests: data?.totalRequests ?? 0,
@@ -61,7 +63,7 @@ export function AnalyticsPreview({ data }: AnalyticsPreviewProps) {
         <CardTitle className="text-sm font-medium text-muted-foreground uppercase tracking-wider">
           {isAdmin ? 'Аналитика' : 'Статистика ботов'}
         </CardTitle>
-        {isAdmin && (
+        {canOpenAnalyticsPage && (
           <button
             className="text-xs text-primary hover:underline"
             onClick={() => router.push('/analytics')}
