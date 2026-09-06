@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { apiClient } from '@/api/client';
 import { useTenant } from '@/providers/TenantProvider';
 import { useAuth } from '@/features/auth/hooks/use-auth';
+import { CAPABILITIES, type Capability } from '@/shared/lib/capabilities';
 import { type IconName } from '@/shared/components/ui/Icons';
 
 export interface DashboardStats {
@@ -29,6 +30,7 @@ export interface QuickAction {
   desc: string;
   icon: IconName;
   href: string;
+  capability: Capability;
 }
 
 interface Agent {
@@ -76,12 +78,20 @@ const dashboardApi = {
 
 export function useDashboard() {
   const { currentTenantId } = useTenant();
-  const { isAdmin } = useAuth();
+  const { isAdmin, hasCapability } = useAuth();
+
+  // Дашборд агрегирует данные из нескольких ресурсов, часть из которых
+  // требует capabilities, которых у Manager по умолчанию нет
+  // (agents.read, integrations.manage — см. app.core.capabilities на
+  // backend). Не запрашиваем их без соответствующего права, иначе 403
+  // по одному ресурсу превращает в "ошибку" весь дашборд целиком.
+  const canReadAgents = isAdmin || hasCapability(CAPABILITIES.AGENTS_READ);
+  const canManageIntegrations = isAdmin || hasCapability(CAPABILITIES.INTEGRATIONS_MANAGE);
 
   const agentsQuery = useQuery({
     queryKey: ['dashboard', 'agents', currentTenantId],
     queryFn: ({ signal }) => dashboardApi.getAgents(signal),
-    enabled: !isAdmin || !!currentTenantId,
+    enabled: canReadAgents && (!isAdmin || !!currentTenantId),
   });
 
   const documentsQuery = useQuery({
@@ -99,7 +109,7 @@ export function useDashboard() {
   const keysQuery = useQuery({
     queryKey: ['dashboard', 'keys', currentTenantId],
     queryFn: ({ signal }) => dashboardApi.getKeys(signal),
-    enabled: !isAdmin || !!currentTenantId,
+    enabled: canManageIntegrations && (!isAdmin || !!currentTenantId),
   });
 
   const dialogsQuery = useQuery({
@@ -166,32 +176,39 @@ export function useDashboard() {
     totalOrders: orders.length,
   };
 
-  const actions: QuickAction[] = [
-    { 
-      label: 'Создать агента', 
-      desc: 'Настроить нового ИИ-консультанта', 
+  const allActions: QuickAction[] = [
+    {
+      label: 'Создать агента',
+      desc: 'Настроить нового ИИ-консультанта',
       icon: 'Bot',
-      href: '/agents' 
+      href: '/agents',
+      capability: CAPABILITIES.AGENTS_MANAGE,
     },
-    { 
-      label: 'Загрузить документ', 
-      desc: 'Пополнить базу знаний', 
+    {
+      label: 'Загрузить документ',
+      desc: 'Пополнить базу знаний',
       icon: 'Upload',
-      href: '/knowledge' 
+      href: '/knowledge',
+      capability: CAPABILITIES.KNOWLEDGE_WRITE,
     },
-    { 
-      label: 'Добавить позицию прайса', 
-      desc: 'Товар, услуга или цена', 
+    {
+      label: 'Добавить позицию прайса',
+      desc: 'Товар, услуга или цена',
       icon: 'Tag',
-      href: '/pricing' 
+      href: '/pricing',
+      capability: CAPABILITIES.PRICING_WRITE,
     },
-    { 
-      label: 'Выпустить API-ключ', 
-      desc: 'Для встраивания виджета', 
+    {
+      label: 'Выпустить API-ключ',
+      desc: 'Для встраивания виджета',
       icon: 'Key',
-      href: '/settings/widget' 
+      href: '/settings/widget',
+      capability: CAPABILITIES.INTEGRATIONS_MANAGE,
     },
   ];
+  const actions: QuickAction[] = allActions.filter(
+    (action) => isAdmin || hasCapability(action.capability)
+  );
 
   return {
     stats,
