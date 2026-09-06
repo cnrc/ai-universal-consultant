@@ -2,17 +2,25 @@ import { useQuery } from '@tanstack/react-query';
 import { analyticsApi, AnalyticsOverview, DailyData, AgentStats } from '../api/analytics-api';
 import { useTenant } from '@/providers/TenantProvider';
 import { useAuth } from '@/features/auth/hooks/use-auth';
+import { CAPABILITIES } from '@/shared/lib/capabilities';
 
 export const ANALYTICS_QUERY_KEY = ['analytics'];
 
 export function useAnalytics() {
   const { currentTenantId } = useTenant();
-  const { isAdmin } = useAuth();
+  const { isAdmin, hasCapability } = useAuth();
+
+  // Аналитика собирается на фронте из нескольких ресурсов. analytics.read
+  // даёт доступ только к самой аналитике — счётчик агентов дополнительно
+  // требует agents.read (см. app.core.capabilities на backend), поэтому
+  // без него просто не запрашиваем /agents/, а не показываем страницу
+  // целиком как "ошибка".
+  const canReadAgents = isAdmin || hasCapability(CAPABILITIES.AGENTS_READ);
 
   const agentsQuery = useQuery({
     queryKey: [...ANALYTICS_QUERY_KEY, 'agents', currentTenantId],
     queryFn: ({ signal }) => analyticsApi.getAgents(signal),
-    enabled: !isAdmin || !!currentTenantId,
+    enabled: canReadAgents && (!isAdmin || !!currentTenantId),
   });
 
   const dialogsQuery = useQuery({
