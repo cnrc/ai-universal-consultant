@@ -331,7 +331,7 @@ class KnowledgeDocument(BaseModel):
             "customer_id", "id", name="uk_knowledge_document_customer_identity"
         ),
         CheckConstraint(
-            "status IN ('uploaded', 'parsing', 'parsed', 'chunking', 'embedding', 'indexing', 'ready', 'failed')",
+            "status IN ('uploaded', 'parsing', 'parsed', 'chunking', 'chunked', 'embedding', 'indexing', 'ready', 'failed')",
             name="ck_knowledge_document_status",
         ),
         CheckConstraint(
