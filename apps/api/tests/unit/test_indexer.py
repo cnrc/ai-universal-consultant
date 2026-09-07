@@ -1,12 +1,11 @@
 import asyncio
 from contextlib import asynccontextmanager
-from datetime import datetime
 from unittest.mock import ANY, AsyncMock, MagicMock, patch
 from uuid import UUID, uuid4
 
 import pytest
 
-from app.core.enums import DocumentErrorCode, DocumentStatus, TaskStage
+from app.core.enums import DocumentErrorCode, DocumentStatus
 from app.models.phase2 import KnowledgeDocument, KnowledgeChunk
 from app.tasks.indexer import (
     _run_chunking,

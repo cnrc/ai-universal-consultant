@@ -13,7 +13,7 @@ from app.api.dependencies import (
     get_effective_customer_id,
     require_manager_or_admin,
 )
-from app.core.enums import DocumentErrorCode, DocumentStatus, TaskStatus
+from app.core.enums import DocumentErrorCode, DocumentStatus
 from app.services.knowledge.documents import KnowledgeService
 
 router = APIRouter(prefix="/knowledge/documents", tags=["Knowledge Base"])
