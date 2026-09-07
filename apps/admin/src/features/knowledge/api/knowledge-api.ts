@@ -5,6 +5,7 @@ export type DocumentStatus =
   | 'parsing'
   | 'parsed'
   | 'chunking'
+  | 'chunked'
   | 'embedding'
   | 'indexing'
   | 'ready'

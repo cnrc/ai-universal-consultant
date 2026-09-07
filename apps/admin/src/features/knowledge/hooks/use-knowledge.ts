@@ -8,6 +8,7 @@ const PROCESSING_STATUSES = new Set<DocumentStatus>([
   'parsing',
   'parsed',
   'chunking',
+  'chunked',
   'embedding',
   'indexing',
 ]);

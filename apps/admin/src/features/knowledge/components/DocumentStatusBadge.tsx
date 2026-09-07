@@ -28,6 +28,11 @@ const STATUS_CONFIG: Record<DocumentStatus, StatusConfig> = {
     color: 'bg-blue-100 text-blue-800',
     dot: 'bg-blue-500 animate-pulse',
   },
+  chunked: {
+    label: 'Чанки завершены',
+    color: 'bg-blue-100 text-blue-800',
+    dot: 'bg-blue-500',
+  },
   embedding: {
     label: 'Эмбеддинги',
     color: 'bg-blue-100 text-blue-800',
