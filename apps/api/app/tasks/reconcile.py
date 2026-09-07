@@ -29,9 +29,7 @@ async def _reconcile() -> int:
                 if doc is not None:
                     doc.status = "failed"
                     try:
-                        await asyncio.to_thread(
-                            release_tenant_slot, customer_id=str(doc.customer_id)
-                        )
+                        await release_tenant_slot(customer_id=str(doc.customer_id))
                         released += 1
                     except Exception:
                         logger.warning(
