@@ -1,16 +1,24 @@
 import asyncio
+from contextlib import asynccontextmanager
+from datetime import datetime
 from unittest.mock import ANY, AsyncMock, MagicMock, patch
 from uuid import UUID, uuid4
 
 import pytest
 
+from app.core.enums import DocumentErrorCode, DocumentStatus, TaskStage
 from app.models.phase2 import KnowledgeDocument, KnowledgeChunk
 from app.tasks.indexer import (
+    _run_chunking,
     _run_embedding,
     _run_indexing,
+    _run_parsing,
+    chunk_document,
     embed_document,
     index_document,
+    parse_document,
 )
+from app.integrations.storage.paths import PARSED_ARTIFACT_SUFFIX
 
 
 @pytest.fixture
@@ -23,89 +31,31 @@ def customer_id() -> str:
     return str(uuid4())
 
 
-def make_mock_session(doc):
-    session = AsyncMock()
-    session.get = AsyncMock(return_value=doc)
-    session.add = MagicMock()
-    session.delete = AsyncMock()
-    session.flush = AsyncMock()
-    session.commit = AsyncMock()
-    session.rollback = AsyncMock()
-    mock_result = MagicMock()
-    mock_result.scalars.return_value = []
-    session.execute = AsyncMock(return_value=mock_result)
-    session.__aenter__ = AsyncMock(return_value=session)
-    session.__aexit__ = AsyncMock(return_value=False)
-    return session
-
-
-def make_mock_doc(doc_id: str, cust_id: str, status: str = "pending"):
-    doc_uuid = UUID(doc_id)
-    cust_uuid = UUID(cust_id)
+def make_doc(doc_id: str, cust_id: str, status: str) -> MagicMock:
     doc = MagicMock(spec=KnowledgeDocument)
-    doc.id = doc_uuid
-    doc.customer_id = cust_uuid
+    doc.id = UUID(doc_id)
+    doc.customer_id = UUID(cust_id)
     doc.status = status
-    doc.file_path = f"customers/{cust_uuid}/knowledge/{doc_uuid}/test.txt"
+    doc.file_path = f"customers/{cust_id}/knowledge/{doc_id}/test.txt"
     doc.file_name = "test.txt"
+    doc.parsed_artifact_path = None
+    doc.chunk_count = 0
+    doc.embedded_chunk_count = 0
+    doc.progress = 0
+    doc.started_at = None
     return doc
 
 
-class TestIndexerStatusHandling:
-    @patch("app.tasks.indexer.SessionLocal")
-    @patch("app.tasks.indexer.get_storage_client")
-    @patch("app.tasks.indexer.get_extractor")
-    @patch("app.tasks.indexer.chunk_text")
-    @patch("app.tasks.indexer.embed_document")
-    def test_success_sets_status_processing_and_triggers_embedding(
-        self,
-        mock_embed_task,
-        mock_chunk_text,
-        mock_get_extractor,
-        mock_get_storage,
-        mock_session_local,
-        document_id,
-        customer_id,
-    ):
-        doc = make_mock_doc(document_id, customer_id)
-        session = make_mock_session(doc)
-        mock_session_local.return_value = session
+_UNSET = object()
 
-        mock_storage = MagicMock()
-        mock_storage.get_bytes.return_value = b"test content"
-        mock_get_storage.return_value = mock_storage
 
-        mock_extractor = MagicMock()
-        mock_extractor.extract.return_value = "test content"
-        mock_get_extractor.return_value = mock_extractor
+class FakeSession:
+    """AsyncMock-сессия с настраиваемыми ответами execute для чанков."""
 
-        mock_chunk_text.return_value = ["chunk1", "chunk2"]
-
-        asyncio.run(_run_indexing(document_id, customer_id, task_id="test-task-id"))
-
-        assert doc.status == "processing"
-        session.commit.assert_called_once()
-        mock_embed_task.delay.assert_called_once_with(
-            document_id=document_id,
-            customer_id=customer_id,
-            parent_task_id="test-task-id",
-        )
-
-        added_chunks = [call.args[0] for call in session.add.call_args_list]
-        assert [c.chunk_index for c in added_chunks] == [0, 1]
-        assert all(c.embedding is None for c in added_chunks)
-
-    @patch("app.tasks.indexer.SessionLocal")
-    @patch("app.tasks.indexer.get_storage_client")
-    def test_error_does_not_set_failed_before_retry(
-        self,
-        mock_get_storage,
-        mock_session_local,
-        document_id,
-        customer_id,
-    ):
-        doc = make_mock_doc(document_id, customer_id)
-
+    def __init__(self, doc, *, existing_chunks=None, unembedded=_UNSET):
+        self.doc = doc
+        self.existing_chunks = existing_chunks
+        self.unembedded = unembedded
         session = AsyncMock()
         session.get = AsyncMock(return_value=doc)
         session.add = MagicMock()
@@ -113,146 +63,294 @@ class TestIndexerStatusHandling:
         session.flush = AsyncMock()
         session.commit = AsyncMock()
         session.rollback = AsyncMock()
+
         mock_result = MagicMock()
-        mock_result.scalars.return_value = []
+        if existing_chunks is not None:
+            mock_result.scalars.return_value = existing_chunks
+        if unembedded is not _UNSET:
+            mock_result.scalar.return_value = unembedded
         session.execute = AsyncMock(return_value=mock_result)
+
         session.__aenter__ = AsyncMock(return_value=session)
         session.__aexit__ = AsyncMock(return_value=False)
-        mock_session_local.return_value = session
+        self.session = session
+        self.mock_result = mock_result
 
-        mock_storage = MagicMock()
-        mock_storage.get_bytes.side_effect = Exception("S3 error")
-        mock_get_storage.return_value = mock_storage
 
-        with pytest.raises(Exception, match="S3 error"):
-            asyncio.run(_run_indexing(document_id, customer_id, task_id="test-task-id"))
+def make_chunk(content: str) -> MagicMock:
+    chunk = MagicMock(spec=KnowledgeChunk)
+    chunk.content = content
+    chunk.embedding = None
+    return chunk
 
-        assert doc.status == "processing"
-        session.rollback.assert_called_once()
 
-    @patch("app.tasks.indexer.SessionLocal")
-    def test_document_not_found_returns_gracefully(
-        self,
-        mock_session_local,
-        document_id,
-        customer_id,
-    ):
-        session = AsyncMock()
-        session.get = AsyncMock(return_value=None)
-        session.__aenter__ = AsyncMock(return_value=session)
-        session.__aexit__ = AsyncMock(return_value=False)
-        mock_session_local.return_value = session
+def _noop_tenant_slot(*args, **kwargs):
+    @asynccontextmanager
+    async def _ctx(customer_id, task, **kw):
+        yield
 
-        asyncio.run(_run_indexing(document_id, customer_id, task_id="test-task-id"))
+    return _ctx(*args, **kwargs)
 
-        session.get.assert_called_once()
 
-    @patch("app.tasks.indexer.SessionLocal")
-    @patch("app.tasks.indexer.get_storage_client")
+class TestParsingTask:
+    @patch("app.tasks.indexer.chunk_document")
     @patch("app.tasks.indexer.get_extractor")
-    @patch("app.tasks.indexer.chunk_text")
-    @patch("app.tasks.indexer.embed_document")
-    def test_existing_chunks_are_deleted_on_reindex(
+    @patch("app.tasks.indexer.get_storage_client")
+    @patch("app.tasks.indexer.SessionLocal")
+    def test_parse_success_transitions_to_parsed_and_triggers_chunking(
         self,
-        mock_embed_task,
-        mock_chunk_text,
-        mock_get_extractor,
-        mock_get_storage,
         mock_session_local,
+        mock_get_storage,
+        mock_get_extractor,
+        mock_chunk_task,
         document_id,
         customer_id,
     ):
-        doc = make_mock_doc(document_id, customer_id)
-        old_chunk = MagicMock(spec=KnowledgeChunk)
-
-        session = AsyncMock()
-        session.get = AsyncMock(return_value=doc)
-        session.add = MagicMock()
-        session.delete = AsyncMock()
-        session.flush = AsyncMock()
-        session.commit = AsyncMock()
-
-        mock_execute_result = MagicMock()
-        mock_execute_result.scalars.return_value = [old_chunk]
-        session.execute = AsyncMock(return_value=mock_execute_result)
-
-        session.__aenter__ = AsyncMock(return_value=session)
-        session.__aexit__ = AsyncMock(return_value=False)
-        mock_session_local.return_value = session
+        doc = make_doc(document_id, customer_id, DocumentStatus.UPLOADED)
+        fake = FakeSession(doc)
+        mock_session_local.return_value = fake.session
 
         mock_storage = MagicMock()
-        mock_storage.get_bytes.return_value = b"test content"
+        mock_storage.get_bytes.return_value = b"raw file bytes"
         mock_get_storage.return_value = mock_storage
 
         mock_extractor = MagicMock()
-        mock_extractor.extract.return_value = "test content"
+        mock_extractor.extract.return_value = "extracted text"
         mock_get_extractor.return_value = mock_extractor
 
-        mock_chunk_text.return_value = ["new_chunk1"]
+        asyncio.run(_run_parsing(document_id, customer_id, task_id="task-123"))
 
-        asyncio.run(_run_indexing(document_id, customer_id, task_id="test-task-id"))
+        assert doc.status == DocumentStatus.PARSED
+        assert doc.progress == 25
+        assert doc.parsed_artifact_path == doc.file_path + PARSED_ARTIFACT_SUFFIX
+        assert doc.parsed_at is not None
+        fake.session.commit.assert_called_once()
+        mock_extractor.extract.assert_called_once_with(b"raw file bytes")
+        mock_chunk_task.delay.assert_called_once_with(
+            document_id=document_id,
+            customer_id=customer_id,
+            parent_task_id="task-123",
+        )
 
-        session.delete.assert_called_once_with(old_chunk)
-        assert doc.status == "processing"
+    @patch("app.tasks.indexer.chunk_document")
+    @patch("app.tasks.indexer.get_extractor")
+    @patch("app.tasks.indexer.get_storage_client")
+    @patch("app.tasks.indexer.SessionLocal")
+    def test_parse_skipped_when_document_not_in_expected_status(
+        self,
+        mock_session_local,
+        mock_get_storage,
+        mock_get_extractor,
+        mock_chunk_task,
+        document_id,
+        customer_id,
+    ):
+        doc = make_doc(document_id, customer_id, DocumentStatus.PARSED)
+        fake = FakeSession(doc)
+        mock_session_local.return_value = fake.session
+
+        asyncio.run(_run_parsing(document_id, customer_id, task_id="task-123"))
+
+        assert doc.status == DocumentStatus.PARSED
+        mock_get_storage.assert_not_called()
+        mock_get_extractor.assert_not_called()
+        mock_chunk_task.delay.assert_not_called()
+
+    @patch("app.tasks.indexer.chunk_document")
+    @patch("app.tasks.indexer.get_extractor")
+    @patch("app.tasks.indexer.get_storage_client")
+    @patch("app.tasks.indexer.SessionLocal")
+    def test_parse_failure_sets_failed_with_error_code(
+        self,
+        mock_session_local,
+        mock_get_storage,
+        mock_get_extractor,
+        mock_chunk_task,
+        document_id,
+        customer_id,
+    ):
+        doc = make_doc(document_id, customer_id, DocumentStatus.UPLOADED)
+        fake = FakeSession(doc)
+        mock_session_local.return_value = fake.session
+
+        mock_storage = MagicMock()
+        mock_storage.get_bytes.side_effect = RuntimeError("S3 unavailable")
+        mock_get_storage.return_value = mock_storage
+
+        with pytest.raises(RuntimeError, match="S3 unavailable"):
+            asyncio.run(_run_parsing(document_id, customer_id, task_id="task-123"))
+
+        assert doc.status == DocumentStatus.FAILED
+        assert doc.error_code == DocumentErrorCode.PARSE_ERROR
+        assert doc.error_message == "S3 unavailable"
+        mock_chunk_task.delay.assert_not_called()
+
+    @patch("app.tasks.indexer._is_document_cancellable", new_callable=AsyncMock)
+    @patch("app.tasks.indexer.chunk_document")
+    @patch("app.tasks.indexer.get_extractor")
+    @patch("app.tasks.indexer.get_storage_client")
+    @patch("app.tasks.indexer.SessionLocal")
+    def test_parse_aborts_when_document_deleted_before_write(
+        self,
+        mock_session_local,
+        mock_get_storage,
+        mock_get_extractor,
+        mock_chunk_task,
+        mock_is_cancellable,
+        document_id,
+        customer_id,
+    ):
+        doc = make_doc(document_id, customer_id, DocumentStatus.UPLOADED)
+        fake = FakeSession(doc)
+        mock_session_local.return_value = fake.session
+        mock_is_cancellable.return_value = True
+
+        asyncio.run(_run_parsing(document_id, customer_id, task_id="task-123"))
+
+        mock_get_storage.assert_not_called()
+        mock_chunk_task.delay.assert_not_called()
+
+
+class TestChunkingTask:
+    @patch("app.tasks.indexer.embed_document")
+    @patch("app.tasks.indexer.chunk_text")
+    @patch("app.tasks.indexer.get_storage_client")
+    @patch("app.tasks.indexer.SessionLocal")
+    def test_chunk_success_transitions_to_chunked_without_duplicates(
+        self,
+        mock_session_local,
+        mock_get_storage,
+        mock_chunk_text,
+        mock_embed_task,
+        document_id,
+        customer_id,
+    ):
+        doc = make_doc(document_id, customer_id, DocumentStatus.PARSED)
+        doc.parsed_artifact_path = doc.file_path + PARSED_ARTIFACT_SUFFIX
+        old_chunk = make_chunk("old chunk")
+        fake = FakeSession(doc, existing_chunks=[old_chunk])
+        mock_session_local.return_value = fake.session
+
+        mock_storage = MagicMock()
+        mock_storage.get_bytes.return_value = b"parsed artifact text"
+        mock_get_storage.return_value = mock_storage
+        mock_chunk_text.return_value = ["chunk1", "chunk2"]
+
+        asyncio.run(_run_chunking(document_id, customer_id, parent_task_id="parent-1"))
+
+        assert doc.status == DocumentStatus.CHUNKED
+        assert doc.chunk_count == 2
+        assert doc.progress == 50
+        mock_storage.get_bytes.assert_called_once_with(doc.parsed_artifact_path)
+        fake.session.delete.assert_called_once_with(old_chunk)
+
+        added = [call.args[0] for call in fake.session.add.call_args_list]
+        assert [c.chunk_index for c in added] == [0, 1]
+        assert all(c.embedding is None for c in added)
+
         mock_embed_task.delay.assert_called_once_with(
             document_id=document_id,
             customer_id=customer_id,
-            parent_task_id="test-task-id",
+            parent_task_id="parent-1",
         )
 
-    @patch("app.tasks.indexer.tenant_slot")
-    @patch("app.tasks.indexer._run_indexing")
-    def test_celery_task_calls_run_indexing(
-        self, mock_run_indexing, mock_tenant_slot, document_id, customer_id
+    @patch("app.tasks.indexer.embed_document")
+    @patch("app.tasks.indexer.chunk_text")
+    @patch("app.tasks.indexer.get_storage_client")
+    @patch("app.tasks.indexer.SessionLocal")
+    def test_chunk_skipped_when_document_not_in_expected_status(
+        self,
+        mock_session_local,
+        mock_get_storage,
+        mock_chunk_text,
+        mock_embed_task,
+        document_id,
+        customer_id,
     ):
-        from contextlib import asynccontextmanager
+        doc = make_doc(document_id, customer_id, DocumentStatus.EMBEDDING)
+        fake = FakeSession(doc)
+        mock_session_local.return_value = fake.session
 
-        @asynccontextmanager
-        async def _noop(customer_id, task, **kwargs):
-            yield
+        asyncio.run(_run_chunking(document_id, customer_id, parent_task_id="parent-1"))
 
-        mock_tenant_slot.side_effect = _noop
-        mock_run_indexing.return_value = None
+        mock_get_storage.assert_not_called()
+        mock_embed_task.delay.assert_not_called()
 
-        result = index_document(document_id, customer_id)
+    @patch("app.tasks.indexer.embed_document")
+    @patch("app.tasks.indexer.chunk_text")
+    @patch("app.tasks.indexer.get_storage_client")
+    @patch("app.tasks.indexer.SessionLocal")
+    def test_chunk_failure_sets_failed_with_chunk_error(
+        self,
+        mock_session_local,
+        mock_get_storage,
+        mock_chunk_text,
+        mock_embed_task,
+        document_id,
+        customer_id,
+    ):
+        doc = make_doc(document_id, customer_id, DocumentStatus.PARSED)
+        fake = FakeSession(doc)
+        mock_session_local.return_value = fake.session
 
-        mock_run_indexing.assert_called_once_with(document_id, customer_id, task_id=ANY)
-        assert f"Document {document_id} indexed successfully" in result
+        mock_chunk_text.side_effect = ValueError("bad chunk params")
+
+        with pytest.raises(ValueError, match="bad chunk params"):
+            asyncio.run(
+                _run_chunking(document_id, customer_id, parent_task_id="parent-1")
+            )
+
+        assert doc.status == DocumentStatus.FAILED
+        assert doc.error_code == DocumentErrorCode.CHUNK_ERROR
+        mock_embed_task.delay.assert_not_called()
+
+    @patch("app.tasks.indexer._is_document_cancellable", new_callable=AsyncMock)
+    @patch("app.tasks.indexer.embed_document")
+    @patch("app.tasks.indexer.chunk_text")
+    @patch("app.tasks.indexer.get_storage_client")
+    @patch("app.tasks.indexer.SessionLocal")
+    def test_chunk_aborts_when_document_deleted_before_write(
+        self,
+        mock_session_local,
+        mock_get_storage,
+        mock_chunk_text,
+        mock_embed_task,
+        mock_is_cancellable,
+        document_id,
+        customer_id,
+    ):
+        doc = make_doc(document_id, customer_id, DocumentStatus.PARSED)
+        fake = FakeSession(doc)
+        mock_session_local.return_value = fake.session
+        mock_is_cancellable.return_value = True
+
+        asyncio.run(_run_chunking(document_id, customer_id, parent_task_id="parent-1"))
+
+        fake.session.delete.assert_not_called()
+        mock_embed_task.delay.assert_not_called()
 
 
 class TestEmbeddingTask:
-    @staticmethod
-    def _make_session(doc, chunks):
-        session = AsyncMock()
-        session.get = AsyncMock(return_value=doc)
-        mock_result = MagicMock()
-        mock_result.scalars.return_value.all.return_value = chunks
-        session.execute = AsyncMock(return_value=mock_result)
-        session.commit = AsyncMock()
-        session.rollback = AsyncMock()
-        session.__aenter__ = AsyncMock(return_value=session)
-        session.__aexit__ = AsyncMock(return_value=False)
-        return session
+    def _build_session(self, doc, chunks):
+        fake = FakeSession(doc)
+        fake.mock_result.scalars.return_value.all.return_value = chunks
+        return fake.session
 
-    @staticmethod
-    def _make_chunk(content: str):
-        chunk = MagicMock(spec=KnowledgeChunk)
-        chunk.content = content
-        chunk.embedding = None
-        return chunk
-
-    @patch("app.tasks.indexer.SessionLocal")
+    @patch("app.tasks.indexer.index_document")
     @patch("app.tasks.indexer.create_embedding_adapter")
-    def test_embeds_chunks_and_sets_status_ready(
+    @patch("app.tasks.indexer.SessionLocal")
+    def test_embed_success_embeds_chunks_and_triggers_index(
         self,
-        mock_create_adapter,
         mock_session_local,
+        mock_create_adapter,
+        mock_index_task,
         document_id,
         customer_id,
     ):
-        doc = make_mock_doc(document_id, customer_id, status="processing")
-        chunks = [self._make_chunk("chunk1"), self._make_chunk("chunk2")]
-        session = self._make_session(doc, chunks)
+        doc = make_doc(document_id, customer_id, DocumentStatus.CHUNKED)
+        doc.chunk_count = 2
+        chunks = [make_chunk("chunk1"), make_chunk("chunk2")]
+        session = self._build_session(doc, chunks)
         mock_session_local.return_value = session
 
         vectors = [[0.1] * 1536, [0.2] * 1536]
@@ -260,229 +358,244 @@ class TestEmbeddingTask:
         mock_adapter.embed = AsyncMock(return_value=vectors)
         mock_create_adapter.return_value = mock_adapter
 
-        asyncio.run(
-            _run_embedding(document_id, customer_id, parent_task_id="test-parent-id")
-        )
+        asyncio.run(_run_embedding(document_id, customer_id, parent_task_id="parent-1"))
 
         mock_adapter.embed.assert_awaited_once_with(["chunk1", "chunk2"])
         assert [c.embedding for c in chunks] == vectors
-        assert doc.status == "completed"
+        assert doc.embedded_chunk_count == 2
+        assert doc.progress == 75
         session.commit.assert_called_once()
-
-    @patch("app.tasks.indexer.SessionLocal")
-    def test_no_chunks_sets_status_ready(
-        self,
-        mock_session_local,
-        document_id,
-        customer_id,
-    ):
-        doc = make_mock_doc(document_id, customer_id, status="processing")
-        session = self._make_session(doc, [])
-        mock_session_local.return_value = session
-
-        asyncio.run(
-            _run_embedding(document_id, customer_id, parent_task_id="test-parent-id")
+        mock_index_task.delay.assert_called_once_with(
+            document_id=document_id,
+            customer_id=customer_id,
+            parent_task_id="parent-1",
         )
 
-        assert doc.status == "completed"
-        session.commit.assert_called_once()
-
+    @patch("app.tasks.indexer.index_document")
     @patch("app.tasks.indexer.SessionLocal")
-    @patch("app.tasks.indexer.create_embedding_adapter")
-    def test_embedding_error_does_not_set_failed_before_retry(
+    def test_embed_no_chunks_left_triggers_index_directly(
         self,
-        mock_create_adapter,
         mock_session_local,
+        mock_index_task,
         document_id,
         customer_id,
     ):
-        doc = make_mock_doc(document_id, customer_id, status="processing")
-        chunks = [self._make_chunk("chunk1")]
-        session = self._make_session(doc, chunks)
+        doc = make_doc(document_id, customer_id, DocumentStatus.CHUNKED)
+        doc.chunk_count = 0
+        session = self._build_session(doc, [])
+        mock_session_local.return_value = session
+
+        asyncio.run(_run_embedding(document_id, customer_id, parent_task_id="parent-1"))
+
+        assert doc.progress == 75
+        assert doc.embedded_chunk_count == 0
+        mock_index_task.delay.assert_called_once()
+
+    @patch("app.tasks.indexer.index_document")
+    @patch("app.tasks.indexer.create_embedding_adapter")
+    @patch("app.tasks.indexer.SessionLocal")
+    def test_embed_skipped_when_document_not_in_expected_status(
+        self,
+        mock_session_local,
+        mock_create_adapter,
+        mock_index_task,
+        document_id,
+        customer_id,
+    ):
+        doc = make_doc(document_id, customer_id, DocumentStatus.PARSED)
+        session = self._build_session(doc, [])
+        mock_session_local.return_value = session
+
+        asyncio.run(_run_embedding(document_id, customer_id, parent_task_id="parent-1"))
+
+        mock_create_adapter.assert_not_called()
+        mock_index_task.delay.assert_not_called()
+
+    @patch("app.tasks.indexer.index_document")
+    @patch("app.tasks.indexer.create_embedding_adapter")
+    @patch("app.tasks.indexer.SessionLocal")
+    def test_embed_failure_sets_failed_with_embedding_error(
+        self,
+        mock_session_local,
+        mock_create_adapter,
+        mock_index_task,
+        document_id,
+        customer_id,
+    ):
+        doc = make_doc(document_id, customer_id, DocumentStatus.CHUNKED)
+        chunks = [make_chunk("chunk1")]
+        session = self._build_session(doc, chunks)
         mock_session_local.return_value = session
 
         mock_adapter = MagicMock()
-        mock_adapter.embed = AsyncMock(side_effect=Exception("embedding failed"))
+        mock_adapter.embed = AsyncMock(side_effect=RuntimeError("provider timeout"))
         mock_create_adapter.return_value = mock_adapter
 
-        with pytest.raises(Exception, match="embedding failed"):
+        with pytest.raises(RuntimeError, match="provider timeout"):
             asyncio.run(
-                _run_embedding(
-                    document_id, customer_id, parent_task_id="test-parent-id"
-                )
+                _run_embedding(document_id, customer_id, parent_task_id="parent-1")
             )
 
-        assert doc.status == "processing"
-        session.rollback.assert_called_once()
+        assert doc.status == DocumentStatus.FAILED
+        assert doc.error_code == DocumentErrorCode.EMBEDDING_FAILED
+        mock_index_task.delay.assert_not_called()
 
+    @patch("app.tasks.indexer._is_document_cancellable", new_callable=AsyncMock)
+    @patch("app.tasks.indexer.create_embedding_adapter")
     @patch("app.tasks.indexer.SessionLocal")
-    def test_document_not_found_returns_gracefully(
+    def test_embed_aborts_when_document_deleted_before_write(
+        self,
+        mock_session_local,
+        mock_create_adapter,
+        mock_is_cancellable,
+        document_id,
+        customer_id,
+    ):
+        doc = make_doc(document_id, customer_id, DocumentStatus.CHUNKED)
+        chunks = [make_chunk("chunk1")]
+        session = self._build_session(doc, chunks)
+        mock_session_local.return_value = session
+        mock_is_cancellable.return_value = True
+
+        mock_adapter = MagicMock()
+        mock_adapter.embed = AsyncMock()
+        mock_create_adapter.return_value = mock_adapter
+
+        asyncio.run(_run_embedding(document_id, customer_id, parent_task_id="parent-1"))
+
+        mock_adapter.embed.assert_not_awaited()
+        assert all(c.embedding is None for c in chunks)
+
+
+class TestIndexingTask:
+    @patch("app.tasks.indexer.SessionLocal")
+    def test_index_success_transitions_to_ready(
         self,
         mock_session_local,
         document_id,
         customer_id,
     ):
-        session = AsyncMock()
-        session.get = AsyncMock(return_value=None)
-        session.__aenter__ = AsyncMock(return_value=session)
-        session.__aexit__ = AsyncMock(return_value=False)
-        mock_session_local.return_value = session
+        doc = make_doc(document_id, customer_id, DocumentStatus.EMBEDDING)
+        fake = FakeSession(doc, unembedded=None)
+        mock_session_local.return_value = fake.session
 
-        asyncio.run(
-            _run_embedding(document_id, customer_id, parent_task_id="test-parent-id")
+        asyncio.run(_run_indexing(document_id, customer_id, task_id="task-1"))
+
+        assert doc.status == DocumentStatus.READY
+        assert doc.progress == 100
+        assert doc.finished_at is not None
+        fake.session.commit.assert_called_once()
+
+    @patch("app.tasks.indexer.SessionLocal")
+    def test_index_rejects_document_with_unembedded_chunks(
+        self,
+        mock_session_local,
+        document_id,
+        customer_id,
+    ):
+        doc = make_doc(document_id, customer_id, DocumentStatus.EMBEDDING)
+        fake = FakeSession(doc, unembedded=3)
+        mock_session_local.return_value = fake.session
+
+        with pytest.raises(RuntimeError, match="3 chunks without embeddings"):
+            asyncio.run(_run_indexing(document_id, customer_id, task_id="task-1"))
+
+        assert doc.status == DocumentStatus.FAILED
+        assert doc.error_code == DocumentErrorCode.INDEX_ERROR
+
+    @patch("app.tasks.indexer.SessionLocal")
+    def test_index_skipped_when_document_not_in_expected_status(
+        self,
+        mock_session_local,
+        document_id,
+        customer_id,
+    ):
+        doc = make_doc(document_id, customer_id, DocumentStatus.READY)
+        fake = FakeSession(doc, unembedded=None)
+        mock_session_local.return_value = fake.session
+
+        asyncio.run(_run_indexing(document_id, customer_id, task_id="task-1"))
+
+        assert doc.status == DocumentStatus.READY
+        fake.session.commit.assert_not_called()
+
+    @patch("app.tasks.indexer._is_document_cancellable", new_callable=AsyncMock)
+    @patch("app.tasks.indexer.SessionLocal")
+    def test_index_aborts_when_document_deleted_before_finalize(
+        self,
+        mock_session_local,
+        mock_is_cancellable,
+        document_id,
+        customer_id,
+    ):
+        doc = make_doc(document_id, customer_id, DocumentStatus.EMBEDDING)
+        fake = FakeSession(doc, unembedded=None)
+        mock_session_local.return_value = fake.session
+        mock_is_cancellable.return_value = True
+
+        asyncio.run(_run_indexing(document_id, customer_id, task_id="task-1"))
+
+        assert doc.status != DocumentStatus.READY
+        fake.session.commit.assert_not_called()
+
+
+class TestCeleryTaskWrappers:
+    @patch("app.tasks.indexer.tenant_slot")
+    @patch("app.tasks.indexer._run_parsing")
+    def test_parse_document_task_calls_run_parsing(
+        self, mock_run_parsing, mock_tenant_slot, document_id, customer_id
+    ):
+        mock_tenant_slot.side_effect = _noop_tenant_slot
+        mock_run_parsing.return_value = None
+
+        result = parse_document(document_id, customer_id)
+
+        mock_run_parsing.assert_called_once_with(
+            document_id=document_id, customer_id=customer_id, task_id=ANY
         )
+        assert f"Document {document_id} parsed successfully" in result
 
-        session.get.assert_called_once()
+    @patch("app.tasks.indexer.tenant_slot")
+    @patch("app.tasks.indexer._run_chunking")
+    def test_chunk_document_task_calls_run_chunking(
+        self, mock_run_chunking, mock_tenant_slot, document_id, customer_id
+    ):
+        mock_tenant_slot.side_effect = _noop_tenant_slot
+        mock_run_chunking.return_value = None
+
+        result = chunk_document(document_id, customer_id)
+
+        mock_run_chunking.assert_called_once_with(
+            document_id=document_id, customer_id=customer_id, parent_task_id=ANY
+        )
+        assert f"Document {document_id} chunked successfully" in result
 
     @patch("app.tasks.indexer.tenant_slot")
     @patch("app.tasks.indexer._run_embedding")
-    def test_celery_task_calls_run_embedding(
+    def test_embed_document_task_calls_run_embedding(
         self, mock_run_embedding, mock_tenant_slot, document_id, customer_id
     ):
-        from contextlib import asynccontextmanager
-
-        @asynccontextmanager
-        async def _noop(customer_id, task, **kwargs):
-            yield
-
-        mock_tenant_slot.side_effect = _noop
+        mock_tenant_slot.side_effect = _noop_tenant_slot
         mock_run_embedding.return_value = None
 
         result = embed_document(document_id, customer_id)
 
-        mock_run_embedding.assert_called_once_with(document_id, customer_id, ANY)
+        mock_run_embedding.assert_called_once_with(
+            document_id=document_id, customer_id=customer_id, parent_task_id=ANY
+        )
         assert f"Document {document_id} embedded successfully" in result
 
-
-class TestRetryBehavior:
-    """При autoretry_for=(Exception,) промежуточная ошибка НЕ должна
-    выставлять BackgroundTask.failed — статус должен остаться processing
-    до окончательного завершения (completed или failed после исчерпания повторов)."""
-
-    @patch("app.tasks.indexer.SessionLocal")
-    @patch("app.tasks.indexer.get_storage_client")
-    @patch("app.tasks.indexer.get_extractor")
-    @patch("app.tasks.indexer.chunk_text")
-    @patch("app.tasks.indexer.embed_document")
-    def test_indexing_retry_then_success_never_fails(
-        self,
-        mock_embed_task,
-        mock_chunk_text,
-        mock_get_extractor,
-        mock_get_storage,
-        mock_session_local,
-        document_id,
-        customer_id,
-    ):
-        doc = make_mock_doc(document_id, customer_id)
-
-        def make_session():
-            return make_mock_doc_session_with_tracker(doc)
-
-        fail_session = make_session()
-        success_session = make_session()
-        mock_session_local.side_effect = [fail_session, success_session]
-
-        mock_storage = MagicMock()
-        mock_storage.get_bytes.side_effect = Exception("transient S3 error")
-        mock_get_storage.return_value = mock_storage
-
-        with pytest.raises(Exception, match="transient S3 error"):
-            asyncio.run(_run_indexing(document_id, customer_id, task_id="test-task-id"))
-
-        assert doc.status == "processing"
-        fail_session.rollback.assert_called_once()
-
-        mock_storage.get_bytes.side_effect = None
-        mock_storage.get_bytes.return_value = b"ok"
-        mock_get_extractor.return_value.extract.return_value = "ok"
-        mock_chunk_text.return_value = ["c1"]
-
-        asyncio.run(_run_indexing(document_id, customer_id, task_id="test-task-id"))
-
-        assert doc.status == "processing"
-        success_session.commit.assert_called_once()
-
-    @patch("app.tasks.indexer.SessionLocal")
-    @patch("app.tasks.indexer.create_embedding_adapter")
-    def test_embedding_retry_then_success_never_fails(
-        self,
-        mock_create_adapter,
-        mock_session_local,
-        document_id,
-        customer_id,
-    ):
-        doc = make_mock_doc(document_id, customer_id, status="processing")
-        chunks = [TestEmbeddingTask._make_chunk("chunk1")]
-
-        def make_session():
-            return TestEmbeddingTask._make_session(doc, chunks)
-
-        fail_session = make_session()
-        success_session = make_session()
-        mock_session_local.side_effect = [fail_session, success_session]
-
-        mock_adapter = MagicMock()
-        mock_adapter.embed = AsyncMock(side_effect=Exception("transient error"))
-        mock_create_adapter.return_value = mock_adapter
-
-        with pytest.raises(Exception, match="transient error"):
-            asyncio.run(
-                _run_embedding(
-                    document_id, customer_id, parent_task_id="test-parent-id"
-                )
-            )
-
-        assert doc.status == "processing"
-        fail_session.rollback.assert_called_once()
-
-        mock_adapter.embed = AsyncMock(return_value=[[0.1] * 1536])
-        asyncio.run(
-            _run_embedding(document_id, customer_id, parent_task_id="test-parent-id")
-        )
-
-        assert doc.status == "completed"
-        success_session.commit.assert_called_once()
-
-    @patch("app.tasks.indexer._mark_parent_terminal_failure", new_callable=AsyncMock)
     @patch("app.tasks.indexer.tenant_slot")
-    @patch("app.tasks.indexer.SessionLocal")
-    def test_all_retries_exhausted_sets_failed(
-        self,
-        mock_session_local,
-        mock_tenant_slot,
-        mock_terminal_failure,
-        document_id,
-        customer_id,
+    @patch("app.tasks.indexer._run_indexing")
+    def test_index_document_task_calls_run_indexing(
+        self, mock_run_indexing, mock_tenant_slot, document_id, customer_id
     ):
-        from contextlib import asynccontextmanager
+        mock_tenant_slot.side_effect = _noop_tenant_slot
+        mock_run_indexing.return_value = None
 
-        from celery.exceptions import MaxRetriesExceededError
+        result = index_document(document_id, customer_id)
 
-        @asynccontextmanager
-        async def _always_fail_slot(customer_id, task, **kwargs):
-            raise MaxRetriesExceededError("retries exhausted")
-            yield  # type: ignore[unreachable]
-
-        mock_tenant_slot.side_effect = _always_fail_slot
-
-        with pytest.raises(MaxRetriesExceededError):
-            index_document.__wrapped__(document_id, customer_id)
-
-        mock_terminal_failure.assert_awaited_once()
-
-
-def make_mock_doc_session_with_tracker(doc):
-    session = AsyncMock()
-    session.get = AsyncMock(return_value=doc)
-    session.add = MagicMock()
-    session.delete = AsyncMock()
-    session.flush = AsyncMock()
-    session.commit = AsyncMock()
-    session.rollback = AsyncMock()
-    mock_result = MagicMock()
-    mock_result.scalars.return_value = []
-    session.execute = AsyncMock(return_value=mock_result)
-    session.__aenter__ = AsyncMock(return_value=session)
-    session.__aexit__ = AsyncMock(return_value=False)
-    return session
+        mock_run_indexing.assert_called_once_with(
+            document_id=document_id, customer_id=customer_id, task_id=ANY
+        )
+        assert f"Document {document_id} ready" in result
