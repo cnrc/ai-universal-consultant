@@ -21,6 +21,7 @@ PROCESSING_STATUSES = {
     DocumentStatus.PARSING,
     DocumentStatus.PARSED,
     DocumentStatus.CHUNKING,
+    DocumentStatus.CHUNKED,
     DocumentStatus.EMBEDDING,
     DocumentStatus.INDEXING,
 }
@@ -245,6 +246,54 @@ class KnowledgeService:
         await self.db.delete(doc)
         await self.db.commit()
 
+    async def retry_document(
+        self, customer_id: UUID, document_id: UUID
+    ) -> KnowledgeDocument:
+        """Перезапуск пайплайна обработки для документа в статусе failed."""
+        doc = await self.get_document_by_id(customer_id, document_id)
+
+        if doc.status != DocumentStatus.FAILED:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Document is in '{doc.status}' status. Only 'failed' documents can be retried.",
+            )
+
+        doc.status = DocumentStatus.UPLOADED
+        doc.progress = 0
+        doc.chunk_count = 0
+        doc.embedded_chunk_count = 0
+        doc.error_code = None
+        doc.error_message = None
+        doc.started_at = None
+        doc.finished_at = None
+        doc.parsed_at = None
+
+        try:
+            await self.db.commit()
+            await self.db.refresh(doc)
+        except Exception as db_exc:
+            await self.db.rollback()
+            logger.error(
+                "DB commit failed during retry reset for document %s: %s",
+                document_id,
+                db_exc,
+            )
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="Internal error resetting document for retry.",
+            )
+
+        try:
+            await self._trigger_pipeline(doc)
+        except Exception:
+            logger.exception(
+                "Failed to enqueue document pipeline on retry. "
+                "Document %s reset to 'uploaded', pipeline not started.",
+                doc.id,
+            )
+
+        return doc
+
     async def _cancel_inflight_tasks(self, doc: KnowledgeDocument) -> None:
         """Revoke Celery tasks and mark BackgroundTask records as cancelled."""
         stmt = select(BackgroundTask).where(
@@ -275,12 +324,11 @@ class KnowledgeService:
             task.status = "cancelled"
             task.finished_at = task.started_at  # preserve timing
             try:
-                await run_in_threadpool(
-                    release_tenant_slot, customer_id=str(doc.customer_id)
-                )
+                await release_tenant_slot(customer_id=str(doc.customer_id))
             except Exception:
                 logger.warning(
-                    "Failed to release tenant slot for document %s", doc.id,
+                    "Failed to release tenant slot for document %s",
+                    doc.id,
                     exc_info=True,
                 )
 

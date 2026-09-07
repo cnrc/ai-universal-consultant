@@ -48,6 +48,7 @@ class DocumentStatus(StrEnum):
     PARSING = "parsing"
     PARSED = "parsed"
     CHUNKING = "chunking"
+    CHUNKED = "chunked"
     EMBEDDING = "embedding"
     INDEXING = "indexing"
     READY = "ready"

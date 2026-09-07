@@ -31,6 +31,7 @@ PROCESSING_STATUSES = {
     DocumentStatus.PARSING,
     DocumentStatus.PARSED,
     DocumentStatus.CHUNKING,
+    DocumentStatus.CHUNKED,
     DocumentStatus.EMBEDDING,
     DocumentStatus.INDEXING,
 }
@@ -140,6 +141,15 @@ async def _run_parsing(document_id: str, customer_id: str, task_id: str) -> None
         await tracker.start(TaskStage.PARSE)
 
         try:
+            if await _is_document_cancellable(
+                session, doc_uuid, cust_uuid, (DocumentStatus.PARSING,)
+            ):
+                logger.info(
+                    "Document %s cancelled or deleted before parse write, aborting",
+                    document_id,
+                )
+                return
+
             storage = get_storage_client()
             file_bytes = storage.get_bytes(doc.file_path)
             extractor = get_extractor(doc.file_name)
@@ -258,6 +268,15 @@ async def _run_chunking(
                 overlap=settings.KNOWLEDGE_CHUNK_OVERLAP,
             )
 
+            if await _is_document_cancellable(
+                session, doc_uuid, cust_uuid, (DocumentStatus.CHUNKING,)
+            ):
+                logger.info(
+                    "Document %s cancelled or deleted before chunk write, aborting",
+                    document_id,
+                )
+                return
+
             existing = await session.execute(
                 select(KnowledgeChunk).where(
                     KnowledgeChunk.customer_id == cust_uuid,
@@ -280,7 +299,7 @@ async def _run_chunking(
                 )
 
             doc.chunk_count = len(chunks)
-            doc.status = DocumentStatus.CHUNKING
+            doc.status = DocumentStatus.CHUNKED
             doc.progress = 50
             await tracker.progress(percent=50, stage=TaskStage.CHUNK)
             await session.commit()
@@ -352,7 +371,7 @@ async def _run_embedding(
             )
             return
 
-        if doc.status not in (DocumentStatus.CHUNKING, DocumentStatus.FAILED):
+        if doc.status not in (DocumentStatus.CHUNKED, DocumentStatus.FAILED):
             logger.info(
                 "Document %s in status %s, skipping embedding", document_id, doc.status
             )
@@ -420,6 +439,12 @@ async def _run_embedding(
             await tracker.progress(percent=75, stage=TaskStage.EMBED)
             await session.commit()
 
+            index_document.delay(
+                document_id=document_id,
+                customer_id=customer_id,
+                parent_task_id=parent_task_id,
+            )
+
         except Exception as e:
             doc.status = DocumentStatus.FAILED
             doc.error_code = DocumentErrorCode.EMBEDDING_FAILED
@@ -438,7 +463,7 @@ async def _run_embedding(
     soft_time_limit=240,
 )
 def index_document(
-    self, document_id: str, customer_id: str, parent_task_id: Optional[str]
+    self, document_id: str, customer_id: str, parent_task_id: Optional[str] = None
 ) -> str:
     tid: str = parent_task_id or self.request.id
 
@@ -506,6 +531,15 @@ async def _run_indexing(document_id: str, customer_id: str, task_id: str) -> Non
             unembedded = result.scalar()
             if unembedded:
                 raise RuntimeError(f"{unembedded} chunks without embeddings")
+
+            if await _is_document_cancellable(
+                session, doc_uuid, cust_uuid, (DocumentStatus.INDEXING,)
+            ):
+                logger.info(
+                    "Document %s cancelled or deleted before index finalize, aborting",
+                    document_id,
+                )
+                return
 
             doc.status = DocumentStatus.READY
             doc.progress = 100
