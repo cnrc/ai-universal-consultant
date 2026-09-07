@@ -144,3 +144,19 @@ async def delete_document(
     service: KnowledgeService = Depends(get_knowledge_service),
 ):
     await service.delete_document(customer_id=customer_id, document_id=id)
+
+
+@router.post(
+    "/{id}/retry",
+    summary="Перезапустить обработку документа",
+    description="Сбрасывает статус failed-документа на uploaded и запускает пайплайн заново.",
+    response_model=KnowledgeDocumentResponse,
+    status_code=status.HTTP_200_OK,
+)
+async def retry_document(
+    id: UUID,
+    customer_id: UUID = Depends(get_effective_customer_id),
+    _=Depends(require_manager_or_admin),
+    service: KnowledgeService = Depends(get_knowledge_service),
+):
+    return await service.retry_document(customer_id=customer_id, document_id=id)
