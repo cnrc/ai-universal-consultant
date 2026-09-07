@@ -1,12 +1,22 @@
 import { apiClient, buildAuthHeaders } from '@/api/client';
 
+export type DocumentStatus =
+  | 'uploaded'
+  | 'parsing'
+  | 'parsed'
+  | 'chunking'
+  | 'embedding'
+  | 'indexing'
+  | 'ready'
+  | 'failed';
+
 export interface KnowledgeDocument {
   id: string;
   customer_id: string;
   file_name: string;
   file_path: string;
   source_url?: string;
-  status: 'pending' | 'processing' | 'ready' | 'error';
+  status: DocumentStatus;
   created_at: string;
   updated_at: string;
   is_processed: boolean;
