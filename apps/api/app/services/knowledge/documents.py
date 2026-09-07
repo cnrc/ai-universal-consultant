@@ -51,27 +51,39 @@ class KnowledgeService:
         if ext not in self.allowed_extensions:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Unsupported format. Allowed: {', '.join(self.allowed_extensions)}",
+                detail=(
+                    "Недопустимый формат файла. "
+                    f"Допустимые форматы: {', '.join(sorted(self.allowed_extensions))}."
+                ),
             )
 
         file_data = bytearray()
         while chunk := await file.read(1024 * 1024):
             file_data.extend(chunk)
             if len(file_data) > self.max_file_size:
+                size_label = (
+                    f"{self.max_file_size // (1024 * 1024)} MB"
+                    if self.max_file_size >= 1024 * 1024
+                    else (
+                        f"{self.max_file_size // 1024} KB"
+                        if self.max_file_size >= 1024
+                        else f"{self.max_file_size} B"
+                    )
+                )
                 raise HTTPException(
                     status_code=status.HTTP_413_CONTENT_TOO_LARGE,
-                    detail="File too large. Max: 10 MB.",
+                    detail=f"Файл слишком большой. Максимальный размер: {size_label}.",
                 )
 
         if ext == ".pdf" and not file_data.startswith(b"%PDF"):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="File corrupted or .pdf extension doesn't match content.",
+                detail="Файл повреждён или расширение .pdf не соответствует реальному содержимому файла.",
             )
         elif ext == ".docx" and not file_data.startswith(b"PK\x03\x04"):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="File corrupted or .docx extension doesn't match content.",
+                detail="Файл повреждён или расширение .docx не соответствует реальному содержимому файла.",
             )
 
         dup_stmt = select(KnowledgeDocument).where(
@@ -82,7 +94,7 @@ class KnowledgeService:
         if dup_res.scalar_one_or_none():
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="A file with this name already exists in your knowledge base.",
+                detail="Файл с таким именем уже существует в базе знаний.",
             )
 
         document_id = uuid4()
@@ -111,6 +123,9 @@ class KnowledgeService:
             file_name=filename,
             file_path=object_key,
             status=DocumentStatus.UPLOADED,
+            progress=0,
+            chunk_count=0,
+            embedded_chunk_count=0,
         )
         self.db.add(doc)
 

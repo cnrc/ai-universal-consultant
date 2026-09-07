@@ -49,7 +49,10 @@ MOCK_DOCUMENT = KnowledgeDocument(
     customer_id=TENANT_A_CUSTOMER_ID,
     file_name=TEST_FILE_NAME,
     file_path=TEST_FILE_PATH,
-    status="pending",
+    status=DocumentStatus.UPLOADED.value,
+    progress=0,
+    chunk_count=0,
+    embedded_chunk_count=0,
     created_at=datetime.now(),
     updated_at=datetime.now(),
 )
@@ -108,7 +111,7 @@ class TestKnowledgeBaseFlow:
         client: TestClient,
         tenant_a_headers: dict,
     ):
-        """Проверка критерия: Можно загрузить PDF/TXT/DOCX -> S3 пулл потоков отработал, в БД запись со статусом pending."""
+        """Проверка критерия: Можно загрузить PDF/TXT/DOCX -> S3 пулл потоков отработал, в БД запись со статусом uploaded."""
         mock_user_res = MagicMock()
         mock_user_res.scalars.return_value.first.return_value = MOCK_USER_TENANT_A
 
@@ -149,7 +152,7 @@ class TestKnowledgeBaseFlow:
         assert response.status_code == status.HTTP_201_CREATED
         data = response.json()
         assert data["file_name"] == TEST_FILE_NAME
-        assert data["status"] == "pending"
+        assert data["status"] == "uploaded"
         assert data["is_processed"] is False
         assert "knowledge/" in data["file_path"]
         assert mock_put.called, "Метод put_bytes не был вызван для сохранения в S3"
