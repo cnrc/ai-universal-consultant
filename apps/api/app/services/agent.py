@@ -226,6 +226,7 @@ class AgentService:
     ) -> AgentReplyResponse:
         budget = TimeBudget(settings.INTERACTIVE_REQUEST_BUDGET)
 
+        budget.check_budget("db_get_agent")
         async with timed("db_get_agent"):
             agent = await self._repo.get(agent_id)
 
@@ -247,6 +248,7 @@ class AgentService:
                 detail="Agent has no LLM provider configured",
             )
 
+        budget.check_budget("db_get_provider_config")
         async with timed("db_get_provider_config"):
             provider_config = await self._provider_repo.get(agent.provider_config_id)
 
@@ -256,6 +258,7 @@ class AgentService:
                 detail="LLM provider config not found",
             )
 
+        budget.check_budget("db_get_prompt_template")
         async with timed("db_get_prompt_template"):
             prompt_template = None
             if agent.prompt_template_id is not None:
