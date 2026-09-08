@@ -59,7 +59,7 @@ async def _mark_parent_terminal_failure(
 ) -> None:
     cust_uuid = UUID(customer_id)
     async with SessionLocal() as session:
-        doc = await session.get(entity=KnowledgeDocument, ident=UUID(document_id))
+        doc = await session.get(KnowledgeDocument, UUID(document_id))
         if doc is not None and doc.customer_id == cust_uuid:
             doc.status = "failed"
         tracker = TaskTracker(
@@ -227,7 +227,7 @@ async def _run_chunking(
     cust_uuid = UUID(customer_id)
 
     async with SessionLocal() as session:
-        doc = await session.get(entity=KnowledgeDocument, ident=doc_uuid)
+        doc = await session.get(KnowledgeDocument, doc_uuid)
         if doc is None or doc.customer_id != cust_uuid:
             logger.error(
                 "Document %s not found for customer %s", document_id, customer_id
