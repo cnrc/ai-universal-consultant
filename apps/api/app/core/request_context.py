@@ -1,12 +1,18 @@
 from __future__ import annotations
 
+import asyncio
 import time
 import uuid
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from contextvars import ContextVar
+from typing import Awaitable, TypeVar
 
 import httpx
 
 import structlog
+
+T = TypeVar("T")
 
 _request_id_var: ContextVar[str] = ContextVar("request_id", default="")
 
@@ -67,3 +73,39 @@ class TimeBudget:
             from app.core.provider_errors import ProviderBudgetExhaustedError
 
             raise ProviderBudgetExhaustedError(provider=stage, elapsed=self.elapsed)
+
+    async def run(self, stage: str, coro: Awaitable[T]) -> T:
+        """Выполнить async-операцию с ограничением оставшимся бюджетом и отменой при превышении."""
+        try:
+            self.check_budget(stage)
+        except Exception:
+            if asyncio.iscoroutine(coro):
+                coro.close()
+            raise
+
+        rem = self.remaining()
+        try:
+            return await asyncio.wait_for(coro, timeout=rem)
+        except (TimeoutError, asyncio.TimeoutError) as exc:
+            from app.core.provider_errors import ProviderBudgetExhaustedError
+
+            raise ProviderBudgetExhaustedError(
+                provider=stage,
+                elapsed=self.elapsed,
+            ) from exc
+
+    @asynccontextmanager
+    async def enforce(self, stage: str) -> AsyncIterator[None]:
+        """Контекстный менеджер для ограничения времени выполнения блока оставшимся бюджетом."""
+        self.check_budget(stage)
+        rem = self.remaining()
+        try:
+            async with asyncio.timeout(rem):
+                yield
+        except (TimeoutError, asyncio.TimeoutError) as exc:
+            from app.core.provider_errors import ProviderBudgetExhaustedError
+
+            raise ProviderBudgetExhaustedError(
+                provider=stage,
+                elapsed=self.elapsed,
+            ) from exc

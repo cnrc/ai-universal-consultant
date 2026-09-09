@@ -226,9 +226,9 @@ class AgentService:
     ) -> AgentReplyResponse:
         budget = TimeBudget(settings.INTERACTIVE_REQUEST_BUDGET)
 
-        budget.check_budget("db_get_agent")
         async with timed("db_get_agent"):
-            agent = await self._repo.get(agent_id)
+            async with budget.enforce("db_get_agent"):
+                agent = await self._repo.get(agent_id)
 
         if agent is None:
             raise HTTPException(
@@ -248,9 +248,11 @@ class AgentService:
                 detail="Agent has no LLM provider configured",
             )
 
-        budget.check_budget("db_get_provider_config")
         async with timed("db_get_provider_config"):
-            provider_config = await self._provider_repo.get(agent.provider_config_id)
+            async with budget.enforce("db_get_provider_config"):
+                provider_config = await self._provider_repo.get(
+                    agent.provider_config_id
+                )
 
         if provider_config is None:
             raise HTTPException(
@@ -258,11 +260,13 @@ class AgentService:
                 detail="LLM provider config not found",
             )
 
-        budget.check_budget("db_get_prompt_template")
-        async with timed("db_get_prompt_template"):
-            prompt_template = None
-            if agent.prompt_template_id is not None:
-                prompt_template = await self._prompt_repo.get(agent.prompt_template_id)
+        prompt_template = None
+        if agent.prompt_template_id is not None:
+            async with timed("db_get_prompt_template"):
+                async with budget.enforce("db_get_prompt_template"):
+                    prompt_template = await self._prompt_repo.get(
+                        agent.prompt_template_id
+                    )
 
         api_key = decrypt_value(provider_config.api_key_encrypted)
 
@@ -272,9 +276,9 @@ class AgentService:
         budget.check_budget("rag_search")
         chunks = await rag_service.similarity_search(message, budget=budget)
 
-        budget.check_budget("pricing_lookup")
         async with timed("pricing_lookup"):
-            pricelist = await pricing_service.get_full_pricelist(self._customer_id)
+            async with budget.enforce("pricing_lookup"):
+                pricelist = await pricing_service.get_full_pricelist(self._customer_id)
 
         relevant_prices = _extract_relevant_prices(message, pricelist)
 
@@ -323,9 +327,9 @@ class AgentService:
                     pass
         messages.append(LLMMessage(role="user", content=message))
 
-        budget.check_budget("llm_generate")
         try:
-            raw_response = await provider.generate(messages, budget=budget)
+            async with budget.enforce("llm_generate"):
+                raw_response = await provider.generate(messages, budget=budget)
         except ProviderError:
             raise
         except Exception as exc:
