@@ -876,3 +876,149 @@ class TestAgentReply:
 
             assert exc_info.value.provider == "llm_generate"
             mock_llm.generate.assert_not_called()
+
+    async def test_reply_db_get_agent_timeout_cancels_operation(
+        self,
+        service: AgentService,
+        mock_agent,
+    ):
+        import asyncio
+        from app.core.provider_errors import ProviderBudgetExhaustedError
+        from app.core.request_context import TimeBudget
+
+        was_cancelled = False
+
+        async def _hanging_get(*args, **kwargs):
+            nonlocal was_cancelled
+            try:
+                await asyncio.sleep(5.0)
+            except asyncio.CancelledError:
+                was_cancelled = True
+                raise
+            return mock_agent
+
+        with (
+            patch("app.core.config.settings.MIN_RETRY_BUDGET_SECONDS", 0.02),
+            patch("app.services.agent.TimeBudget", return_value=TimeBudget(0.05)),
+            patch.object(service._repo, "get", side_effect=_hanging_get),
+        ):
+            with pytest.raises(ProviderBudgetExhaustedError) as exc_info:
+                await service.reply(
+                    agent_id=mock_agent.id,
+                    message="test",
+                )
+
+            assert exc_info.value.provider == "db_get_agent"
+            assert was_cancelled is True
+
+    async def test_reply_pricing_lookup_timeout_cancels_operation(
+        self,
+        service: AgentService,
+        mock_agent,
+        mock_provider_config,
+        mock_prompt_template,
+        mock_chunks,
+    ):
+        import asyncio
+        from app.core.provider_errors import ProviderBudgetExhaustedError
+        from app.core.request_context import TimeBudget
+
+        budget = TimeBudget(10.0)
+        was_cancelled = False
+
+        async def _hanging_pricing(*args, **kwargs):
+            nonlocal was_cancelled
+            try:
+                await asyncio.sleep(5.0)
+            except asyncio.CancelledError:
+                was_cancelled = True
+                raise
+            return {"products": [], "services": []}
+
+        async def _make_budget_tiny(*args, **kwargs):
+            budget._start = budget._start - 9.96
+            return mock_chunks
+
+        with (
+            patch("app.core.config.settings.MIN_RETRY_BUDGET_SECONDS", 0.02),
+            patch.object(service._repo, "get", return_value=mock_agent),
+            patch.object(
+                service._provider_repo, "get", return_value=mock_provider_config
+            ),
+            patch.object(
+                service._prompt_repo, "get", return_value=mock_prompt_template
+            ),
+            patch("app.services.agent.decrypt_value", return_value="sk-test-key"),
+            patch(
+                "app.services.agent.RagService.similarity_search",
+                side_effect=_make_budget_tiny,
+            ),
+            patch(
+                "app.services.agent.PriceLookupService.get_full_pricelist",
+                side_effect=_hanging_pricing,
+            ),
+            patch("app.services.agent.TimeBudget", return_value=budget),
+        ):
+            with pytest.raises(ProviderBudgetExhaustedError) as exc_info:
+                await service.reply(
+                    agent_id=mock_agent.id,
+                    message="test",
+                )
+
+            assert exc_info.value.provider == "pricing_lookup"
+            assert was_cancelled is True
+
+    async def test_reply_vector_search_db_timeout_cancels_operation(
+        self,
+        service: AgentService,
+        mock_agent,
+        mock_provider_config,
+        mock_prompt_template,
+    ):
+        import asyncio
+        from app.core.provider_errors import ProviderBudgetExhaustedError
+        from app.core.request_context import TimeBudget
+
+        budget = TimeBudget(10.0)
+        was_cancelled = False
+
+        async def _hanging_vector_search(*args, **kwargs):
+            nonlocal was_cancelled
+            try:
+                await asyncio.sleep(5.0)
+            except asyncio.CancelledError:
+                was_cancelled = True
+                raise
+            return []
+
+        async def _make_budget_tiny(*args, **kwargs):
+            budget._start = budget._start - 9.96
+            return [0.1] * 1536
+
+        with (
+            patch("app.core.config.settings.MIN_RETRY_BUDGET_SECONDS", 0.02),
+            patch.object(service._repo, "get", return_value=mock_agent),
+            patch.object(
+                service._provider_repo, "get", return_value=mock_provider_config
+            ),
+            patch.object(
+                service._prompt_repo, "get", return_value=mock_prompt_template
+            ),
+            patch("app.services.agent.decrypt_value", return_value="sk-test-key"),
+            patch(
+                "app.services.knowledge.rag.embed_text", side_effect=_make_budget_tiny
+            ),
+            patch(
+                "app.repositories.rag.RagRepository.similarity_search",
+                side_effect=_hanging_vector_search,
+            ),
+            patch("app.services.agent.TimeBudget", return_value=budget),
+        ):
+            with pytest.raises(ProviderBudgetExhaustedError) as exc_info:
+                await service.reply(
+                    agent_id=mock_agent.id,
+                    message="test",
+                )
+
+            assert exc_info.value.provider == "vector_search_db"
+            assert was_cancelled is True

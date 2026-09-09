@@ -199,3 +199,69 @@ class TestIndexerStatusHandling:
 
         mock_run_indexing.assert_called_once_with(document_id, customer_id)
         assert f"Document {document_id} indexed successfully" in result
+
+    @patch("app.tasks.indexer.SessionLocal")
+    @patch("app.tasks.indexer.get_storage_client")
+    @patch("app.tasks.indexer.get_extractor")
+    @patch("app.tasks.indexer.chunk_text")
+    @patch("app.tasks.indexer.create_embedding_adapter")
+    def test_run_indexing_passes_background_request_budget(
+        self,
+        mock_create_adapter,
+        mock_chunk_text,
+        mock_get_extractor,
+        mock_get_storage,
+        mock_session_local,
+        document_id,
+        customer_id,
+    ):
+        from app.core.config import settings
+        from app.core.request_context import TimeBudget
+
+        doc = make_mock_doc(document_id, customer_id)
+        session = make_mock_session(doc)
+        mock_session_local.return_value = session
+
+        mock_storage = MagicMock()
+        mock_storage.get_bytes.return_value = b"test content"
+        mock_get_storage.return_value = mock_storage
+
+        mock_extractor = MagicMock()
+        mock_extractor.extract.return_value = "test content"
+        mock_get_extractor.return_value = mock_extractor
+
+        mock_chunk_text.return_value = ["chunk1"]
+        mock_adapter = MagicMock()
+        mock_adapter.embed = AsyncMock(return_value=[[0.1] * 1536])
+        mock_create_adapter.return_value = mock_adapter
+
+        asyncio.run(_run_indexing(document_id, customer_id))
+
+        mock_adapter.embed.assert_called_once()
+        _, kwargs = mock_adapter.embed.call_args
+        passed_budget = kwargs.get("budget")
+        assert isinstance(passed_budget, TimeBudget)
+        assert passed_budget._budget == settings.BACKGROUND_REQUEST_BUDGET
+
+    @pytest.mark.asyncio
+    async def test_embedding_adapter_forwards_budget(self):
+        from app.core.request_context import TimeBudget
+        from app.tasks.embeddings import EmbeddingAdapterImpl
+
+        adapter = EmbeddingAdapterImpl()
+        budget = TimeBudget(300.0)
+
+        with patch(
+            "app.tasks.embeddings.embed_text", new_callable=AsyncMock
+        ) as mock_embed:
+            mock_embed.return_value = [0.1, 0.2]
+
+            res_list = await adapter.embed(["test1", "test2"], budget=budget)
+            assert len(res_list) == 2
+            assert mock_embed.call_count == 2
+            for call in mock_embed.call_args_list:
+                assert call.kwargs.get("budget") is budget
+
+            res_one = await adapter.embed_one("test3", budget=budget)
+            assert res_one == [0.1, 0.2]
+            assert mock_embed.call_args.kwargs.get("budget") is budget
