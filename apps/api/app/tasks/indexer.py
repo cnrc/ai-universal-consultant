@@ -6,6 +6,7 @@ from celery import shared_task
 from sqlalchemy import select
 
 from app.core.config import settings
+from app.core.request_context import TimeBudget
 from app.db.session import SessionLocal
 from app.integrations.storage.factory import get_storage_client
 from app.models.phase2 import KnowledgeDocument, KnowledgeChunk
@@ -19,6 +20,7 @@ logger = logging.getLogger(__name__)
 async def _run_indexing(document_id: str, customer_id: str) -> None:
     doc_uuid = UUID(document_id)
     cust_uuid = UUID(customer_id)
+    budget = TimeBudget(settings.BACKGROUND_REQUEST_BUDGET)
 
     async with SessionLocal() as session:
         doc = await session.get(KnowledgeDocument, doc_uuid)
@@ -45,7 +47,7 @@ async def _run_indexing(document_id: str, customer_id: str) -> None:
             )
 
             adapter = create_embedding_adapter()
-            embeddings = await adapter.embed(chunks)
+            embeddings = await adapter.embed(chunks, budget=budget)
 
             existing = await session.execute(
                 select(KnowledgeChunk).where(
