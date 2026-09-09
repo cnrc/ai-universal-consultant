@@ -7,6 +7,8 @@ from decimal import Decimal
 
 from pydantic import BaseModel, Field, ConfigDict
 
+from app.core.enums import ProcessingStatus
+
 
 # Order Schemas
 class OrderItemBase(BaseModel):
@@ -162,7 +164,7 @@ class NotificationLogResponse(BaseModel):
     target_value: str
     subject: Optional[str]
     body: str
-    status: str
+    status: ProcessingStatus
     sent_at: Optional[datetime]
     error_message: Optional[str]
     created_at: datetime

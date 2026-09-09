@@ -1,10 +1,16 @@
 'use client';
 
 import { useState } from 'react';
+import dynamic from 'next/dynamic';
 import { useAnalytics } from './hooks/use-analytics';
-import { OverviewTab } from './components/OverviewTab';
-import { AgentsTab } from './components/AgentsTab';
 import { LayoutDashboard, Bot } from 'lucide-react';
+import { DataState } from '@/shared/components/ui';
+import { usePagePerformance } from '@/shared/hooks/use-page-performance';
+import { PagePerfProfiler } from '@/shared/components/ui/PagePerfProfiler';
+
+// OverviewTab тянет recharts — грузим только когда реально активна эта вкладка.
+const OverviewTab = dynamic(() => import('./components/OverviewTab').then((m) => m.OverviewTab));
+const AgentsTab = dynamic(() => import('./components/AgentsTab').then((m) => m.AgentsTab));
 
 type TabType = 'overview' | 'agents';
 
@@ -15,15 +21,9 @@ const TABS: { id: TabType; label: string; icon: React.ReactNode }[] = [
 
 export function AnalyticsPage() {
   const [activeTab, setActiveTab] = useState<TabType>('overview');
-  const { overview, dailyData, agentsStats, isLoading } = useAnalytics();
+  const { overview, dailyData, agentsStats, isLoading, isError, refetch } = useAnalytics();
 
-  if (isLoading) {
-    return (
-      <div className="flex items-center justify-center min-h-[60vh]">
-        <div className="animate-pulse text-muted-foreground">Загрузка аналитики...</div>
-      </div>
-    );
-  }
+  usePagePerformance('analytics', isLoading);
 
   const renderTab = () => {
     switch (activeTab) {
@@ -37,6 +37,7 @@ export function AnalyticsPage() {
   };
 
   return (
+    <PagePerfProfiler id="analytics">
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
@@ -64,7 +65,18 @@ export function AnalyticsPage() {
         ))}
       </div>
 
-      {renderTab()}
+      {isLoading || isError ? (
+        <DataState
+          isLoading={isLoading}
+          isError={isError}
+          onRetry={refetch}
+          loadingLabel="Загружаем аналитику…"
+          errorLabel="Не удалось загрузить аналитику"
+        />
+      ) : (
+        renderTab()
+      )}
     </div>
+    </PagePerfProfiler>
   );
 }

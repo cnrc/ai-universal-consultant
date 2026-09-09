@@ -24,8 +24,8 @@ export function useKnowledge() {
 
   const documentsQuery = useQuery({
     queryKey: [...KNOWLEDGE_QUERY_KEY, currentTenantId],
-    queryFn: async () => {
-      const docs = await knowledgeApi.getDocuments();
+    queryFn: async ({ signal }) => {
+      const docs = await knowledgeApi.getDocuments(signal);
       
       const orgName = 'Организация';
       

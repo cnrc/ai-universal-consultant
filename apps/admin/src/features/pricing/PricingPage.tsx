@@ -1,18 +1,23 @@
 'use client';
 
 import { useState } from 'react';
+import dynamic from 'next/dynamic';
 import { usePricing, Product, Service, PriceItem } from './hooks/use-pricing';
-import { ProductsTab } from './components/ProductsTab';
-import { ServicesTab } from './components/ServicesTab';
-import { PricesTab } from './components/PricesTab';
-import { ImportTab } from './components/ImportTab';
-import { LookupTab } from './components/LookupTab';
-import { ProductModal } from './components/ProductModal';
-import { ServiceModal } from './components/ServiceModal';
-import { PriceModal } from './components/PriceModal';
-import { Alert, AlertDescription } from '@/shared/components/ui/Alert';
-import { Button } from '@/shared/components/ui/Button';
-import { Icons } from '@/shared/components/ui/Icons';
+import { DataState } from '@/shared/components/ui';
+import { usePagePerformance } from '@/shared/hooks/use-page-performance';
+import { PagePerfProfiler } from '@/shared/components/ui/PagePerfProfiler';
+
+// Только активная вкладка реально нужна на экране — грузим остальные по требованию.
+const ProductsTab = dynamic(() => import('./components/ProductsTab').then((m) => m.ProductsTab));
+const ServicesTab = dynamic(() => import('./components/ServicesTab').then((m) => m.ServicesTab));
+const PricesTab = dynamic(() => import('./components/PricesTab').then((m) => m.PricesTab));
+const ImportTab = dynamic(() => import('./components/ImportTab').then((m) => m.ImportTab));
+const LookupTab = dynamic(() => import('./components/LookupTab').then((m) => m.LookupTab));
+
+// Модалки нужны только когда открыты — не в первом бандле страницы.
+const ProductModal = dynamic(() => import('./components/ProductModal').then((m) => m.ProductModal), { ssr: false });
+const ServiceModal = dynamic(() => import('./components/ServiceModal').then((m) => m.ServiceModal), { ssr: false });
+const PriceModal = dynamic(() => import('./components/PriceModal').then((m) => m.PriceModal), { ssr: false });
 
 type TabType = 'products' | 'services' | 'prices' | 'import' | 'lookup';
 
@@ -72,6 +77,8 @@ export function PricingPage() {
     category: selectedCategory === 'all' ? undefined : selectedCategory,
   });
 
+  usePagePerformance('pricing', isLoading);
+
   const handleSearch = (query: string) => {
     setSearchQuery(query);
   };
@@ -112,35 +119,9 @@ export function PricingPage() {
     setPriceModal({ isOpen: false, price: null });
   };
 
-  if (isLoading) {
-    return (
-      <div className="flex items-center justify-center min-h-[60vh]">
-        <div className="animate-pulse text-muted-foreground">Загрузка...</div>
-      </div>
-    );
-  }
-
-  if (isError) {
-    return (
-      <div className="flex items-center justify-center min-h-[60vh]">
-        <Alert variant="destructive" className="max-w-md">
-          <Icons.AlertCircle className="h-4 w-4" />
-          <AlertDescription>
-            Ошибка загрузки данных
-            <Button
-              variant="outline"
-              size="sm"
-              className="mt-2"
-              onClick={() => refetch()}
-            >
-              <Icons.RefreshCw className="h-4 w-4 mr-1" />
-              Попробовать снова
-            </Button>
-          </AlertDescription>
-        </Alert>
-      </div>
-    );
-  }
+  // Вкладки "Импорт" и "Поиск цены" не зависят от загрузки товаров/услуг/цен —
+  // их не нужно блокировать, пока грузятся остальные данные.
+  const tabDependsOnCatalog = activeTab === 'products' || activeTab === 'services' || activeTab === 'prices';
 
   const renderTab = () => {
     switch (activeTab) {
@@ -206,6 +187,7 @@ export function PricingPage() {
   };
 
   return (
+    <PagePerfProfiler id="pricing">
     <div className="space-y-6">
       <div>
         <h1 className="text-2xl font-bold">Прайс-лист</h1>
@@ -230,7 +212,17 @@ export function PricingPage() {
         ))}
       </div>
 
-      {renderTab()}
+      {tabDependsOnCatalog && (isLoading || isError) ? (
+        <DataState
+          isLoading={isLoading}
+          isError={isError}
+          onRetry={refetch}
+          loadingLabel="Загружаем прайс-лист…"
+          errorLabel="Не удалось загрузить данные"
+        />
+      ) : (
+        renderTab()
+      )}
 
       {/* Модалка товаров */}
       <ProductModal
@@ -280,5 +272,6 @@ export function PricingPage() {
         isLoading={createPrice.isPending || updatePrice.isPending}
       />
     </div>
+    </PagePerfProfiler>
   );
 }

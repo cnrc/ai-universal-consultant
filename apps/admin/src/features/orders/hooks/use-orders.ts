@@ -12,8 +12,8 @@ export function useOrders(dialogId?: string) {
 
   const ordersQuery = useQuery({
     queryKey: [...ORDERS_QUERY_KEY, currentTenantId, dialogId],
-    queryFn: async () => {
-      const data = await ordersApi.getOrders();
+    queryFn: async ({ signal }) => {
+      const data = await ordersApi.getOrders(undefined, signal);
       return data.orders;
     },
     enabled: !isAdmin || !!currentTenantId,

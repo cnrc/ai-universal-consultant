@@ -30,12 +30,12 @@ export function useAgents() {
 
   const agentsQuery = useQuery({
     queryKey: [...AGENTS_QUERY_KEY, currentTenantId],
-    queryFn: async () => {
-      const agents = await agentsApi.getAll();
+    queryFn: async ({ signal }) => {
+      const agents = await agentsApi.getAll(undefined, signal);
       
       const [llmProviders, prompts] = await Promise.all([
-        llmApi.getAll(),
-        promptsApi.getAll(),
+        llmApi.getAll(signal),
+        promptsApi.getAll(undefined, signal),
       ]);
 
       const llmMap = new Map(

@@ -19,6 +19,7 @@ from sqlalchemy import (
     ForeignKeyConstraint,
     Integer,
     BigInteger,
+    CheckConstraint,
 )
 from sqlalchemy.dialects.postgresql import BYTEA, JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -267,6 +268,10 @@ class KnowledgeDocument(BaseModel):
         ),
         UniqueConstraint(
             "customer_id", "id", name="uk_knowledge_document_customer_identity"
+        ),
+        CheckConstraint(
+            "status IN ('pending', 'processing', 'completed', 'failed')",
+            name="ck_knowledge_document_status",
         ),
     )
 

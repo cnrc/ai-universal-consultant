@@ -14,12 +14,12 @@ export function usePrompts() {
 
   const query = useQuery<PromptTemplate[]>({
     queryKey: ['prompts', currentOrgId],
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       let url = '/prompt-templates/';
       if (isAdmin && currentOrgId) {
         url += `?organization_id=${currentOrgId}`;
       }
-      return await promptsApi.getAll(url);
+      return await promptsApi.getAll(url, signal);
     },
     enabled: !isAdmin || !!currentOrgId,
   });

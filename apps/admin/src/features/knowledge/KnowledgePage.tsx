@@ -6,12 +6,17 @@ import { useKnowledge, Document } from './hooks/use-knowledge';
 import { DocumentTable } from './components/DocumentTable';
 import { UploadZone } from './components/UploadZone';
 import { useToast } from '@/shared/hooks/use-toast';
+import { DataState } from '@/shared/components/ui';
+import { usePagePerformance } from '@/shared/hooks/use-page-performance';
+import { PagePerfProfiler } from '@/shared/components/ui/PagePerfProfiler';
 
 export function KnowledgePage() {
   const { success, error } = useToast();
   const { 
     documents, 
     isLoading, 
+    isError,
+    refetch,
     uploadDocument, 
     deleteDocument,
     downloadDocument,
@@ -19,6 +24,8 @@ export function KnowledgePage() {
     isSearching,
     isUploading,
   } = useKnowledge();
+
+  usePagePerformance('knowledge', isLoading);
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState<Document[] | null>(null);
 
@@ -101,15 +108,8 @@ export function KnowledgePage() {
 
   const displayedDocs = searchResults !== null ? searchResults : filteredDocs;
 
-  if (isLoading) {
-    return (
-      <div className="flex items-center justify-center min-h-[60vh]">
-        <div className="animate-pulse text-muted-foreground">Загрузка...</div>
-      </div>
-    );
-  }
-
   return (
+    <PagePerfProfiler id="knowledge">
     <div className="space-y-6">
       <div>
         <h1 className="text-2xl font-bold">База знаний</h1>
@@ -163,13 +163,24 @@ export function KnowledgePage() {
         </div>
       )}
 
-      <DocumentTable
-        documents={displayedDocs}
-        searchQuery={searchQuery}
-        isSearching={isSearching}
-        onDelete={handleDelete}
-        onDownload={handleDownload}
-      />
+      {isLoading || isError ? (
+        <DataState
+          isLoading={isLoading}
+          isError={isError}
+          onRetry={refetch}
+          loadingLabel="Загружаем документы…"
+          errorLabel="Не удалось загрузить список документов"
+        />
+      ) : (
+        <DocumentTable
+          documents={displayedDocs}
+          searchQuery={searchQuery}
+          isSearching={isSearching}
+          onDelete={handleDelete}
+          onDownload={handleDownload}
+        />
+      )}
     </div>
+    </PagePerfProfiler>
   );
 }

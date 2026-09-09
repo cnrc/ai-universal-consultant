@@ -5,19 +5,17 @@ import { ProfileSection } from './components/ProfileSection';
 import { OrganizationSection } from './components/OrganizationSection';
 import { TechnicalSection } from './components/TechnicalSection';
 import { DangerZone } from './components/DangerZone';
+import { DataState } from '@/shared/components/ui';
+import { usePagePerformance } from '@/shared/hooks/use-page-performance';
+import { PagePerfProfiler } from '@/shared/components/ui/PagePerfProfiler';
 
 export function SettingsPage() {
-  const { isLoading } = useSettings();
+  const { isLoading, isError, refetch } = useSettings();
 
-  if (isLoading) {
-    return (
-      <div className="flex items-center justify-center min-h-[60vh]">
-        <div className="animate-pulse text-muted-foreground">Загрузка...</div>
-      </div>
-    );
-  }
+  usePagePerformance('settings', isLoading);
 
   return (
+    <PagePerfProfiler id="settings">
     <div className="space-y-6 max-w-2xl">
       <div>
         <h1 className="text-2xl font-bold">Настройки</h1>
@@ -26,10 +24,23 @@ export function SettingsPage() {
         </p>
       </div>
 
-      <ProfileSection />
-      <OrganizationSection />
-      <TechnicalSection />
-      <DangerZone />
+      {isLoading || isError ? (
+        <DataState
+          isLoading={isLoading}
+          isError={isError}
+          onRetry={refetch}
+          loadingLabel="Загружаем настройки…"
+          errorLabel="Не удалось загрузить настройки организации"
+        />
+      ) : (
+        <>
+          <ProfileSection />
+          <OrganizationSection />
+          <TechnicalSection />
+          <DangerZone />
+        </>
+      )}
     </div>
+    </PagePerfProfiler>
   );
 }

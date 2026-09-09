@@ -10,6 +10,7 @@ from app.repositories.chat import (
     DialogRepository,
     DialogMessageRepository,
 )
+from app.repositories.tasks import AsyncTaskRepository
 
 __all__ = [
     "BaseRepository",
@@ -22,4 +23,5 @@ __all__ = [
     "LeadRepository",
     "DialogRepository",
     "DialogMessageRepository",
+    "AsyncTaskRepository",
 ]

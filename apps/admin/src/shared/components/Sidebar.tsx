@@ -45,7 +45,7 @@ export function Sidebar() {
 
   const { data: myOrganization } = useQuery({
     queryKey: ['my-organization'],
-    queryFn: organizationsApi.getMyOrganization,
+    queryFn: ({ signal }) => organizationsApi.getMyOrganization(signal),
     enabled: !isAdmin && !!user,
   });
 

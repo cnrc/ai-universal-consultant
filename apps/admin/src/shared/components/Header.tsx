@@ -21,15 +21,15 @@ export function Header() {
 
   const { data: myOrganization } = useQuery({
     queryKey: ['my-organization'],
-    queryFn: organizationsApi.getMyOrganization,
+    queryFn: ({ signal }) => organizationsApi.getMyOrganization(signal),
     enabled: !isAdmin && !!user,
   });
 
   const { data: adminOrganization } = useQuery({
     queryKey: ['admin-organization', currentTenantId],
-    queryFn: () => {
+    queryFn: ({ signal }) => {
       if (currentTenantId) {
-        return organizationsApi.getById(currentTenantId);
+        return organizationsApi.getById(currentTenantId, signal);
       }
       return null;
     },

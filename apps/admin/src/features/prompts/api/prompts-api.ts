@@ -21,8 +21,8 @@ export interface UpdatePromptDto {
 }
 
 export const promptsApi = {
-  getAll: (url?: string) => apiClient<PromptTemplate[]>(url || '/prompt-templates/'),
-  getById: (id: string) => apiClient<PromptTemplate>(`/prompt-templates/${id}`),
+  getAll: (url?: string, signal?: AbortSignal) => apiClient<PromptTemplate[]>(url || '/prompt-templates/', { signal }),
+  getById: (id: string, signal?: AbortSignal) => apiClient<PromptTemplate>(`/prompt-templates/${id}`, { signal }),
   create: (data: CreatePromptDto) =>
     apiClient<PromptTemplate>('/prompt-templates/', {
       method: 'POST',

@@ -472,7 +472,7 @@ class TestEscalationNotifications:
 
             updated = await log_repo.mark_sent(logs[0].id)
             assert updated is not None
-            assert updated.status == "sent"
+            assert updated.status == "completed"
             assert updated.sent_at is not None
 
     async def test_notification_log_mark_failed(

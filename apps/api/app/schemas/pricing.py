@@ -9,6 +9,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from app.core.enums import ProcessingStatus, TaskStage
+
 
 class ProductBase(BaseModel):
     """Базовые поля товара."""
@@ -140,13 +142,18 @@ class PriceImportResponse(BaseModel):
     """Ответ на запрос импорта."""
 
     task_id: str = Field(..., description="ID задачи Celery")
-    status: str = Field(default="pending", description="Статус задачи")
+    status: ProcessingStatus = Field(
+        default=ProcessingStatus.PENDING, description="Статус задачи"
+    )
 
 
 class PriceImportStatus(BaseModel):
     """Статус импорта прайс-листа."""
 
     task_id: str
-    status: str
+    status: ProcessingStatus
+    progress: int = 0
+    stage: Optional[TaskStage] = None
+    error_code: Optional[str] = None
     result: Optional[dict] = None
     error: Optional[str] = None

@@ -42,9 +42,9 @@ export interface SupportedProviderType {
 }
 
 export const llmApi = {
-  getAll: () => apiClient<LLMProvider[]>('/llm-provider-configs/'),
-  getById: (id: string) => apiClient<LLMProvider>(`/llm-provider-configs/${id}`),
-  getSupportedTypes: () => apiClient<SupportedProviderType[]>('/llm-provider-configs/supported-types'),
+  getAll: (signal?: AbortSignal) => apiClient<LLMProvider[]>('/llm-provider-configs/', { signal }),
+  getById: (id: string, signal?: AbortSignal) => apiClient<LLMProvider>(`/llm-provider-configs/${id}`, { signal }),
+  getSupportedTypes: (signal?: AbortSignal) => apiClient<SupportedProviderType[]>('/llm-provider-configs/supported-types', { signal }),
   create: (data: CreateLLMProviderDto) =>
     apiClient<LLMProvider>('/llm-provider-configs/', {
       method: 'POST',

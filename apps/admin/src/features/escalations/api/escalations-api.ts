@@ -29,7 +29,7 @@ export interface GetEscalationsParams {
 }
 
 export const escalationsApi = {
-  getEscalations: (params: GetEscalationsParams = {}) => {
+  getEscalations: (params: GetEscalationsParams = {}, signal?: AbortSignal) => {
     const searchParams = new URLSearchParams();
 
     if (params.status) {
@@ -45,7 +45,7 @@ export const escalationsApi = {
     const queryString = searchParams.toString();
     const endpoint = queryString ? `/escalations/?${queryString}` : '/escalations/';
 
-    return apiClient<EscalationListResponse>(endpoint);
+    return apiClient<EscalationListResponse>(endpoint, { signal });
   },
 
   getEscalation: (id: string) => apiClient<EscalationEvent>(`/escalations/${id}`),

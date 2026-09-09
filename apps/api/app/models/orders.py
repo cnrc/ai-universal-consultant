@@ -245,7 +245,7 @@ class NotificationLog(BaseModelNoUpdate):
             name="ck_notification_log_type",
         ),
         CheckConstraint(
-            "status IN ('pending', 'sent', 'failed')",
+            "status IN ('pending', 'completed', 'failed')",
             name="ck_notification_log_status",
         ),
         Index(

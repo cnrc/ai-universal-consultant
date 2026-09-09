@@ -2,6 +2,7 @@
 Celery задачи для импорта прайс-листа из Excel/CSV.
 """
 
+import asyncio
 import csv
 import io
 import logging
@@ -17,12 +18,15 @@ from celery import Task
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.core.config import settings
+from app.core.enums import TaskErrorCode, TaskStage, TaskType
 from app.repositories.pricing import (
     ProductRepository,
     ServiceRepository,
     PriceItemRepository,
 )
 from app.tasks.celery_app import app
+from app.tasks.tenant_limit import tenant_slot
+from app.tasks.tracker import TaskTracker
 
 logger = logging.getLogger(__name__)
 
@@ -133,21 +137,21 @@ async def import_price_row(
     currency = row.get("currency", "RUB").strip()
 
     if not name:
-        return {"status": "error", "message": "Missing name"}
+        return {"status": "failed", "message": "Missing name"}
 
     if not price_value:
-        return {"status": "error", "message": "Missing price"}
+        return {"status": "failed", "message": "Missing price"}
 
     try:
         price = float(str(price_value).replace(",", "."))
     except (ValueError, TypeError):
-        return {"status": "error", "message": f"Invalid price: {price_value}"}
+        return {"status": "failed", "message": f"Invalid price: {price_value}"}
 
     try:
         if row_type == "product":
             sku = row.get("sku", "").strip()
             if not sku:
-                return {"status": "error", "message": "Missing SKU for product"}
+                return {"status": "failed", "message": "Missing SKU for product"}
 
             product = await product_repo.upsert(
                 customer_id=customer_id,
@@ -221,44 +225,84 @@ async def import_price_row(
 
         else:
             return {
-                "status": "error",
+                "status": "failed",
                 "message": f"Unknown type: {row_type}",
             }
 
     except Exception as e:
         logger.exception(f"Error importing row: {row}")
-        return {"status": "error", "message": str(e)}
+        return {"status": "failed", "message": str(e)}
 
 
-@app.task(bind=True, base=DatabaseTask, name="app.tasks.prices.import_pricelist")
+async def _mark_price_import_terminal_failure(
+    task_id: str, customer_id: str, resource_id: str
+) -> None:
+    cust_uuid = UUID(customer_id)
+    async with AsyncSessionLocal() as session:
+        tracker = TaskTracker(
+            session, task_id, TaskType.PRICE_IMPORT, cust_uuid, resource_id=resource_id
+        )
+        await tracker.ensure_created()
+        await tracker.fail(
+            TaskErrorCode.TENANT_SLOT_UNAVAILABLE,
+            "Превышено число попыток получить слот организации; импорт отменён",
+            TaskStage.DOWNLOAD,
+        )
+        await session.commit()
+
+
+@app.task(
+    bind=True,
+    base=DatabaseTask,
+    name="app.tasks.prices.import_pricelist",
+    time_limit=1200,
+    soft_time_limit=1140,
+)
 def import_pricelist(self, customer_id: str, file_url: str) -> dict:
-    import asyncio
+    async def _process():
+        async with tenant_slot(customer_id, self):
+            return await _import()
 
     async def _import():
         db = await self.get_db()
+        customer_uuid = UUID(customer_id)
+        tracker = TaskTracker(
+            db,
+            self.request.id,
+            TaskType.PRICE_IMPORT,
+            customer_uuid,
+            resource_id=file_url,
+        )
+        await tracker.ensure_created()
+
         try:
-            customer_uuid = UUID(customer_id)
+            await tracker.start(TaskStage.DOWNLOAD)
 
             logger.info(f"Downloading file from {file_url}")
             content = download_file(file_url)
+            await tracker.progress(10, TaskStage.PARSE)
 
             if file_url.lower().endswith(".csv"):
                 rows = parse_csv(content)
             elif file_url.lower().endswith((".xlsx", ".xls")):
                 rows = parse_excel(content)
             else:
+                await tracker.fail(
+                    TaskErrorCode.UNSUPPORTED_FORMAT,
+                    "Unsupported file format. Use CSV or Excel.",
+                )
+                await db.commit()
                 return {
-                    "status": "error",
+                    "status": "failed",
                     "message": "Unsupported file format. Use CSV or Excel.",
                 }
-
-            logger.info(f"Parsed {len(rows)} rows")
 
             product_repo = ProductRepository(db)
             service_repo = ServiceRepository(db)
             price_repo = PriceItemRepository(db)
 
             results = []
+            total = len(rows)
             for idx, row in enumerate(rows, start=1):
                 result = await import_price_row(
                     customer_uuid,
@@ -269,10 +313,16 @@ def import_pricelist(self, customer_id: str, file_url: str) -> dict:
                 )
                 result["row"] = idx
                 results.append(result)
+                if idx % 10 == 0 or idx == total:
+                    await tracker.progress(
+                        round(idx / total * 100), TaskStage.IMPORT_ROWS
+                    )
 
             success_count = sum(1 for r in results if r.get("status") == "success")
             error_count = len(results) - success_count
 
+            await tracker.complete(TaskStage.IMPORT_ROWS)
+            await db.commit()
             return {
                 "status": "completed",
                 "total": len(results),
@@ -281,13 +331,40 @@ def import_pricelist(self, customer_id: str, file_url: str) -> dict:
                 "details": results,
             }
 
+        except ValueError as ve:
+            code = (
+                TaskErrorCode.FILE_TOO_LARGE
+                if "too large" in str(ve).lower()
+                else TaskErrorCode.DOWNLOAD_FAILED
+            )
+            await tracker.fail(code, str(ve))
+            await db.commit()
+            return {
+                "status": "failed",
+                "message": str(ve),
+            }
+
         except Exception as e:
             logger.exception("Error importing pricelist")
+            await tracker.fail(TaskErrorCode.UNEXPECTED_ERROR, str(e))
+            await db.commit()
             return {
-                "status": "error",
+                "status": "failed",
                 "message": str(e),
             }
+
         finally:
             await self.close_db()
 
-    return asyncio.run(_import())
+    try:
+        return asyncio.run(_process())
+    except self.MaxRetriesExceededError:
+        try:
+            asyncio.run(
+                _mark_price_import_terminal_failure(
+                    self.request.id, customer_id, file_url
+                )
+            )
+        except Exception:
+            logger.exception("Не удалось пометить import_pricelist как failed")
+        raise

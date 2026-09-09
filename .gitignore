@@ -41,3 +41,10 @@ dump.rdb
 .coverage
 htmlcov/
 .coverage.*
+
+# Docker
+.cache
+.ash_history
+
+# Celery
+celerybeat-schedule

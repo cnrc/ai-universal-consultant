@@ -87,7 +87,7 @@ class TelegramService:
                         reason=text[:200],
                     )
                     await escalation_service.commit()
-                    escalation_service.schedule_notifications(escalation.id)
+                    await escalation_service.schedule_notifications(escalation.id)
                     response.answer = "Переключаю вас на специалиста поддержки. Пожалуйста, подождите."
 
         client = TelegramClient(bot_token)

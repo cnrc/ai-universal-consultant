@@ -11,25 +11,25 @@ export function useAnalytics() {
 
   const agentsQuery = useQuery({
     queryKey: [...ANALYTICS_QUERY_KEY, 'agents', currentTenantId],
-    queryFn: () => analyticsApi.getAgents(),
+    queryFn: ({ signal }) => analyticsApi.getAgents(signal),
     enabled: !isAdmin || !!currentTenantId,
   });
 
   const dialogsQuery = useQuery({
     queryKey: [...ANALYTICS_QUERY_KEY, 'dialogs', currentTenantId],
-    queryFn: () => analyticsApi.getDialogs(500),
+    queryFn: ({ signal }) => analyticsApi.getDialogs(500, signal),
     enabled: !isAdmin || !!currentTenantId,
   });
 
   const pricesQuery = useQuery({
     queryKey: [...ANALYTICS_QUERY_KEY, 'prices', currentTenantId],
-    queryFn: () => analyticsApi.getPrices(),
+    queryFn: ({ signal }) => analyticsApi.getPrices(signal),
     enabled: !isAdmin || !!currentTenantId,
   });
 
   const documentsQuery = useQuery({
     queryKey: [...ANALYTICS_QUERY_KEY, 'documents', currentTenantId],
-    queryFn: () => analyticsApi.getDocuments(),
+    queryFn: ({ signal }) => analyticsApi.getDocuments(signal),
     enabled: !isAdmin || !!currentTenantId,
   });
 

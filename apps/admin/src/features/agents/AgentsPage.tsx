@@ -4,12 +4,22 @@ import { useState } from 'react';
 import { Plus, Search, Bot } from 'lucide-react';
 import { useAgents, Agent } from './hooks/use-agents';
 import { AgentCard } from './components/AgentCard';
-import { AgentFormModal } from './components/AgentFormModal';
+import dynamic from 'next/dynamic';
 import { useToast } from '@/shared/hooks/use-toast';
+import { DataState } from '@/shared/components/ui';
+import { usePagePerformance } from '@/shared/hooks/use-page-performance';
+import { PagePerfProfiler } from '@/shared/components/ui/PagePerfProfiler';
+
+const AgentFormModal = dynamic(
+  () => import('./components/AgentFormModal').then((mod) => mod.AgentFormModal),
+  { ssr: false }
+);
 
 export function AgentsPage() {
   const { success, error } = useToast();
-  const { agents, isLoading, deleteAgent, toggleAgent } = useAgents();
+  const { agents, isLoading, isError, refetch, deleteAgent, toggleAgent } = useAgents();
+
+  usePagePerformance('agents', isLoading);
   const [searchQuery, setSearchQuery] = useState('');
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [editingAgent, setEditingAgent] = useState<Agent | null>(null);
@@ -49,17 +59,8 @@ export function AgentsPage() {
     window.location.href = `/chats?agentId=${id}`;
   };
 
-  if (isLoading) {
-    return (
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        {[1, 2, 3, 4].map((i) => (
-          <div key={i} className="h-48 animate-pulse bg-muted rounded-lg" />
-        ))}
-      </div>
-    );
-  }
-
   return (
+    <PagePerfProfiler id="agents">
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
@@ -89,7 +90,15 @@ export function AgentsPage() {
       </div>
 
       {/* ✅ Показываем сообщение, но не блокируем интерфейс */}
-      {agents.length === 0 && !isLoading ? (
+      {isLoading || isError ? (
+        <DataState
+          isLoading={isLoading}
+          isError={isError}
+          onRetry={refetch}
+          loadingLabel="Загружаем агентов…"
+          errorLabel="Не удалось загрузить список агентов"
+        />
+      ) : agents.length === 0 && !isLoading ? (
         <div className="flex flex-col items-center justify-center py-12 border rounded-lg text-center">
           <Bot className="w-12 h-12 text-muted-foreground mb-4" />
           <p className="text-muted-foreground mb-2">Нет агентов в текущей организации</p>
@@ -131,5 +140,6 @@ export function AgentsPage() {
         />
       )}
     </div>
+    </PagePerfProfiler>
   );
 }

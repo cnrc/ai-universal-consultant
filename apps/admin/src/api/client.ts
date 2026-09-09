@@ -1,13 +1,49 @@
 import { getTenantId } from '@/shared/utils/tenant';
+import { recordApiTiming } from '@/shared/lib/performance-metrics';
+
+/** Централизованный дефолтный timeout для всех запросов через apiClient. */
+const DEFAULT_TIMEOUT_MS = 20_000;
 
 interface RequestOptions extends RequestInit {
   params?: Record<string, string | number | boolean>;
+  /** Переопределить дефолтный timeout для конкретного запроса (мс). */
+  timeoutMs?: number;
 }
 
 type ApiErrorPayload = {
   detail?: unknown;
   message?: unknown;
 };
+
+/**
+ * Запрос не уложился в timeout. Отличается от обычной сетевой ошибки —
+ * позволяет UI показать "Не дождались ответа, попробуйте ещё раз" вместо
+ * общего "Что-то пошло не так".
+ */
+export class ApiTimeoutError extends Error {
+  readonly endpoint: string;
+  readonly timeoutMs: number;
+
+  constructor(endpoint: string, timeoutMs: number) {
+    super(`Превышено время ожидания ответа (${Math.round(timeoutMs / 1000)}с). Попробуйте ещё раз.`);
+    this.name = 'ApiTimeoutError';
+    this.endpoint = endpoint;
+    this.timeoutMs = timeoutMs;
+  }
+}
+
+/**
+ * Запрос был отменён вызывающей стороной (например, пользователь ушёл
+ * со страницы или изменил фильтры до завершения предыдущего запроса).
+ * Это не ошибка приложения — компоненты обычно должны её тихо
+ * игнорировать (не показывать toast с ошибкой).
+ */
+export class ApiAbortError extends Error {
+  constructor() {
+    super('Запрос отменён.');
+    this.name = 'ApiAbortError';
+  }
+}
 
 function formatValidationDetail(detail: unknown): string | undefined {
   if (!Array.isArray(detail)) return undefined;
@@ -60,16 +96,22 @@ export function buildAuthHeaders(): Record<string, string> {
   return headers;
 }
 
+function now(): number {
+  return typeof performance !== 'undefined' ? performance.now() : Date.now();
+}
+
 export async function apiClient<T>(
   endpoint: string,
   options: RequestOptions = {}
 ): Promise<T> {
+  const { params, timeoutMs = DEFAULT_TIMEOUT_MS, signal: externalSignal, ...fetchOptions } = options;
+
   const baseUrl = process.env.NEXT_PUBLIC_API_URL || '';
   const path = `${baseUrl}${endpoint}`;
   const url = new URL(path, typeof window !== 'undefined' ? window.location.origin : 'http://localhost');
 
-  if (options.params) {
-    Object.entries(options.params).forEach(([key, value]) => {
+  if (params) {
+    Object.entries(params).forEach(([key, value]) => {
       if (value !== undefined && value !== null) {
         url.searchParams.append(key, String(value));
       }
@@ -77,25 +119,25 @@ export async function apiClient<T>(
   }
 
   const headers: Record<string, string> = {};
-  const isFormData = options.body instanceof FormData;
-  
+  const isFormData = fetchOptions.body instanceof FormData;
+
   if (!isFormData) {
     headers['Content-Type'] = 'application/json';
   }
 
   Object.assign(headers, buildAuthHeaders());
 
-  if (options.headers) {
-    if (options.headers instanceof Headers) {
-      options.headers.forEach((value, key) => {
+  if (fetchOptions.headers) {
+    if (fetchOptions.headers instanceof Headers) {
+      fetchOptions.headers.forEach((value, key) => {
         headers[key] = value;
       });
-    } else if (Array.isArray(options.headers)) {
-      options.headers.forEach(([key, value]) => {
+    } else if (Array.isArray(fetchOptions.headers)) {
+      fetchOptions.headers.forEach(([key, value]) => {
         headers[key] = value;
       });
     } else {
-      Object.entries(options.headers).forEach(([key, value]) => {
+      Object.entries(fetchOptions.headers).forEach(([key, value]) => {
         if (value !== undefined && value !== null) {
           headers[key] = String(value);
         }
@@ -103,10 +145,95 @@ export async function apiClient<T>(
     }
   }
 
-  const response = await fetch(url.toString(), {
-    ...options,
-    headers,
-    credentials: 'include',
+  // Централизованный timeout + поддержка внешней отмены (AbortController),
+  // переданной вызывающим кодом через options.signal. Оба источника
+  // "гасят" один и тот же внутренний контроллер, чтобы fetch реально
+  // прерывался в обоих случаях, а не просто переставал ждаться в JS.
+  //
+  // Причину отмены фиксируем ЯВНО, в момент самого вызова abort() —
+  // а не постфактум чтением externalSignal.aborted в catch-блоке.
+  // Иначе возможна гонка: если timeout и внешняя отмена срабатывают
+  // почти одновременно, externalSignal может успеть стать aborted=true
+  // к моменту проверки, даже если реальной причиной ИМЕННО ЭТОЙ отмены
+  // был таймаут — и тогда таймаут ошибочно запишется как внешняя отмена.
+  let abortCause: 'timeout' | 'external' | null = null;
+
+  const timeoutController = new AbortController();
+  const timeoutId = setTimeout(() => {
+    if (abortCause === null) abortCause = 'timeout';
+    timeoutController.abort();
+  }, timeoutMs);
+
+  const onExternalAbort = () => {
+    if (abortCause === null) abortCause = 'external';
+    timeoutController.abort();
+  };
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      abortCause = 'external';
+      timeoutController.abort();
+    } else {
+      externalSignal.addEventListener('abort', onExternalAbort);
+    }
+  }
+
+  const method = (fetchOptions.method || 'GET').toUpperCase();
+  const startedAt = now();
+
+  let response: Response;
+  try {
+    response = await fetch(url.toString(), {
+      ...fetchOptions,
+      headers,
+      credentials: 'include',
+      signal: timeoutController.signal,
+    });
+  } catch (err) {
+    const durationMs = now() - startedAt;
+    clearTimeout(timeoutId);
+    if (externalSignal) externalSignal.removeEventListener('abort', onExternalAbort);
+
+    if (err instanceof Error && err.name === 'AbortError') {
+      // На случай если fetch сам по себе бросил AbortError раньше, чем
+      // сработал любой из двух обработчиков выше (защитный дефолт —
+      // не должно происходить при нормальном потоке, но безопаснее
+      // считать неопознанную отмену таймаутом, а не внешней отменой,
+      // чтобы пользователь не терял сообщение об ошибке молча).
+      const cause = abortCause ?? 'timeout';
+
+      recordApiTiming({
+        endpoint,
+        method,
+        durationMs,
+        status: cause === 'external' ? 'aborted' : 'timeout',
+        ok: false,
+        timestamp: Date.now(),
+      });
+      throw cause === 'external' ? new ApiAbortError() : new ApiTimeoutError(endpoint, timeoutMs);
+    }
+
+    recordApiTiming({
+      endpoint,
+      method,
+      durationMs,
+      status: 'network-error',
+      ok: false,
+      timestamp: Date.now(),
+    });
+    throw err;
+  }
+
+  clearTimeout(timeoutId);
+  if (externalSignal) externalSignal.removeEventListener('abort', onExternalAbort);
+
+  const durationMs = now() - startedAt;
+  recordApiTiming({
+    endpoint,
+    method,
+    durationMs,
+    status: response.status,
+    ok: response.ok,
+    timestamp: Date.now(),
   });
 
   if (response.status === 401) {

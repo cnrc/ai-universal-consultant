@@ -75,6 +75,7 @@ async def _integration_cleanup(
             "llm_provider_config",
             "knowledge_chunk",
             "knowledge_document",
+            "background_task",
             "user",
             "customer_account",
         )

@@ -1,11 +1,14 @@
 """Сервис для работы с предварительными заказами."""
 
+import logging
 from decimal import Decimal
 from typing import List, Optional
 from uuid import UUID
 
 from fastapi import HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.enums import TaskType
 
 from app.repositories.orders import (
     PreliminaryOrderRepository,
@@ -17,6 +20,10 @@ from app.schemas.orders import (
     OrderItemCreate,
 )
 from app.models.orders import PreliminaryOrder
+from app.tasks.notifications import send_order_notification
+from app.tasks.tracker import record_task_enqueued
+
+logger = logging.getLogger(__name__)
 
 
 class OrderService:
@@ -239,3 +246,20 @@ class OrderService:
     async def commit(self) -> None:
         """Зафиксировать транзакцию."""
         await self._session.commit()
+
+    async def schedule_order_notification(self, order_id: UUID) -> None:
+        """Поставить уведомление о заказе в очередь (best-effort, после commit)."""
+        try:
+            result = send_order_notification.delay(
+                order_id=str(order_id), customer_id=str(self._customer_id)
+            )
+            await record_task_enqueued(
+                result.id,
+                TaskType.ORDER_NOTIFICATION,
+                self._customer_id,
+                resource_id=str(order_id),
+            )
+        except Exception:
+            logger.warning(
+                "Не удалось поставить уведомление о заказе в очередь", exc_info=True
+            )

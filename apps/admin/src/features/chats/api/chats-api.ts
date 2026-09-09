@@ -52,7 +52,7 @@ export interface GetDialogsParams {
 }
 
 export const chatsApi = {
-  getDialogs: (params: GetDialogsParams = {}) => {
+  getDialogs: (params: GetDialogsParams = {}, signal?: AbortSignal) => {
     const searchParams = new URLSearchParams();
     
     if (params.skip !== undefined) {
@@ -68,11 +68,11 @@ export const chatsApi = {
     const queryString = searchParams.toString();
     const endpoint = queryString ? `/dialogs/?${queryString}` : '/dialogs/';
     
-    return apiClient<DialogListResponse>(endpoint);
+    return apiClient<DialogListResponse>(endpoint, { signal });
   },
 
-  getDialog: (id: string) => apiClient<DialogDetail>(`/dialogs/${id}`),
+  getDialog: (id: string, signal?: AbortSignal) => apiClient<DialogDetail>(`/dialogs/${id}`, { signal }),
 
-  getMessages: (dialogId: string) =>
-    apiClient<DialogMessage[]>(`/dialogs/${dialogId}/messages`),
+  getMessages: (dialogId: string, signal?: AbortSignal) =>
+    apiClient<DialogMessage[]>(`/dialogs/${dialogId}/messages`, { signal }),
 };

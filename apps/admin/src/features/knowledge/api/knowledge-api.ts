@@ -31,11 +31,17 @@ export const knowledgeApi = {
     return apiClient<KnowledgeDocument>('/knowledge/documents', {
       method: 'POST',
       body: formData,
+      // Сама индексация (извлечение текста, эмбеддинги) идёт асинхронно
+      // в Celery — этот запрос только принимает файл (до 10МБ) и
+      // сохраняет его. Но на медленном соединении даже сама передача
+      // файла может не уложиться в общий дефолт 20с, поэтому даём
+      // отдельный, более щедрый timeout именно для загрузки.
+      timeoutMs: 60_000,
     });
   },
   
-  getDocuments: () => apiClient<KnowledgeDocument[]>('/knowledge/documents'),
-  getDocument: (id: string) => apiClient<KnowledgeDocument>(`/knowledge/documents/${id}`),
+  getDocuments: (signal?: AbortSignal) => apiClient<KnowledgeDocument[]>('/knowledge/documents', { signal }),
+  getDocument: (id: string, signal?: AbortSignal) => apiClient<KnowledgeDocument>(`/knowledge/documents/${id}`, { signal }),
   deleteDocument: (id: string) =>
     apiClient<void>(`/knowledge/documents/${id}`, {
       method: 'DELETE',

@@ -30,8 +30,8 @@ export interface UpdateAgentDto {
 }
 
 export const agentsApi = {
-  getAll: (url?: string) => apiClient<Agent[]>(url || '/agents/'),
-  getById: (id: string) => apiClient<Agent>(`/agents/${id}`),
+  getAll: (url?: string, signal?: AbortSignal) => apiClient<Agent[]>(url || '/agents/', { signal }),
+  getById: (id: string, signal?: AbortSignal) => apiClient<Agent>(`/agents/${id}`, { signal }),
   create: (data: CreateAgentDto) =>
     apiClient<Agent>('/agents/', {
       method: 'POST',

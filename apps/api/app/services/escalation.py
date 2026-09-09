@@ -5,6 +5,7 @@ from typing import List, Optional
 from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.enums import TaskType
 from app.repositories.orders import (
     EscalationEventRepository,
     NotificationTargetRepository,
@@ -12,6 +13,7 @@ from app.repositories.orders import (
 )
 from app.models.orders import EscalationEvent
 from app.tasks.notifications import send_escalation_notification
+from app.tasks.tracker import record_task_enqueued
 
 logger = logging.getLogger(__name__)
 
@@ -80,7 +82,7 @@ class EscalationService:
 
         return log_ids
 
-    def schedule_notifications(self, escalation_id: UUID) -> None:
+    async def schedule_notifications(self, escalation_id: UUID) -> None:
         """Запланировать отправку уведомлений после commit.
 
         Best-effort: сбой постановки задачи в очередь (например, Redis/Celery
@@ -90,9 +92,15 @@ class EscalationService:
         сообщения в Telegram).
         """
         try:
-            send_escalation_notification.delay(
+            result = send_escalation_notification.delay(
                 escalation_id=str(escalation_id),
                 customer_id=str(self._customer_id),
+            )
+            await record_task_enqueued(
+                result.id,
+                TaskType.NOTIFICATION_SEND,
+                self._customer_id,
+                resource_id=str(escalation_id),
             )
         except Exception:
             logger.exception(
