@@ -1,6 +1,7 @@
 import httpx
-
+from app.core.http_client import http_clients
 from app.core.logging import get_logger
+from app.core.timing import timed
 
 logger = get_logger(__name__)
 
@@ -10,21 +11,20 @@ TELEGRAM_API_BASE = "https://api.telegram.org"
 class TelegramClient:
     def __init__(self, bot_token: str) -> None:
         self._base_url = f"{TELEGRAM_API_BASE}/bot{bot_token}"
-        self._client = httpx.AsyncClient(timeout=10)
 
-    async def send_message(
-        self,
-        chat_id: int,
-        text: str,
-    ) -> bool:
+    @property
+    def _client(self) -> httpx.AsyncClient:
+        """Общий HTTP-клиент из пула."""
+        return http_clients.telegram_client
+
+    async def send_message(self, chat_id: int, text: str) -> bool:
+        """Отправить сообщение в Telegram чат."""
         url = f"{self._base_url}/sendMessage"
-        payload: dict = {
-            "chat_id": chat_id,
-            "text": text,
-        }
+        payload: dict = {"chat_id": chat_id, "text": text}
         try:
-            response = await self._client.post(url, json=payload)
-            response.raise_for_status()
+            async with timed("telegram_send_message"):
+                response = await self._client.post(url, json=payload)
+                response.raise_for_status()
             return True
         except httpx.HTTPStatusError as exc:
             logger.error(
@@ -41,11 +41,8 @@ class TelegramClient:
             )
         return False
 
-    async def set_webhook(
-        self,
-        url: str,
-        secret_token: str | None = None,
-    ) -> bool:
+    async def set_webhook(self, url: str, secret_token: str | None = None) -> bool:
+        """Установить webhook для бота."""
         webhook_url = f"{self._base_url}/setWebhook"
         payload: dict = {"url": url}
         if secret_token:
@@ -55,11 +52,9 @@ class TelegramClient:
             response.raise_for_status()
             return True
         except (httpx.RequestError, httpx.HTTPError):
-            logger.error(
-                "telegram_set_webhook_error",
-                url=url,
-            )
+            logger.error("telegram_set_webhook_error", url=url)
             return False
 
     async def close(self) -> None:
-        await self._client.aclose()
+        """Клиент общий, закрывается в lifespan."""
+        pass

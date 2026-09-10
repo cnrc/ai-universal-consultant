@@ -8,6 +8,7 @@ from sqlalchemy import select
 
 from app.core.config import settings
 from app.core.enums import TaskErrorCode, TaskStage, TaskType
+from app.core.request_context import TimeBudget
 from app.db.session import SessionLocal
 from app.integrations.storage.factory import get_storage_client
 from app.models.phase2 import KnowledgeDocument, KnowledgeChunk
@@ -101,6 +102,7 @@ async def _run_embedding(
 ) -> None:
     doc_uuid = UUID(document_id)
     cust_uuid = UUID(customer_id)
+    budget = TimeBudget(settings.BACKGROUND_REQUEST_BUDGET)
 
     async with SessionLocal() as session:
         doc = await session.get(KnowledgeDocument, doc_uuid)
@@ -134,7 +136,7 @@ async def _run_embedding(
                 return
 
             adapter = create_embedding_adapter()
-            embeddings = await adapter.embed([c.content for c in chunks])
+            embeddings = await adapter.embed([c.content for c in chunks], budget=budget)
 
             for i, (chunk, vector) in enumerate(zip(chunks, embeddings)):
                 chunk.embedding = vector

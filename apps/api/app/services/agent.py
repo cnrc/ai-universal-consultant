@@ -20,7 +20,11 @@ from app.schemas.agent import (
 )
 from app.schemas.orders import OrderItemCreate, PreliminaryOrderCreate
 from app.models.phase2 import Agent
+from app.core.config import settings
 from app.core.crypto import decrypt_value
+from app.core.provider_errors import ProviderError
+from app.core.request_context import TimeBudget
+from app.core.timing import timed
 from app.integrations.llm import LLMConfig, LLMMessage, create_llm_provider
 from app.services.knowledge.rag import RagService
 from app.services.pricing import PriceLookupService
@@ -220,7 +224,12 @@ class AgentService:
         message: str,
         dialog_history: Optional[List[Dict]] = None,
     ) -> AgentReplyResponse:
-        agent = await self._repo.get(agent_id)
+        budget = TimeBudget(settings.INTERACTIVE_REQUEST_BUDGET)
+
+        async with timed("db_get_agent"):
+            async with budget.enforce("db_get_agent"):
+                agent = await self._repo.get(agent_id)
+
         if agent is None:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
@@ -239,7 +248,12 @@ class AgentService:
                 detail="Agent has no LLM provider configured",
             )
 
-        provider_config = await self._provider_repo.get(agent.provider_config_id)
+        async with timed("db_get_provider_config"):
+            async with budget.enforce("db_get_provider_config"):
+                provider_config = await self._provider_repo.get(
+                    agent.provider_config_id
+                )
+
         if provider_config is None:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
@@ -248,15 +262,24 @@ class AgentService:
 
         prompt_template = None
         if agent.prompt_template_id is not None:
-            prompt_template = await self._prompt_repo.get(agent.prompt_template_id)
+            async with timed("db_get_prompt_template"):
+                async with budget.enforce("db_get_prompt_template"):
+                    prompt_template = await self._prompt_repo.get(
+                        agent.prompt_template_id
+                    )
 
         api_key = decrypt_value(provider_config.api_key_encrypted)
 
         rag_service = RagService(self._session, self._customer_id)
         pricing_service = PriceLookupService(self._session)
 
-        chunks = await rag_service.similarity_search(message)
-        pricelist = await pricing_service.get_full_pricelist(self._customer_id)
+        budget.check_budget("rag_search")
+        chunks = await rag_service.similarity_search(message, budget=budget)
+
+        async with timed("pricing_lookup"):
+            async with budget.enforce("pricing_lookup"):
+                pricelist = await pricing_service.get_full_pricelist(self._customer_id)
+
         relevant_prices = _extract_relevant_prices(message, pricelist)
 
         system_parts = []
@@ -304,7 +327,18 @@ class AgentService:
                     pass
         messages.append(LLMMessage(role="user", content=message))
 
-        raw_response = await provider.generate(messages)
+        try:
+            async with budget.enforce("llm_generate"):
+                raw_response = await provider.generate(messages, budget=budget)
+        except ProviderError:
+            raise
+        except Exception as exc:
+            logger.exception("llm_generate_unexpected_error")
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="Ошибка при обращении к LLM-сервису",
+            ) from exc
+
         parsed = _safe_parse_llm_response(raw_response)
 
         used_chunks = [
