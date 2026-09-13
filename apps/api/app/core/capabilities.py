@@ -15,6 +15,11 @@
 - Capabilities не заменяют и не ослабляют tenant isolation:
   `customer_id` определяется отдельно, через `get_effective_customer_id`,
   и не входит в эту модель.
+- Единственное сознательное исключение из этой модели: чтение/правка
+  ПРОФИЛЯ своей же организации (GET/PATCH /customers/{id}) не gate-ится
+  отдельной capability — доступно любому аутентифицированному
+  пользователю в пределах его собственного tenant. См. комментарии
+  в app.api.v1.routers.customer_account.get_customer/update_customer.
 """
 
 from enum import StrEnum
@@ -42,16 +47,24 @@ class Capability(StrEnum):
 
     INTEGRATIONS_MANAGE = "integrations.manage"
 
+    # Зарезервировано: в текущей версии нет эндпоинтов управления
+    # пользователями.
+    # Capability зафиксирована заранее, чтобы не потребовалось
+    # менять этот enum при добавлении такого функционала.
     USERS_MANAGE = "users.manage"
 
 
-# Роли, известные системе.
+# Роли, известные системе. Ролей ровно две — расширение этого списка
+# (добавление новой роли) обязательно должно сопровождаться явным
+# добавлением записи в ROLE_CAPABILITIES ниже (см. проверку в тестах).
 ADMIN_ROLE = "admin"
 MANAGER_ROLE = "manager"
 
 _ALL_CAPABILITIES: frozenset[Capability] = frozenset(Capability)
 
-# Базовые права Manager
+# Базовые права Manager:
+# в своей организации — чтение/ответ в чатах, работа с прайс-листом,
+# базой знаний и чтение аналитики.
 _MANAGER_CAPABILITIES: frozenset[Capability] = frozenset(
     {
         Capability.CHATS_READ,

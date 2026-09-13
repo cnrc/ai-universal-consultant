@@ -130,6 +130,12 @@ export function useAuth() {
     isManager: state.user?.role === 'manager',
     hasRole: (role: 'admin' | 'manager') => state.user?.role === role,
     getCustomerId: () => getTenantId() || state.user?.customer_id || null,
+    /**
+     * Возможности текущего пользователя (см. Capability на backend).
+     * Используются ТОЛЬКО для UI: скрытие пунктов меню, недоступные
+     * действия. Backend всегда проверяет права заново — эти данные
+     * нельзя рассматривать как механизм защиты.
+     */
     capabilities: state.user?.capabilities ?? [],
     hasCapability: (capability: string) =>
       (state.user?.capabilities ?? []).includes(capability),
