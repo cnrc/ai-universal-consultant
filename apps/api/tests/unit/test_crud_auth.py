@@ -4,11 +4,9 @@ from uuid import uuid4
 
 import pytest
 from fastapi import status
-from fastapi.testclient import TestClient
 
 from app.core.security import create_access_token
 from app.models.phase2 import User, CustomerAccount, Agent
-from app.main import app
 
 pytestmark = pytest.mark.unit
 
@@ -30,12 +28,6 @@ MOCK_MANAGER = User(
     password_hash="hash",
     role="manager",
 )
-
-
-@pytest.fixture
-def client():
-    with TestClient(app) as c:
-        yield c
 
 
 @pytest.fixture
