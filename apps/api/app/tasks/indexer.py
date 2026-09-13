@@ -174,11 +174,7 @@ async def _run_parsing(document_id: str, customer_id: str, task_id: str) -> None
                 customer_id=customer_id,
                 parent_task_id=task_id,
             )
-        except Exception as e:
-            doc.status = DocumentStatus.FAILED
-            doc.error_code = DocumentErrorCode.PARSE_ERROR
-            doc.error_message = str(e)
-            await session.commit()
+        except Exception:
             raise
 
 
@@ -310,11 +306,7 @@ async def _run_chunking(
                 parent_task_id=parent_task_id,
             )
 
-        except Exception as e:
-            doc.status = DocumentStatus.FAILED
-            doc.error_code = DocumentErrorCode.CHUNK_ERROR
-            doc.error_message = str(e)
-            await session.commit()
+        except Exception:
             raise
 
 
@@ -445,11 +437,7 @@ async def _run_embedding(
                 parent_task_id=parent_task_id,
             )
 
-        except Exception as e:
-            doc.status = DocumentStatus.FAILED
-            doc.error_code = DocumentErrorCode.EMBEDDING_FAILED
-            doc.error_message = str(e)
-            await session.commit()
+        except Exception:
             raise
 
 
@@ -546,9 +534,5 @@ async def _run_indexing(document_id: str, customer_id: str, task_id: str) -> Non
             doc.finished_at = datetime.now(timezone.utc)
             await tracker.complete(TaskStage.INDEX)
             await session.commit()
-        except Exception as e:
-            doc.status = DocumentStatus.FAILED
-            doc.error_code = DocumentErrorCode.INDEX_ERROR
-            doc.error_message = str(e)
-            await session.commit()
+        except Exception:
             raise
