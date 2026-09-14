@@ -402,6 +402,11 @@ class Settings(BaseSettings):
         description="Максимум одновременных запросов к embedding API",
     )
 
+    EMBEDDING_BATCH_SIZE: int = Field(
+        default=20,
+        description="Максимальный размер батча у эмбеддинга",
+    )
+
     @field_validator("EMBEDDING_PROVIDER", mode="after")
     @classmethod
     def validate_embedding_provider(cls, v: str, info) -> str:
