@@ -5,6 +5,7 @@ from uuid import UUID, uuid4
 
 import pytest
 
+from app.core.config import settings
 from app.core.enums import DocumentErrorCode, DocumentStatus
 from app.models.phase2 import KnowledgeDocument, KnowledgeChunk
 from app.tasks.indexer import (
@@ -179,9 +180,7 @@ class TestParsingTask:
         with pytest.raises(RuntimeError, match="S3 unavailable"):
             asyncio.run(_run_parsing(document_id, customer_id, task_id="task-123"))
 
-        assert doc.status == DocumentStatus.FAILED
-        assert doc.error_code == DocumentErrorCode.PARSE_ERROR
-        assert doc.error_message == "S3 unavailable"
+        assert doc.status == DocumentStatus.PARSING
         mock_chunk_task.delay.assert_not_called()
 
     @patch("app.tasks.indexer._is_document_cancellable", new_callable=AsyncMock)
@@ -299,8 +298,7 @@ class TestChunkingTask:
                 _run_chunking(document_id, customer_id, parent_task_id="parent-1")
             )
 
-        assert doc.status == DocumentStatus.FAILED
-        assert doc.error_code == DocumentErrorCode.CHUNK_ERROR
+        assert doc.status == DocumentStatus.CHUNKING
         mock_embed_task.delay.assert_not_called()
 
     @patch("app.tasks.indexer._is_document_cancellable", new_callable=AsyncMock)
@@ -363,7 +361,7 @@ class TestEmbeddingTask:
         assert [c.embedding for c in chunks] == vectors
         assert doc.embedded_chunk_count == 2
         assert doc.progress == 75
-        session.commit.assert_called_once()
+        assert session.commit.await_count == 2
         mock_index_task.delay.assert_called_once_with(
             document_id=document_id,
             customer_id=customer_id,
@@ -435,8 +433,7 @@ class TestEmbeddingTask:
                 _run_embedding(document_id, customer_id, parent_task_id="parent-1")
             )
 
-        assert doc.status == DocumentStatus.FAILED
-        assert doc.error_code == DocumentErrorCode.EMBEDDING_FAILED
+        assert doc.status == DocumentStatus.EMBEDDING
         mock_index_task.delay.assert_not_called()
 
     @patch("app.tasks.indexer._is_document_cancellable", new_callable=AsyncMock)
@@ -464,6 +461,52 @@ class TestEmbeddingTask:
 
         mock_adapter.embed.assert_not_awaited()
         assert all(c.embedding is None for c in chunks)
+
+    @patch("app.tasks.indexer.index_document")
+    @patch("app.tasks.indexer.create_embedding_adapter")
+    @patch("app.tasks.indexer.SessionLocal")
+    def test_embed_batches_commits_incrementally(
+        self,
+        mock_session_local,
+        mock_create_adapter,
+        mock_index_task,
+        document_id,
+        customer_id,
+    ):
+        doc = make_doc(document_id, customer_id, DocumentStatus.CHUNKED)
+        doc.chunk_count = 50
+        chunks = [make_chunk(f"chunk{i}") for i in range(50)]
+        session = self._build_session(doc, chunks)
+        mock_session_local.return_value = session
+
+        call_texts = []
+
+        async def fake_embed(texts):
+            call_texts.append(list(texts))
+            return [[float(i)] * 1536 for i in range(len(texts))]
+
+        mock_adapter = MagicMock()
+        mock_adapter.embed = AsyncMock(side_effect=fake_embed)
+        mock_create_adapter.return_value = mock_adapter
+
+        with patch.object(settings, "EMBEDDING_BATCH_SIZE", 20):
+            asyncio.run(
+                _run_embedding(document_id, customer_id, parent_task_id="parent-1")
+            )
+
+        assert len(call_texts) == 3
+        assert call_texts[0] == [f"chunk{i}" for i in range(20)]
+        assert call_texts[1] == [f"chunk{i}" for i in range(20, 40)]
+        assert call_texts[2] == [f"chunk{i}" for i in range(40, 50)]
+        assert all(c.embedding is not None for c in chunks)
+        assert doc.embedded_chunk_count == 50
+        assert doc.progress == 75
+        assert session.commit.await_count == 4
+        mock_index_task.delay.assert_called_once_with(
+            document_id=document_id,
+            customer_id=customer_id,
+            parent_task_id="parent-1",
+        )
 
 
 class TestIndexingTask:
@@ -499,8 +542,7 @@ class TestIndexingTask:
         with pytest.raises(RuntimeError, match="3 chunks without embeddings"):
             asyncio.run(_run_indexing(document_id, customer_id, task_id="task-1"))
 
-        assert doc.status == DocumentStatus.FAILED
-        assert doc.error_code == DocumentErrorCode.INDEX_ERROR
+        assert doc.status == DocumentStatus.INDEXING
 
     @patch("app.tasks.indexer.SessionLocal")
     def test_index_skipped_when_document_not_in_expected_status(

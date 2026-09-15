@@ -6,7 +6,7 @@ from uuid import uuid4
 import pytest
 from fastapi import HTTPException
 
-from app.core.enums import DocumentStatus
+from app.core.enums import DocumentErrorCode, DocumentStatus
 from app.models.phase2 import KnowledgeDocument
 from app.models.tasks import BackgroundTask
 from app.services.knowledge.documents import KnowledgeService
@@ -45,47 +45,71 @@ def _mock_find_document_result(doc) -> MagicMock:
 
 
 class TestRetryDocument:
-    @patch(
-        "app.services.knowledge.documents.record_task_enqueued", new_callable=AsyncMock
-    )
-    @patch("app.services.knowledge.documents.run_in_threadpool")
-    @patch("app.tasks.indexer.parse_document")
-    def test_retry_failed_document_resets_state_and_restarts_pipeline(
-        self,
-        mock_parse_task,
-        mock_run_in_threadpool,
-        mock_record_enqueued,
+    @patch("app.services.knowledge.documents.record_task_enqueued", new_callable=AsyncMock)
+    def test_retry_failed_document_resumes_from_failed_stage(
+        self, mock_record_enqueued
     ):
-        doc = make_doc(status=DocumentStatus.FAILED)
-        service = make_service()
+        mock_stage_tasks = {
+            DocumentStatus.UPLOADED: MagicMock(name="parse_task"),
+            DocumentStatus.PARSED: MagicMock(name="chunk_task"),
+            DocumentStatus.CHUNKED: MagicMock(name="embed_task"),
+            DocumentStatus.EMBEDDING: MagicMock(name="index_task"),
+        }
 
-        service.db.execute = AsyncMock(return_value=_mock_find_document_result(doc))
-        service.db.commit = AsyncMock()
-        service.db.rollback = AsyncMock()
-        service.db.refresh = AsyncMock()
+        cases = [
+            (DocumentErrorCode.PARSE_ERROR, DocumentStatus.UPLOADED, True),
+            (DocumentErrorCode.CHUNK_ERROR, DocumentStatus.PARSED, True),
+            (DocumentErrorCode.EMBEDDING_FAILED, DocumentStatus.CHUNKED, False),
+            (DocumentErrorCode.INDEX_ERROR, DocumentStatus.EMBEDDING, False),
+        ]
 
-        fake_task = MagicMock()
-        fake_task.id = "celery-task-1"
-        mock_run_in_threadpool.return_value = fake_task
+        for error_code, expected_status, reset_counts in cases:
+            doc = make_doc(status=DocumentStatus.FAILED)
+            doc.error_code = error_code
+            service = make_service()
+            service.db.execute = AsyncMock(
+                return_value=_mock_find_document_result(doc)
+            )
+            service.db.commit = AsyncMock()
+            service.db.rollback = AsyncMock()
+            service.db.refresh = AsyncMock()
 
-        result = asyncio.run(
-            service.retry_document(customer_id=doc.customer_id, document_id=doc.id)
-        )
+            with patch(
+                "app.services.knowledge.documents._PIPELINE_STAGE_TASK",
+                mock_stage_tasks,
+            ):
+                result = asyncio.run(
+                    service.retry_document(
+                        customer_id=doc.customer_id, document_id=doc.id
+                    )
+                )
 
-        assert doc.status == DocumentStatus.UPLOADED
-        assert doc.progress == 0
-        assert doc.chunk_count == 0
-        assert doc.embedded_chunk_count == 0
-        assert doc.error_code is None
-        assert doc.error_message is None
-        service.db.commit.assert_awaited()
-        mock_run_in_threadpool.assert_awaited_once_with(
-            mock_parse_task.delay,
-            document_id=str(doc.id),
-            customer_id=str(doc.customer_id),
-        )
-        mock_record_enqueued.assert_awaited_once()
-        assert result is doc
+            assert doc.status == expected_status
+            if reset_counts:
+                assert doc.chunk_count == 0
+                assert doc.embedded_chunk_count == 0
+            else:
+                assert doc.chunk_count == 10
+                assert doc.embedded_chunk_count == 5
+            assert doc.error_code is None
+            assert doc.error_message is None
+            service.db.commit.assert_awaited()
+
+            expected_task = mock_stage_tasks[expected_status]
+            expected_task.delay.assert_called_once_with(
+                document_id=str(doc.id),
+                customer_id=str(doc.customer_id),
+            )
+            for status, task in mock_stage_tasks.items():
+                if status != expected_status:
+                    task.delay.assert_not_called()
+
+            mock_record_enqueued.assert_awaited()
+            assert result is doc
+
+            mock_record_enqueued.reset_mock()
+            for task in mock_stage_tasks.values():
+                task.reset_mock()
 
     def test_retry_non_failed_document_raises_409(self):
         doc = make_doc(status=DocumentStatus.READY)
