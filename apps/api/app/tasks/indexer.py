@@ -361,6 +361,7 @@ async def _run_embedding(
 ) -> None:
     doc_uuid = UUID(document_id)
     cust_uuid = UUID(customer_id)
+    budget = TimeBudget(settings.BACKGROUND_REQUEST_BUDGET)
 
     async with SessionLocal() as session:
         doc = await session.get(KnowledgeDocument, doc_uuid)
