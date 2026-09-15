@@ -8,11 +8,17 @@ from fastapi.concurrency import run_in_threadpool
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.enums import DocumentStatus, TaskType
+from app.core.enums import DocumentErrorCode, DocumentStatus, TaskType
 from app.integrations.storage.exceptions import ObjectNotFoundError, StorageError
 from app.integrations.storage.paths import StorageCategory, build_object_key
 from app.models.phase2 import KnowledgeDocument
 from app.models.tasks import BackgroundTask
+from app.tasks.indexer import (
+    chunk_document,
+    embed_document,
+    index_document,
+    parse_document,
+)
 from app.tasks.tracker import record_task_enqueued
 
 logger = logging.getLogger(__name__)
@@ -24,6 +30,20 @@ PROCESSING_STATUSES = {
     DocumentStatus.CHUNKED,
     DocumentStatus.EMBEDDING,
     DocumentStatus.INDEXING,
+}
+
+_CODE_TO_STATUS = {
+    DocumentErrorCode.PARSE_ERROR: DocumentStatus.UPLOADED,
+    DocumentErrorCode.CHUNK_ERROR: DocumentStatus.PARSED,
+    DocumentErrorCode.EMBEDDING_FAILED: DocumentStatus.CHUNKED,
+    DocumentErrorCode.INDEX_ERROR: DocumentStatus.EMBEDDING,
+}
+
+_PIPELINE_STAGE_TASK = {
+    DocumentStatus.UPLOADED: parse_document,
+    DocumentStatus.PARSED: chunk_document,
+    DocumentStatus.CHUNKED: embed_document,
+    DocumentStatus.EMBEDDING: index_document,
 }
 
 
@@ -165,10 +185,8 @@ class KnowledgeService:
         return doc
 
     async def _trigger_pipeline(self, doc: KnowledgeDocument) -> None:
-        from app.tasks.indexer import parse_document
 
-        task = await run_in_threadpool(
-            parse_document.delay,
+        task = _PIPELINE_STAGE_TASK[doc.status].delay(
             document_id=str(doc.id),
             customer_id=str(doc.customer_id),
         )
@@ -273,15 +291,17 @@ class KnowledgeService:
                 detail=f"Document is in '{doc.status}' status. Only 'failed' documents can be retried.",
             )
 
-        doc.status = DocumentStatus.UPLOADED
-        doc.progress = 0
-        doc.chunk_count = 0
-        doc.embedded_chunk_count = 0
+        doc.status = _CODE_TO_STATUS[doc.error_code]
+
+        if doc.error_code in (
+            DocumentErrorCode.PARSE_ERROR,
+            DocumentErrorCode.CHUNK_ERROR,
+        ):
+            doc.chunk_count = 0
+            doc.embedded_chunk_count = 0
+
         doc.error_code = None
         doc.error_message = None
-        doc.started_at = None
-        doc.finished_at = None
-        doc.parsed_at = None
 
         try:
             await self.db.commit()
@@ -328,23 +348,21 @@ class KnowledgeService:
 
             for task in tasks:
                 celery_app.control.revoke(task.id, terminate=True)
+                task.status = "cancelled"
+                task.finished_at = task.started_at  # preserve timing
         except Exception:
             logger.warning(
                 "Failed to revoke Celery tasks for document %s", doc.id, exc_info=True
             )
+        try:
+            from app.tasks.tenant_limit import release_tenant_slot
 
-        from app.tasks.tenant_limit import release_tenant_slot
-
-        for task in tasks:
-            task.status = "cancelled"
-            task.finished_at = task.started_at  # preserve timing
-            try:
-                await release_tenant_slot(customer_id=str(doc.customer_id))
-            except Exception:
-                logger.warning(
-                    "Failed to release tenant slot for document %s",
-                    doc.id,
-                    exc_info=True,
-                )
+            await release_tenant_slot(customer_id=str(doc.customer_id))
+        except Exception:
+            logger.warning(
+                "Failed to release tenant slot for document %s",
+                doc.id,
+                exc_info=True,
+            )
 
         await self.db.flush()
