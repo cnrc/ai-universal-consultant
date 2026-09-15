@@ -45,7 +45,9 @@ def _mock_find_document_result(doc) -> MagicMock:
 
 
 class TestRetryDocument:
-    @patch("app.services.knowledge.documents.record_task_enqueued", new_callable=AsyncMock)
+    @patch(
+        "app.services.knowledge.documents.record_task_enqueued", new_callable=AsyncMock
+    )
     def test_retry_failed_document_resumes_from_failed_stage(
         self, mock_record_enqueued
     ):
@@ -67,9 +69,7 @@ class TestRetryDocument:
             doc = make_doc(status=DocumentStatus.FAILED)
             doc.error_code = error_code
             service = make_service()
-            service.db.execute = AsyncMock(
-                return_value=_mock_find_document_result(doc)
-            )
+            service.db.execute = AsyncMock(return_value=_mock_find_document_result(doc))
             service.db.commit = AsyncMock()
             service.db.rollback = AsyncMock()
             service.db.refresh = AsyncMock()

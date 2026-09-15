@@ -186,7 +186,7 @@ class KnowledgeService:
 
     async def _trigger_pipeline(self, doc: KnowledgeDocument) -> None:
 
-        task = _PIPELINE_STAGE_TASK[doc.status].delay(
+        task = _PIPELINE_STAGE_TASK[DocumentStatus(doc.status)].delay(
             document_id=str(doc.id),
             customer_id=str(doc.customer_id),
         )
@@ -291,7 +291,11 @@ class KnowledgeService:
                 detail=f"Document is in '{doc.status}' status. Only 'failed' documents can be retried.",
             )
 
-        doc.status = _CODE_TO_STATUS[doc.error_code]
+        doc.status = (
+            _CODE_TO_STATUS[DocumentErrorCode(doc.error_code)]
+            if doc.error_code is not None
+            else DocumentStatus.UPLOADED
+        )
 
         if doc.error_code in (
             DocumentErrorCode.PARSE_ERROR,

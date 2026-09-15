@@ -6,7 +6,7 @@ from uuid import UUID, uuid4
 import pytest
 
 from app.core.config import settings
-from app.core.enums import DocumentErrorCode, DocumentStatus
+from app.core.enums import DocumentStatus
 from app.models.phase2 import KnowledgeDocument, KnowledgeChunk
 from app.tasks.indexer import (
     _run_chunking,
