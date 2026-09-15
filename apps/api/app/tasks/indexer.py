@@ -440,7 +440,7 @@ async def _run_embedding(
                 batch = chunks[
                     batch_start : batch_start + settings.EMBEDDING_BATCH_SIZE
                 ]
-                embeddings_batch = await adapter.embed([c.content for c in chunks])
+                embeddings_batch = await adapter.embed([c.content for c in batch])
                 for chunk, vector in zip(batch, embeddings_batch):
                     chunk.embedding = vector
                 doc.embedded_chunk_count = batch_start + len(batch)
