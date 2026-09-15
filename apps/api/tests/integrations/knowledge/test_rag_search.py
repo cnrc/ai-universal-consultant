@@ -86,11 +86,11 @@ async def _index_document(
     ), patch.object(
         indexer_module, "SessionLocal", session_factory
     ), patch.object(
-        indexer_module.chunk_document, "delay", return_value=None
+        indexer_module.chunk_document, "delay", return_value=MagicMock(id="child-chunk")
     ), patch.object(
-        indexer_module.embed_document, "delay", return_value=None
+        indexer_module.embed_document, "delay", return_value=MagicMock(id="child-embed")
     ), patch.object(
-        indexer_module.index_document, "delay", return_value=None
+        indexer_module.index_document, "delay", return_value=MagicMock(id="child-index")
     ):
         await indexer_module._run_parsing(
             str(document_id), str(customer_id), task_id="test-task-parse"
