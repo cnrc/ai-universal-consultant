@@ -9,13 +9,8 @@ from celery import shared_task
 from sqlalchemy import select
 
 from app.core.config import settings
-from app.core.enums import (
-    DocumentErrorCode,
-    DocumentStatus,
-    TaskErrorCode,
-    TaskStage,
-    TaskType,
-)
+from app.core.enums import DocumentStatus, TaskErrorCode, TaskStage, TaskType
+from app.core.request_context import TimeBudget
 from app.db.session import SessionLocal
 from app.integrations.storage.factory import get_storage_client
 from app.models.phase2 import KnowledgeDocument, KnowledgeChunk
@@ -427,6 +422,7 @@ async def _run_embedding(
                 return
 
             adapter = create_embedding_adapter()
+            budget = TimeBudget(settings.BACKGROUND_REQUEST_BUDGET)
             if await _is_document_cancellable(
                 session, doc_uuid, cust_uuid, (DocumentStatus.EMBEDDING,)
             ):
@@ -440,7 +436,9 @@ async def _run_embedding(
                 batch = chunks[
                     batch_start : batch_start + settings.EMBEDDING_BATCH_SIZE
                 ]
-                embeddings_batch = await adapter.embed([c.content for c in batch])
+                embeddings_batch = await adapter.embed(
+                    [c.content for c in batch], budget=budget
+                )
                 for chunk, vector in zip(batch, embeddings_batch):
                     chunk.embedding = vector
                 doc.embedded_chunk_count = batch_start + len(batch)

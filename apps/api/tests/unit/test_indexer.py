@@ -357,7 +357,7 @@ class TestEmbeddingTask:
 
         asyncio.run(_run_embedding(document_id, customer_id, parent_task_id="parent-1"))
 
-        mock_adapter.embed.assert_awaited_once_with(["chunk1", "chunk2"])
+        mock_adapter.embed.assert_awaited_once_with(["chunk1", "chunk2"], budget=ANY)
         assert [c.embedding for c in chunks] == vectors
         assert doc.embedded_chunk_count == 2
         assert doc.progress == 75
@@ -367,6 +367,62 @@ class TestEmbeddingTask:
             customer_id=customer_id,
             parent_task_id="parent-1",
         )
+
+    @patch("app.tasks.indexer.index_document")
+    @patch("app.tasks.indexer.SessionLocal")
+    @patch("app.tasks.indexer.create_embedding_adapter")
+    def test_run_embedding_passes_background_request_budget(
+        self,
+        mock_create_adapter,
+        mock_session_local,
+        mock_index_task,
+        document_id,
+        customer_id,
+    ):
+        from app.core.config import settings
+        from app.core.request_context import TimeBudget
+
+        doc = make_doc(document_id, customer_id, DocumentStatus.CHUNKED)
+        chunks = [make_chunk("chunk1")]
+        session = self._build_session(doc, chunks)
+        mock_session_local.return_value = session
+
+        mock_adapter = MagicMock()
+        mock_adapter.embed = AsyncMock(return_value=[[0.1] * 1536])
+        mock_create_adapter.return_value = mock_adapter
+
+        asyncio.run(
+            _run_embedding(document_id, customer_id, parent_task_id="test-parent-id")
+        )
+
+        mock_adapter.embed.assert_awaited_once()
+        _, kwargs = mock_adapter.embed.call_args
+        passed_budget = kwargs.get("budget")
+        assert isinstance(passed_budget, TimeBudget)
+        assert passed_budget._budget == settings.BACKGROUND_REQUEST_BUDGET
+
+    @pytest.mark.asyncio
+    async def test_embedding_adapter_forwards_budget(self):
+        from app.core.request_context import TimeBudget
+        from app.tasks.embeddings import EmbeddingAdapterImpl
+
+        adapter = EmbeddingAdapterImpl()
+        budget = TimeBudget(300.0)
+
+        with patch(
+            "app.tasks.embeddings.embed_text", new_callable=AsyncMock
+        ) as mock_embed:
+            mock_embed.return_value = [0.1, 0.2]
+
+            res_list = await adapter.embed(["test1", "test2"], budget=budget)
+            assert len(res_list) == 2
+            assert mock_embed.call_count == 2
+            for call in mock_embed.call_args_list:
+                assert call.kwargs.get("budget") is budget
+
+            res_one = await adapter.embed_one("test3", budget=budget)
+            assert res_one == [0.1, 0.2]
+            assert mock_embed.call_args.kwargs.get("budget") is budget
 
     @patch("app.tasks.indexer.index_document")
     @patch("app.tasks.indexer.SessionLocal")
@@ -481,7 +537,7 @@ class TestEmbeddingTask:
 
         call_texts = []
 
-        async def fake_embed(texts):
+        async def fake_embed(texts, budget=None):
             call_texts.append(list(texts))
             return [[float(i)] * 1536 for i in range(len(texts))]
 

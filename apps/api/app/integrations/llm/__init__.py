@@ -2,6 +2,8 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import Callable
 
+from app.core.request_context import TimeBudget
+
 
 @dataclass
 class LLMMessage:
@@ -26,6 +28,7 @@ class LLMProvider(ABC):
     async def generate(
         self,
         messages: list[LLMMessage],
+        budget: TimeBudget | None = None,
     ) -> str: ...
 
 

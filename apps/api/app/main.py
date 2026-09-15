@@ -5,17 +5,25 @@
 Точка входа для всего backend приложения.
 """
 
+import time
 from contextlib import asynccontextmanager
 from typing import AsyncGenerator
 
+import structlog
 import uvicorn
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
+from starlette.requests import Request
+from starlette.responses import Response
 
 from app.api.v1.api import api_router
 from app.core.config import settings
+from app.core.http_client import http_clients
 from app.core.logging import setup_logging, get_logger
+from app.core.provider_errors import ProviderError
+from app.core.request_context import set_request_id
 
 # Настраиваем логирование при импорте модуля
 setup_logging()
@@ -76,12 +84,20 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     except Exception as exc:
         logger.warning("storage_bucket_warning", error=str(exc))
 
+    # Инициализация HTTP connection pools
+    http_clients.start()
+    logger.info("http_clients_started")
+
     logger.info("application_startup_complete")
 
     yield  # Приложение работает
 
     # SHUTDOWN
     logger.info("shutting_down_application")
+
+    # Закрытие HTTP connection pools
+    await http_clients.close()
+    logger.info("http_clients_closed")
 
     # Закрытие пула БД
     await engine.dispose()
@@ -115,7 +131,56 @@ app.add_middleware(
 )
 
 
+class RequestContextMiddleware(BaseHTTPMiddleware):
+    """Назначает request_id и замеряет общую длительность запроса."""
+
+    async def dispatch(
+        self, request: Request, call_next: RequestResponseEndpoint
+    ) -> Response:
+        incoming_id = request.headers.get("X-Request-ID")
+        request_id = set_request_id(incoming_id)
+
+        start = time.monotonic()
+        response = await call_next(request)
+        duration_ms = (time.monotonic() - start) * 1000
+
+        response.headers["X-Request-ID"] = request_id
+        response.headers["X-Response-Time-Ms"] = str(round(duration_ms, 1))
+
+        logger.info(
+            "http_request_completed",
+            method=request.method,
+            path=request.url.path,
+            status_code=response.status_code,
+            duration_ms=round(duration_ms, 1),
+        )
+
+        structlog.contextvars.unbind_contextvars("request_id")
+        return response
+
+
+app.add_middleware(RequestContextMiddleware)
+
+
 # Exception Handlers
+
+
+@app.exception_handler(ProviderError)
+async def provider_error_handler(request, exc: ProviderError):
+    """Ошибка внешнего сервиса."""
+    logger.warning(
+        "provider_error",
+        provider=exc.provider,
+        error=str(exc),
+        status_code=exc.status_code,
+    )
+    return JSONResponse(
+        status_code=502,
+        content={
+            "detail": "Внешний сервис временно недоступен",
+            "provider_error": str(exc) if settings.is_development else None,
+        },
+    )
 
 
 @app.exception_handler(Exception)

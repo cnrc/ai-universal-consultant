@@ -418,6 +418,88 @@ class Settings(BaseSettings):
             )
         return v
 
+    # Timeout, Retry
+
+    LLM_TIMEOUT_CONNECT: float = Field(
+        default=5.0,
+        description="Таймаут на установку TCP-соединения с LLM API (секунды)",
+    )
+
+    LLM_TIMEOUT_READ: float = Field(
+        default=30.0,
+        description="Таймаут на ожидание ответа от LLM API (секунды)",
+    )
+
+    LLM_TIMEOUT_WRITE: float = Field(
+        default=10.0,
+        description="Таймаут на отправку тела запроса к LLM API (секунды)",
+    )
+
+    LLM_TIMEOUT_POOL: float = Field(
+        default=10.0,
+        description="Таймаут на получение соединения из пула для LLM (секунды)",
+    )
+
+    LLM_MAX_RETRIES: int = Field(
+        default=2,
+        description="Максимум повторных попыток для LLM",
+    )
+
+    LLM_RETRY_BACKOFF_BASE: float = Field(
+        default=0.5,
+        description="Пауза между retry (секунды).",
+    )
+
+    EMBEDDING_TIMEOUT_CONNECT: float = Field(
+        default=5.0,
+        description="Таймаут на подключение к Embedding API (секунды)",
+    )
+
+    EMBEDDING_TIMEOUT_READ: float = Field(
+        default=15.0,
+        description="Таймаут на ответ от Embedding API (секунды)",
+    )
+
+    EMBEDDING_TIMEOUT_WRITE: float = Field(
+        default=10.0,
+        description="Таймаут на отправку тела запроса к Embedding API (секунды)",
+    )
+
+    EMBEDDING_TIMEOUT_POOL: float = Field(
+        default=10.0,
+        description="Таймаут на получение соединения из пула для Embedding (секунды)",
+    )
+
+    EMBEDDING_MAX_RETRIES: int = Field(
+        default=2,
+        description="Максимум повторных попыток для Embedding",
+    )
+
+    INTERACTIVE_REQUEST_BUDGET: float = Field(
+        default=45.0,
+        description="Общий бюджет на интерактивный запрос (секунды)",
+    )
+
+    BACKGROUND_REQUEST_BUDGET: float = Field(
+        default=300.0,
+        description="Бюджет для фоновых задач Celery (секунды)",
+    )
+
+    HTTP_POOL_MAX_CONNECTIONS: int = Field(
+        default=20,
+        description="Максимум TCP-соединений в пуле (для всех внешних API)",
+    )
+
+    HTTP_POOL_MAX_KEEPALIVE: int = Field(
+        default=5,
+        description="Сколько соединений держать открытыми между запросами",
+    )
+
+    MIN_RETRY_BUDGET_SECONDS: float = Field(
+        default=2.0,
+        description="Минимальный остаток бюджета для запуска retry (секунды)",
+    )
+
     # RAG
 
     RAG_TOP_K: int = Field(
