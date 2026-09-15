@@ -72,7 +72,7 @@ async def _index_document(
 
     adapter = MagicMock()
 
-    async def fake_embed(texts):
+    async def fake_embed(texts, budget=None):
         return [_hash_embed(t) for t in texts]
 
     adapter.embed = fake_embed
