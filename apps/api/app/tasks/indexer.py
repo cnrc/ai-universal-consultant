@@ -23,7 +23,7 @@ from app.tasks.chunker import chunk_text
 from app.tasks.embeddings import create_embedding_adapter
 from app.tasks.extractor import get_extractor
 from app.tasks.tenant_limit import tenant_slot
-from app.tasks.tracker import TaskTracker
+from app.tasks.tracker import TaskTracker, record_task_enqueued
 
 logger = logging.getLogger(__name__)
 
@@ -120,7 +120,7 @@ async def _run_parsing(document_id: str, customer_id: str, task_id: str) -> None
             )
             return
 
-        if doc.status not in (DocumentStatus.UPLOADED, DocumentStatus.FAILED):
+        if doc.status != DocumentStatus.UPLOADED:
             logger.info(
                 "Document %s in status %s, skipping parsing", document_id, doc.status
             )
@@ -169,10 +169,16 @@ async def _run_parsing(document_id: str, customer_id: str, task_id: str) -> None
             await tracker.progress(percent=25, stage=TaskStage.PARSE)
             await session.commit()
 
-            chunk_document.delay(
+            child = chunk_document.delay(
                 document_id=document_id,
                 customer_id=customer_id,
                 parent_task_id=task_id,
+            )
+            await record_task_enqueued(
+                task_id=child.id,
+                type=TaskType.DOCUMENT_INDEXING,
+                customer_id=cust_uuid,
+                resource_id=document_id,
             )
         except Exception:
             raise
@@ -230,7 +236,7 @@ async def _run_chunking(
             )
             return
 
-        if doc.status not in (DocumentStatus.PARSED, DocumentStatus.FAILED):
+        if doc.status != DocumentStatus.PARSED:
             logger.info(
                 "Document %s in status %s, skipping chunking", document_id, doc.status
             )
@@ -300,10 +306,16 @@ async def _run_chunking(
             await tracker.progress(percent=50, stage=TaskStage.CHUNK)
             await session.commit()
 
-            embed_document.delay(
+            child = embed_document.delay(
                 document_id=document_id,
                 customer_id=customer_id,
                 parent_task_id=parent_task_id,
+            )
+            await record_task_enqueued(
+                task_id=child.id,
+                type=TaskType.DOCUMENT_INDEXING,
+                customer_id=cust_uuid,
+                resource_id=document_id,
             )
 
         except Exception:
@@ -363,7 +375,7 @@ async def _run_embedding(
             )
             return
 
-        if doc.status not in (DocumentStatus.CHUNKED, DocumentStatus.FAILED):
+        if doc.status != DocumentStatus.CHUNKED:
             logger.info(
                 "Document %s in status %s, skipping embedding", document_id, doc.status
             )
@@ -400,10 +412,16 @@ async def _run_embedding(
                 await tracker.progress(percent=75, stage=TaskStage.EMBED)
                 await session.commit()
 
-                index_document.delay(
+                child = index_document.delay(
                     document_id=document_id,
                     customer_id=customer_id,
                     parent_task_id=parent_task_id,
+                )
+                await record_task_enqueued(
+                    task_id=child.id,
+                    type=TaskType.DOCUMENT_INDEXING,
+                    customer_id=cust_uuid,
+                    resource_id=document_id,
                 )
 
                 return
@@ -417,16 +435,17 @@ async def _run_embedding(
                     document_id,
                 )
                 return
-            embeddings = await adapter.embed([c.content for c in chunks])
 
-            for i, (chunk, vector) in enumerate(zip(chunks, embeddings)):
-                chunk.embedding = vector
-                if i % 20 == 0:
-                    await tracker.progress(
-                        percent=round(50 + i / len(chunks) * 25),
-                        stage=TaskStage.EMBED,
-                    )
-            doc.embedded_chunk_count = doc.chunk_count
+            for batch_start in range(0, len(chunks), settings.EMBEDDING_BATCH_SIZE):
+                batch = chunks[
+                    batch_start : batch_start + settings.EMBEDDING_BATCH_SIZE
+                ]
+                embeddings_batch = await adapter.embed([c.content for c in chunks])
+                for chunk, vector in zip(batch, embeddings_batch):
+                    chunk.embedding = vector
+                doc.embedded_chunk_count = batch_start + len(batch)
+                await session.commit()
+
             doc.progress = 75
             await tracker.progress(percent=75, stage=TaskStage.EMBED)
             await session.commit()
@@ -489,7 +508,7 @@ async def _run_indexing(document_id: str, customer_id: str, task_id: str) -> Non
             )
             return
 
-        if doc.status not in (DocumentStatus.EMBEDDING, DocumentStatus.FAILED):
+        if doc.status != DocumentStatus.EMBEDDING:
             logger.info(
                 "Document %s in status %s, skipping indexing", document_id, doc.status
             )
