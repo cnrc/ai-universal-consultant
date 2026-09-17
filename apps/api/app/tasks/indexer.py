@@ -9,7 +9,13 @@ from celery import shared_task
 from sqlalchemy import select
 
 from app.core.config import settings
-from app.core.enums import DocumentStatus, TaskErrorCode, TaskStage, TaskType
+from app.core.enums import (
+    DocumentErrorCode,
+    DocumentStatus,
+    TaskErrorCode,
+    TaskStage,
+    TaskType,
+)
 from app.core.request_context import TimeBudget
 from app.db.session import SessionLocal
 from app.integrations.storage.factory import get_storage_client
@@ -17,7 +23,7 @@ from app.models.phase2 import KnowledgeDocument, KnowledgeChunk
 from app.tasks.chunker import chunk_text
 from app.tasks.embeddings import create_embedding_adapter
 from app.tasks.extractor import get_extractor
-from app.tasks.tenant_limit import tenant_slot
+from app.tasks.tenant_limit import TenantSlotUnavailableError, tenant_slot
 from app.tasks.tracker import TaskTracker, record_task_enqueued
 
 logger = logging.getLogger(__name__)
@@ -29,6 +35,13 @@ PROCESSING_STATUSES = {
     DocumentStatus.CHUNKED,
     DocumentStatus.EMBEDDING,
     DocumentStatus.INDEXING,
+}
+
+_STAGE_TO_CODE = {
+    TaskStage.PARSE: DocumentErrorCode.PARSE_ERROR,
+    TaskStage.CHUNK: DocumentErrorCode.CHUNK_ERROR,
+    TaskStage.EMBED: DocumentErrorCode.EMBEDDING_FAILED,
+    TaskStage.INDEX: DocumentErrorCode.INDEX_ERROR,
 }
 
 
@@ -57,15 +70,21 @@ async def _mark_parent_terminal_failure(
         doc = await session.get(KnowledgeDocument, UUID(document_id))
         if doc is not None and doc.customer_id == cust_uuid:
             doc.status = "failed"
+            doc.error_code = _STAGE_TO_CODE[stage]
+            doc.error_message = message
         tracker = TaskTracker(
-            session,
-            task_id,
-            TaskType.DOCUMENT_INDEXING,
-            cust_uuid,
+            session=session,
+            task_id=task_id,
+            type=TaskType.DOCUMENT_INDEXING,
+            customer_id=cust_uuid,
             resource_id=document_id,
         )
         await tracker.ensure_created()
-        await tracker.fail(code, message, stage)
+        await tracker.fail(
+            code=code,
+            message=message,
+            stage=stage,
+        )
         await session.commit()
 
 
@@ -74,13 +93,12 @@ async def _mark_parent_terminal_failure(
     name="tasks.parse_document",
     max_retries=3,
     default_retry_delay=60,
-    autoretry_for=(Exception,),
     time_limit=600,
     soft_time_limit=540,
 )
 def parse_document(self, document_id: str, customer_id: str) -> str:
     async def _process() -> None:
-        async with tenant_slot(customer_id=customer_id, task=self):
+        async with tenant_slot(customer_id=customer_id):
             return await _run_parsing(
                 document_id=document_id,
                 customer_id=customer_id,
@@ -90,6 +108,20 @@ def parse_document(self, document_id: str, customer_id: str) -> str:
     try:
         asyncio.run(_process())
         return f"Document {document_id} parsed successfully"
+    except TenantSlotUnavailableError as exc:
+        asyncio.run(
+            _mark_parent_terminal_failure(
+                task_id=self.request.id,
+                customer_id=customer_id,
+                document_id=document_id,
+                stage=TaskStage.PARSE,
+                code=TaskErrorCode.TENANT_SLOT_UNAVAILABLE,
+                message=str(exc),
+            )
+        )
+        raise
+    except Exception as exc:
+        raise self.retry(exc=exc)
     except self.MaxRetriesExceededError:
         asyncio.run(
             _mark_parent_terminal_failure(
@@ -184,7 +216,6 @@ async def _run_parsing(document_id: str, customer_id: str, task_id: str) -> None
     name="tasks.chunk_document",
     max_retries=3,
     default_retry_delay=60,
-    autoretry_for=(Exception,),
     time_limit=600,
     soft_time_limit=540,
 )
@@ -194,7 +225,7 @@ def chunk_document(
     tid: str = parent_task_id or self.request.id
 
     async def _process() -> None:
-        async with tenant_slot(customer_id=customer_id, task=self):
+        async with tenant_slot(customer_id=customer_id):
             return await _run_chunking(
                 document_id=document_id, customer_id=customer_id, parent_task_id=tid
             )
@@ -202,6 +233,20 @@ def chunk_document(
     try:
         asyncio.run(_process())
         return f"Document {document_id} chunked successfully"
+    except TenantSlotUnavailableError as exc:
+        asyncio.run(
+            _mark_parent_terminal_failure(
+                task_id=tid,
+                customer_id=customer_id,
+                document_id=document_id,
+                stage=TaskStage.CHUNK,
+                code=TaskErrorCode.TENANT_SLOT_UNAVAILABLE,
+                message=str(exc),
+            )
+        )
+        raise
+    except Exception as exc:
+        raise self.retry(exc=exc)
     except self.MaxRetriesExceededError:
         asyncio.run(
             _mark_parent_terminal_failure(
@@ -322,7 +367,6 @@ async def _run_chunking(
     name="tasks.embed_document",
     max_retries=3,
     default_retry_delay=60,
-    autoretry_for=(Exception,),
     time_limit=900,
     soft_time_limit=840,
 )
@@ -335,7 +379,7 @@ def embed_document(
     tid: str = parent_task_id or self.request.id
 
     async def _process():
-        async with tenant_slot(customer_id=customer_id, task=self):
+        async with tenant_slot(customer_id=customer_id):
             return await _run_embedding(
                 document_id=document_id, customer_id=customer_id, parent_task_id=tid
             )
@@ -343,6 +387,20 @@ def embed_document(
     try:
         asyncio.run(_process())
         return f"Document {document_id} embedded successfully"
+    except TenantSlotUnavailableError as exc:
+        asyncio.run(
+            _mark_parent_terminal_failure(
+                task_id=tid,
+                customer_id=customer_id,
+                document_id=document_id,
+                stage=TaskStage.EMBED,
+                code=TaskErrorCode.TENANT_SLOT_UNAVAILABLE,
+                message=str(exc),
+            )
+        )
+        raise
+    except Exception as exc:
+        raise self.retry(exc=exc)
     except self.MaxRetriesExceededError:
         asyncio.run(
             _mark_parent_terminal_failure(
@@ -464,7 +522,6 @@ async def _run_embedding(
     name="tasks.index_document",
     max_retries=3,
     default_retry_delay=60,
-    autoretry_for=(Exception,),
     time_limit=300,
     soft_time_limit=240,
 )
@@ -474,7 +531,7 @@ def index_document(
     tid: str = parent_task_id or self.request.id
 
     async def _process():
-        async with tenant_slot(customer_id=customer_id, task=self):
+        async with tenant_slot(customer_id=customer_id):
             return await _run_indexing(
                 document_id=document_id, customer_id=customer_id, task_id=tid
             )
@@ -482,6 +539,20 @@ def index_document(
     try:
         asyncio.run(_process())
         return f"Document {document_id} ready"
+    except TenantSlotUnavailableError as exc:
+        asyncio.run(
+            _mark_parent_terminal_failure(
+                task_id=tid,
+                customer_id=customer_id,
+                document_id=document_id,
+                stage=TaskStage.INDEX,
+                code=TaskErrorCode.TENANT_SLOT_UNAVAILABLE,
+                message=str(exc),
+            )
+        )
+        raise
+    except Exception as exc:
+        raise self.retry(exc=exc)
     except self.MaxRetriesExceededError:
         asyncio.run(
             _mark_parent_terminal_failure(
