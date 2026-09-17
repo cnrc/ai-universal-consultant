@@ -25,7 +25,7 @@ from app.repositories.pricing import (
     PriceItemRepository,
 )
 from app.tasks.celery_app import app
-from app.tasks.tenant_limit import tenant_slot
+from app.tasks.tenant_limit import TenantSlotUnavailableError, tenant_slot
 from app.tasks.tracker import TaskTracker
 
 logger = logging.getLogger(__name__)
@@ -235,18 +235,24 @@ async def import_price_row(
 
 
 async def _mark_price_import_terminal_failure(
-    task_id: str, customer_id: str, resource_id: str
+    task_id: str,
+    customer_id: str,
+    resource_id: str,
 ) -> None:
     cust_uuid = UUID(customer_id)
     async with AsyncSessionLocal() as session:
         tracker = TaskTracker(
-            session, task_id, TaskType.PRICE_IMPORT, cust_uuid, resource_id=resource_id
+            session=session,
+            task_id=task_id,
+            type=TaskType.PRICE_IMPORT,
+            customer_id=cust_uuid,
+            resource_id=resource_id,
         )
         await tracker.ensure_created()
         await tracker.fail(
-            TaskErrorCode.TENANT_SLOT_UNAVAILABLE,
-            "Превышено число попыток получить слот организации; импорт отменён",
-            TaskStage.DOWNLOAD,
+            code=TaskErrorCode.TENANT_SLOT_UNAVAILABLE,
+            message="Превышено число попыток получить слот организации; импорт отменён",
+            stage=TaskStage.DOWNLOAD,
         )
         await session.commit()
 
@@ -260,7 +266,7 @@ async def _mark_price_import_terminal_failure(
 )
 def import_pricelist(self, customer_id: str, file_url: str) -> dict:
     async def _process():
-        async with tenant_slot(customer_id, self):
+        async with tenant_slot(customer_id=customer_id):
             return await _import()
 
     async def _import():
@@ -358,11 +364,22 @@ def import_pricelist(self, customer_id: str, file_url: str) -> dict:
 
     try:
         return asyncio.run(_process())
+    except TenantSlotUnavailableError:
+        asyncio.run(
+            _mark_price_import_terminal_failure(
+                task_id=self.request.id,
+                customer_id=customer_id,
+                resource_id=file_url,
+            )
+        )
+        raise
     except self.MaxRetriesExceededError:
         try:
             asyncio.run(
                 _mark_price_import_terminal_failure(
-                    self.request.id, customer_id, file_url
+                    task_id=self.request.id,
+                    customer_id=customer_id,
+                    resource_id=file_url,
                 )
             )
         except Exception:
