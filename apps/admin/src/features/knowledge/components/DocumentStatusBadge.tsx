@@ -34,7 +34,12 @@ const STATUS_CONFIG: Record<DocumentStatus, StatusConfig> = {
     dot: 'bg-blue-500',
   },
   embedding: {
-    label: 'Эмбеддинги',
+    label: 'Векторизация',
+    color: 'bg-blue-100 text-blue-800',
+    dot: 'bg-blue-500 animate-pulse',
+  },
+  embedded: {
+    label: 'Векторизирован',
     color: 'bg-blue-100 text-blue-800',
     dot: 'bg-blue-500 animate-pulse',
   },

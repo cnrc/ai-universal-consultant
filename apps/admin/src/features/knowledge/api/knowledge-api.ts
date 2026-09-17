@@ -1,15 +1,16 @@
-import { apiClient, buildAuthHeaders } from '@/api/client';
+import { apiClient, buildAuthHeaders } from "@/api/client";
 
 export type DocumentStatus =
-  | 'uploaded'
-  | 'parsing'
-  | 'parsed'
-  | 'chunking'
-  | 'chunked'
-  | 'embedding'
-  | 'indexing'
-  | 'ready'
-  | 'failed';
+  | "uploaded"
+  | "parsing"
+  | "parsed"
+  | "chunking"
+  | "chunked"
+  | "embedding"
+  | "embedded"
+  | "indexing"
+  | "ready"
+  | "failed";
 
 export interface KnowledgeDocument {
   id: string;
@@ -38,9 +39,9 @@ export interface SearchResult {
 export const knowledgeApi = {
   uploadDocument: (file: File) => {
     const formData = new FormData();
-    formData.append('file', file);
-    return apiClient<KnowledgeDocument>('/knowledge/documents', {
-      method: 'POST',
+    formData.append("file", file);
+    return apiClient<KnowledgeDocument>("/knowledge/documents", {
+      method: "POST",
       body: formData,
       // Сама индексация (извлечение текста, эмбеддинги) идёт асинхронно
       // в Celery — этот запрос только принимает файл (до 10МБ) и
@@ -50,25 +51,29 @@ export const knowledgeApi = {
       timeoutMs: 60_000,
     });
   },
-  
-  getDocuments: (signal?: AbortSignal) => apiClient<KnowledgeDocument[]>('/knowledge/documents', { signal }),
-  getDocument: (id: string, signal?: AbortSignal) => apiClient<KnowledgeDocument>(`/knowledge/documents/${id}`, { signal }),
+
+  getDocuments: (signal?: AbortSignal) =>
+    apiClient<KnowledgeDocument[]>("/knowledge/documents", { signal }),
+  getDocument: (id: string, signal?: AbortSignal) =>
+    apiClient<KnowledgeDocument>(`/knowledge/documents/${id}`, { signal }),
   deleteDocument: (id: string) =>
     apiClient<void>(`/knowledge/documents/${id}`, {
-      method: 'DELETE',
+      method: "DELETE",
     }),
 
   downloadDocument: async (id: string) => {
-    const baseUrl = process.env.NEXT_PUBLIC_API_URL || '';
+    const baseUrl = process.env.NEXT_PUBLIC_API_URL || "";
     const path = `${baseUrl}/knowledge/documents/${id}/download`;
     const url = new URL(
       path,
-      typeof window !== 'undefined' ? window.location.origin : 'http://localhost'
+      typeof window !== "undefined"
+        ? window.location.origin
+        : "http://localhost",
     );
 
     const response = await fetch(url.toString(), {
       headers: buildAuthHeaders(),
-      credentials: 'include',
+      credentials: "include",
     });
 
     if (!response.ok) {
@@ -77,11 +82,11 @@ export const knowledgeApi = {
 
     return response.blob();
   },
-  
+
   // Поиск
   search: (data: SearchRequest) =>
-    apiClient<SearchResult[]>('/knowledge/search', {
-      method: 'POST',
+    apiClient<SearchResult[]>("/knowledge/search", {
+      method: "POST",
       body: JSON.stringify(data),
     }),
 };
