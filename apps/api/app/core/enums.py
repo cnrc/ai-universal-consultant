@@ -50,6 +50,7 @@ class DocumentStatus(StrEnum):
     CHUNKING = "chunking"
     CHUNKED = "chunked"
     EMBEDDING = "embedding"
+    EMBEDDED = "embedded"
     INDEXING = "indexing"
     READY = "ready"
     FAILED = "failed"
