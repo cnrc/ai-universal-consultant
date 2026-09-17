@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
@@ -67,10 +68,31 @@ async def release_tenant_slot(customer_id: str) -> None:
         logger.warning("tenant slot release failed", exc_info=True)
 
 
+class TenantSlotUnavailableError(Exception):
+    """Тяжёлая операция тенанта не смогла захватить слот за отведённое число попыток.
+
+    Отдельный тип (не RuntimeError/MaxRetriesExceededError) нужен, чтобы task-обёртки
+    могли поймать его отдельной веткой except и НЕ делать retry по исчерпании.
+    """
+
+    def __init__(
+        self,
+        customer_id: str,
+        attempts: int,
+        countdown: int,
+    ) -> None:
+        self.customer_id: str = customer_id
+        self.attempts: int = attempts
+        self.countdown: int = countdown
+        super().__init__(
+            f"Tenant slot unavailable for customer {customer_id} "
+            + f"after {attempts} attempts (~{attempts * countdown}s)"
+        )
+
+
 @asynccontextmanager
 async def tenant_slot(
     customer_id: str,
-    task=None,
     max_retries: int = 40,
     countdown: int = 15,
 ) -> AsyncGenerator[None, None]:
@@ -84,13 +106,17 @@ async def tenant_slot(
     """
     acquired = False
     try:
-        acquired = await acquire_tenant_slot(customer_id)
+        for attempt in range(max_retries):
+            acquired = await acquire_tenant_slot(customer_id)
+            if acquired:
+                break
+            if attempt < max_retries - 1:
+                await asyncio.sleep(countdown)
         if not acquired:
-            if task is not None:
-                raise task.retry(countdown=countdown, max_retries=max_retries)
-            raise RuntimeError(
-                f"Tenant slot unavailable for {customer_id} "
-                "(no task instance to retry)"
+            raise TenantSlotUnavailableError(
+                customer_id=customer_id,
+                attempts=max_retries,
+                countdown=countdown,
             )
         yield
     finally:
