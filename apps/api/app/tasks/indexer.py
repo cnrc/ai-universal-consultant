@@ -6,7 +6,7 @@ from uuid import UUID
 
 from app.integrations.storage.paths import PARSED_ARTIFACT_SUFFIX
 from celery import shared_task
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from app.core.config import settings
 from app.core.enums import (
@@ -147,7 +147,7 @@ async def _run_parsing(document_id: str, customer_id: str, task_id: str) -> None
             )
             return
 
-        if doc.status != DocumentStatus.UPLOADED:
+        if doc.status not in {DocumentStatus.UPLOADED, DocumentStatus.PARSING}:
             logger.info(
                 "Document %s in status %s, skipping parsing", document_id, doc.status
             )
@@ -276,7 +276,7 @@ async def _run_chunking(
             )
             return
 
-        if doc.status != DocumentStatus.PARSED:
+        if doc.status not in {DocumentStatus.PARSED, DocumentStatus.CHUNKING}:
             logger.info(
                 "Document %s in status %s, skipping chunking", document_id, doc.status
             )
@@ -429,7 +429,7 @@ async def _run_embedding(
             )
             return
 
-        if doc.status != DocumentStatus.CHUNKED:
+        if doc.status not in {DocumentStatus.CHUNKED, DocumentStatus.EMBEDDING}:
             logger.info(
                 "Document %s in status %s, skipping embedding", document_id, doc.status
             )
@@ -491,6 +491,18 @@ async def _run_embedding(
                 )
                 return
 
+            already_embedded = (
+                await session.scalar(
+                    select(func.count())
+                    .select_from(KnowledgeChunk)
+                    .where(
+                        KnowledgeChunk.document_id == document_id,
+                        KnowledgeChunk.embedding.isnot(None),
+                    )
+                )
+                or 0
+            )
+
             for batch_start in range(0, len(chunks), settings.EMBEDDING_BATCH_SIZE):
                 batch = chunks[
                     batch_start : batch_start + settings.EMBEDDING_BATCH_SIZE
@@ -500,9 +512,13 @@ async def _run_embedding(
                 )
                 for chunk, vector in zip(batch, embeddings_batch):
                     chunk.embedding = vector
-                doc.embedded_chunk_count = batch_start + len(batch)
+
+                await session.flush()
+
+                doc.embedded_chunk_count = already_embedded + batch_start + len(batch)
                 await session.commit()
 
+            doc.status = DocumentStatus.EMBEDDED
             doc.progress = 75
             await tracker.progress(percent=75, stage=TaskStage.EMBED)
             await session.commit()
@@ -578,7 +594,7 @@ async def _run_indexing(document_id: str, customer_id: str, task_id: str) -> Non
             )
             return
 
-        if doc.status != DocumentStatus.EMBEDDING:
+        if doc.status not in {DocumentStatus.EMBEDDED, DocumentStatus.INDEXING}:
             logger.info(
                 "Document %s in status %s, skipping indexing", document_id, doc.status
             )
