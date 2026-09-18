@@ -155,7 +155,7 @@ async def _run_parsing(document_id: str, customer_id: str, task_id: str) -> None
 
         doc.status = DocumentStatus.PARSING
         doc.started_at = doc.started_at or datetime.now(timezone.utc)
-        await session.flush()
+        await session.commit()
 
         tracker = TaskTracker(
             session=session,
@@ -283,7 +283,7 @@ async def _run_chunking(
             return
 
         doc.status = DocumentStatus.CHUNKING
-        await session.flush()
+        await session.commit()
 
         tracker = TaskTracker(
             session=session,
@@ -436,7 +436,7 @@ async def _run_embedding(
             return
 
         doc.status = DocumentStatus.EMBEDDING
-        await session.flush()
+        await session.commit()
 
         tracker = TaskTracker(
             session=session,
@@ -601,7 +601,7 @@ async def _run_indexing(document_id: str, customer_id: str, task_id: str) -> Non
             return
 
         doc.status = DocumentStatus.INDEXING
-        await session.flush()
+        await session.commit()
 
         tracker = TaskTracker(
             session=session,
