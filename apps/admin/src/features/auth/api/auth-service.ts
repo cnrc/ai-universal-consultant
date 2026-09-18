@@ -108,7 +108,7 @@ class AuthService {
     return localStorage.getItem(this.tokenKey);
   }
 
-  private setUserData(user: UserResponse): void {
+  setUserData(user: UserResponse): void {
     if (typeof window === 'undefined') return;
     localStorage.setItem(this.userKey, JSON.stringify(user));
   }
