@@ -10,8 +10,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.dependencies import (
     get_effective_customer_id,
     get_db,
-    require_manager_or_admin,
+    require_capability,
 )
+from app.core.capabilities import Capability
 from app.models.phase2 import User
 from app.core.config import settings
 from app.core.crypto import decrypt_value
@@ -113,7 +114,7 @@ async def setup_telegram_webhook(
     bot_id: UUID,
     customer_id: UUID = Depends(get_effective_customer_id),
     db: AsyncSession = Depends(get_db),
-    _: User = Depends(require_manager_or_admin),
+    _: User = Depends(require_capability(Capability.INTEGRATIONS_MANAGE)),
 ) -> TelegramSetupResponse:
     result = await db.execute(
         select(TelegramBotConfig).where(

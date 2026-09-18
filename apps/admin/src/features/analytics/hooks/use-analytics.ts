@@ -2,35 +2,57 @@ import { useQuery } from '@tanstack/react-query';
 import { analyticsApi, AnalyticsOverview, DailyData, AgentStats } from '../api/analytics-api';
 import { useTenant } from '@/providers/TenantProvider';
 import { useAuth } from '@/features/auth/hooks/use-auth';
+import { CAPABILITIES } from '@/shared/lib/capabilities';
 
 export const ANALYTICS_QUERY_KEY = ['analytics'];
 
 export function useAnalytics() {
   const { currentTenantId } = useTenant();
-  const { isAdmin } = useAuth();
+  const { isAdmin, hasCapability } = useAuth();
+
+  // Аналитика собирается на фронте из нескольких ресурсов. analytics.read
+  // даёт доступ только к самой аналитике — счётчик агентов дополнительно
+  // требует agents.read (см. app.core.capabilities на backend), поэтому
+  // без него просто не запрашиваем /agents/, а не показываем страницу
+  // целиком как "ошибка".
+  //
+  // ВАЖНО: `enabled` в useQuery предотвращает только АВТОМАТИЧЕСКИЙ
+  // запуск запроса — вызов .refetch() его игнорирует и форсирует запрос
+  // в любом случае (это поведение TanStack Query, не баг). Поэтому одно
+  // и то же условие вычисляется в переменную и переиспользуется как для
+  // `enabled`, так и для guard'а перед каждым .refetch() ниже — иначе
+  // кнопка "Повторить" при временном сбое повторно бьёт и в запрещённые
+  // Manager'у ресурсы, получает 403 и не даёт восстановить загрузку.
+  const canReadAgents = isAdmin || hasCapability(CAPABILITIES.AGENTS_READ);
+  const hasTenantContext = !isAdmin || !!currentTenantId;
+
+  const agentsEnabled = canReadAgents && hasTenantContext;
+  const dialogsEnabled = hasTenantContext;
+  const pricesEnabled = hasTenantContext;
+  const documentsEnabled = hasTenantContext;
 
   const agentsQuery = useQuery({
     queryKey: [...ANALYTICS_QUERY_KEY, 'agents', currentTenantId],
     queryFn: ({ signal }) => analyticsApi.getAgents(signal),
-    enabled: !isAdmin || !!currentTenantId,
+    enabled: agentsEnabled,
   });
 
   const dialogsQuery = useQuery({
     queryKey: [...ANALYTICS_QUERY_KEY, 'dialogs', currentTenantId],
     queryFn: ({ signal }) => analyticsApi.getDialogs(500, signal),
-    enabled: !isAdmin || !!currentTenantId,
+    enabled: dialogsEnabled,
   });
 
   const pricesQuery = useQuery({
     queryKey: [...ANALYTICS_QUERY_KEY, 'prices', currentTenantId],
     queryFn: ({ signal }) => analyticsApi.getPrices(signal),
-    enabled: !isAdmin || !!currentTenantId,
+    enabled: pricesEnabled,
   });
 
   const documentsQuery = useQuery({
     queryKey: [...ANALYTICS_QUERY_KEY, 'documents', currentTenantId],
     queryFn: ({ signal }) => analyticsApi.getDocuments(signal),
-    enabled: !isAdmin || !!currentTenantId,
+    enabled: documentsEnabled,
   });
 
   const isLoading = agentsQuery.isLoading || dialogsQuery.isLoading || pricesQuery.isLoading || documentsQuery.isLoading;
@@ -115,10 +137,10 @@ export function useAnalytics() {
     isLoading,
     isError,
     refetch: () => {
-      agentsQuery.refetch();
-      dialogsQuery.refetch();
-      pricesQuery.refetch();
-      documentsQuery.refetch();
+      if (agentsEnabled) agentsQuery.refetch();
+      if (dialogsEnabled) dialogsQuery.refetch();
+      if (pricesEnabled) pricesQuery.refetch();
+      if (documentsEnabled) documentsQuery.refetch();
     },
   };
 }

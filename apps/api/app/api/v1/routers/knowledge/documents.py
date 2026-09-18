@@ -11,8 +11,9 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, computed_fie
 from app.api.dependencies import (
     get_knowledge_service,
     get_effective_customer_id,
-    require_manager_or_admin,
+    require_capability,
 )
+from app.core.capabilities import Capability
 from app.core.enums import ProcessingStatus
 from app.services.knowledge.documents import KnowledgeService
 
@@ -58,7 +59,7 @@ class KnowledgeDocumentResponse(BaseModel):
 async def upload_document(
     file: UploadFile = File(...),
     customer_id: UUID = Depends(get_effective_customer_id),
-    _=Depends(require_manager_or_admin),
+    _=Depends(require_capability(Capability.KNOWLEDGE_WRITE)),
     service: KnowledgeService = Depends(get_knowledge_service),
 ):
     return await service.upload_document(customer_id=customer_id, file=file)
@@ -73,6 +74,7 @@ async def upload_document(
 )
 async def list_documents(
     customer_id: UUID = Depends(get_effective_customer_id),
+    _=Depends(require_capability(Capability.KNOWLEDGE_READ)),
     service: KnowledgeService = Depends(get_knowledge_service),
 ):
     return await service.get_documents(customer_id=customer_id)
@@ -87,6 +89,7 @@ async def list_documents(
 async def download_document(
     id: UUID,
     customer_id: UUID = Depends(get_effective_customer_id),
+    _=Depends(require_capability(Capability.KNOWLEDGE_READ)),
     service: KnowledgeService = Depends(get_knowledge_service),
 ):
     data, file_name = await service.get_document_bytes(
@@ -112,6 +115,7 @@ async def download_document(
 async def get_document(
     id: UUID,
     customer_id: UUID = Depends(get_effective_customer_id),
+    _=Depends(require_capability(Capability.KNOWLEDGE_READ)),
     service: KnowledgeService = Depends(get_knowledge_service),
 ):
     return await service.get_document_by_id(customer_id=customer_id, document_id=id)
@@ -126,7 +130,7 @@ async def get_document(
 async def delete_document(
     id: UUID,
     customer_id: UUID = Depends(get_effective_customer_id),
-    _=Depends(require_manager_or_admin),
+    _=Depends(require_capability(Capability.KNOWLEDGE_WRITE)),
     service: KnowledgeService = Depends(get_knowledge_service),
 ):
     await service.delete_document(customer_id=customer_id, document_id=id)

@@ -7,8 +7,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.dependencies import (
     get_db,
     get_effective_customer_id,
-    require_manager_or_admin,
+    require_capability,
 )
+from app.core.capabilities import Capability
 from app.models.phase2 import User
 from app.schemas.chat import (
     DialogResponse,
@@ -37,7 +38,7 @@ async def list_dialogs(
     status: Optional[str] = Query(None, pattern=r"^(active|closed|escalated)?$"),
     db: AsyncSession = Depends(get_db),
     customer_id: UUID = Depends(get_effective_customer_id),
-    _: User = Depends(require_manager_or_admin),
+    _: User = Depends(require_capability(Capability.CHATS_READ)),
 ) -> DialogListResponse:
     service = ChatService(db, customer_id)
     dialogs = await service.list_dialogs(skip=skip, limit=limit, status=status)
@@ -58,7 +59,7 @@ async def get_dialog(
     dialog_id: UUID,
     db: AsyncSession = Depends(get_db),
     customer_id: UUID = Depends(get_effective_customer_id),
-    _: User = Depends(require_manager_or_admin),
+    _: User = Depends(require_capability(Capability.CHATS_READ)),
 ) -> DialogDetailResponse:
     service = ChatService(db, customer_id)
     dialog = await service.get_dialog(dialog_id)
@@ -86,7 +87,7 @@ async def get_dialog_messages(
     dialog_id: UUID,
     db: AsyncSession = Depends(get_db),
     customer_id: UUID = Depends(get_effective_customer_id),
-    _: User = Depends(require_manager_or_admin),
+    _: User = Depends(require_capability(Capability.CHATS_READ)),
 ) -> list[DialogMessageResponse]:
     service = ChatService(db, customer_id)
     dialog = await service.get_dialog(dialog_id)
@@ -109,7 +110,7 @@ async def close_dialog(
     dialog_id: UUID,
     db: AsyncSession = Depends(get_db),
     customer_id: UUID = Depends(get_effective_customer_id),
-    current_user: User = Depends(require_manager_or_admin),
+    current_user: User = Depends(require_capability(Capability.CHATS_REPLY)),
 ) -> dict:
     """Закрыть диалог (только для менеджеров и админов)."""
     chat_service = ChatService(db, customer_id)
