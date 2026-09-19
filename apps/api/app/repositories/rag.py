@@ -18,7 +18,7 @@ class RagRepository(BaseTenantRepository[KnowledgeChunk]):
         distance = KnowledgeChunk.embedding.cosine_distance(query_embedding)
 
         ready_docs = (
-            select(KnowledgeDocument.document_id)
+            select(KnowledgeDocument.id)
             .where(KnowledgeDocument.customer_id == self.current_customer_id)
             .where(KnowledgeDocument.status == DocumentStatus.READY.value)
         )
