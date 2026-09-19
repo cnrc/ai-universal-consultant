@@ -160,7 +160,7 @@ async def delete_document(
 async def retry_document(
     id: UUID,
     customer_id: UUID = Depends(get_effective_customer_id),
-    _=Depends(require_manager_or_admin),
+    _=Depends(require_capability(Capability.KNOWLEDGE_WRITE)),
     service: KnowledgeService = Depends(get_knowledge_service),
 ):
     return await service.retry_document(customer_id=customer_id, document_id=id)
