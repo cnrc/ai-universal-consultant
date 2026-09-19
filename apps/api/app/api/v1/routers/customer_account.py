@@ -7,7 +7,6 @@ from app.api.dependencies import (
     get_db,
     get_current_user,
     require_admin,
-    require_manager_or_admin,
     get_effective_customer_id,
 )
 from app.schemas.customer_account import (
@@ -88,9 +87,20 @@ async def create_customer(
 async def get_customer(
     customer_id: UUID,
     db: AsyncSession = Depends(get_db),
-    _: User = Depends(require_manager_or_admin),
+    _: User = Depends(get_current_user),
     effective_customer_id: UUID = Depends(get_effective_customer_id),
 ) -> CustomerAccountResponse:
+    # Осознанное исключение из capability-модели (см. app.core.capabilities):
+    # чтение/редактирование ПРОФИЛЯ СВОЕЙ ЖЕ организации (название,
+    # описание, статус) не гейтится отдельной capability — это разрешено
+    # любому аутентифицированному пользователю в пределах его собственного
+    # tenant. Защита от cross-tenant доступа обеспечивается не capability,
+    # а сравнением `customer_id` (из path) с `effective_customer_id`
+    # (из авторизации): подмена ID организации в URL не даёт доступа к
+    # чужому tenant — см. tests/unit/test_capabilities.py::
+    # TestCustomerIdCannotBeSpoofed для path/query/body сценариев.
+    # Полное кросс-tenant управление организациями (list/create/delete)
+    # остаётся исключительно admin-функционалом (require_admin ниже).
     if customer_id != effective_customer_id:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -117,9 +127,14 @@ async def update_customer(
     customer_id: UUID,
     data: CustomerAccountUpdate,
     db: AsyncSession = Depends(get_db),
-    _: User = Depends(require_manager_or_admin),
+    _: User = Depends(get_current_user),
     effective_customer_id: UUID = Depends(get_effective_customer_id),
 ) -> CustomerAccountResponse:
+    # См. комментарий в get_customer выше: сознательное исключение из
+    # capability-модели, а не пропущенная проверка. customer_id в path
+    # не может использоваться для записи в чужой tenant — сравнение с
+    # effective_customer_id (полученным только из авторизации) исключает
+    # подмену ID организации.
     if customer_id != effective_customer_id:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,

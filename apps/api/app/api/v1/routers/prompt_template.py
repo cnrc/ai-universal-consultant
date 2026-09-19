@@ -6,8 +6,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.dependencies import (
     get_db,
     get_effective_customer_id,
-    require_manager_or_admin,
+    require_capability,
 )
+from app.core.capabilities import Capability
 from app.schemas.prompt_template import (
     PromptTemplateCreate,
     PromptTemplateUpdate,
@@ -32,6 +33,7 @@ router = APIRouter(
 async def list_prompt_templates(
     db: AsyncSession = Depends(get_db),
     customer_id: UUID = Depends(get_effective_customer_id),
+    _: User = Depends(require_capability(Capability.PROMPTS_READ)),
 ) -> list[PromptTemplateResponse]:
     service = PromptTemplateService(db, customer_id)
     templates = await service.list()
@@ -49,7 +51,7 @@ async def create_prompt_template(
     data: PromptTemplateCreate,
     db: AsyncSession = Depends(get_db),
     customer_id: UUID = Depends(get_effective_customer_id),
-    _: User = Depends(require_manager_or_admin),
+    _: User = Depends(require_capability(Capability.PROMPTS_MANAGE)),
 ) -> PromptTemplateResponse:
     service = PromptTemplateService(db, customer_id)
     template = await service.create(data)
@@ -67,6 +69,7 @@ async def get_prompt_template(
     template_id: UUID,
     db: AsyncSession = Depends(get_db),
     customer_id: UUID = Depends(get_effective_customer_id),
+    _: User = Depends(require_capability(Capability.PROMPTS_READ)),
 ) -> PromptTemplateResponse:
     service = PromptTemplateService(db, customer_id)
     template = await service.get(template_id)
@@ -90,7 +93,7 @@ async def update_prompt_template(
     data: PromptTemplateUpdate,
     db: AsyncSession = Depends(get_db),
     customer_id: UUID = Depends(get_effective_customer_id),
-    _: User = Depends(require_manager_or_admin),
+    _: User = Depends(require_capability(Capability.PROMPTS_MANAGE)),
 ) -> PromptTemplateResponse:
     service = PromptTemplateService(db, customer_id)
     template = await service.update(template_id, data)
@@ -112,7 +115,7 @@ async def delete_prompt_template(
     template_id: UUID,
     db: AsyncSession = Depends(get_db),
     customer_id: UUID = Depends(get_effective_customer_id),
-    _: User = Depends(require_manager_or_admin),
+    _: User = Depends(require_capability(Capability.PROMPTS_MANAGE)),
 ) -> None:
     service = PromptTemplateService(db, customer_id)
     deleted = await service.delete(template_id)

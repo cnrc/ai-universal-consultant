@@ -7,8 +7,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.dependencies import (
     get_db,
     get_effective_customer_id,
-    require_manager_or_admin,
+    require_capability,
 )
+from app.core.capabilities import Capability
 from app.models.phase2 import User
 from app.schemas.orders import (
     PreliminaryOrderResponse,
@@ -46,7 +47,7 @@ async def list_orders(
     limit: int = Query(100, ge=1, le=500),
     db: AsyncSession = Depends(get_db),
     customer_id: UUID = Depends(get_effective_customer_id),
-    _: User = Depends(require_manager_or_admin),
+    _: User = Depends(require_capability(Capability.CHATS_READ)),
 ) -> PreliminaryOrderListResponse:
     service = OrderService(db, customer_id)
     orders = await service.list_orders(status, skip, limit)
@@ -69,7 +70,7 @@ async def get_order(
     order_id: UUID,
     db: AsyncSession = Depends(get_db),
     customer_id: UUID = Depends(get_effective_customer_id),
-    _: User = Depends(require_manager_or_admin),
+    _: User = Depends(require_capability(Capability.CHATS_READ)),
 ) -> PreliminaryOrderResponse:
     service = OrderService(db, customer_id)
     order = await service.get_order(order_id)
@@ -92,7 +93,7 @@ async def confirm_order(
     body: ConfirmOrderRequest,
     db: AsyncSession = Depends(get_db),
     customer_id: UUID = Depends(get_effective_customer_id),
-    current_user: User = Depends(require_manager_or_admin),
+    current_user: User = Depends(require_capability(Capability.CHATS_REPLY)),
 ) -> ConfirmOrderResponse:
     service = OrderService(db, customer_id)
     order = await service.confirm_order(order_id, current_user.id)
@@ -124,7 +125,7 @@ async def update_order(
     body: OrderUpdateRequest,
     db: AsyncSession = Depends(get_db),
     customer_id: UUID = Depends(get_effective_customer_id),
-    _: User = Depends(require_manager_or_admin),
+    _: User = Depends(require_capability(Capability.CHATS_REPLY)),
 ) -> PreliminaryOrderResponse:
     if body.status != "cancelled":
         raise HTTPException(
@@ -159,7 +160,7 @@ async def list_escalations(
     limit: int = Query(100, ge=1, le=500),
     db: AsyncSession = Depends(get_db),
     customer_id: UUID = Depends(get_effective_customer_id),
-    _: User = Depends(require_manager_or_admin),
+    _: User = Depends(require_capability(Capability.CHATS_READ)),
 ) -> EscalationEventListResponse:
     service = EscalationService(db, customer_id)
     escalations = await service.list_escalations(status, skip, limit)
@@ -182,7 +183,7 @@ async def get_escalation(
     escalation_id: UUID,
     db: AsyncSession = Depends(get_db),
     customer_id: UUID = Depends(get_effective_customer_id),
-    _: User = Depends(require_manager_or_admin),
+    _: User = Depends(require_capability(Capability.CHATS_READ)),
 ) -> EscalationEventResponse:
     service = EscalationService(db, customer_id)
     escalation = await service.get_escalation(escalation_id)
@@ -205,7 +206,7 @@ async def resolve_escalation(
     body: ResolveEscalationRequest,
     db: AsyncSession = Depends(get_db),
     customer_id: UUID = Depends(get_effective_customer_id),
-    current_user: User = Depends(require_manager_or_admin),
+    current_user: User = Depends(require_capability(Capability.CHATS_REPLY)),
 ) -> EscalationEventResponse:
     service = EscalationService(db, customer_id)
     escalation = await service.resolve_escalation(

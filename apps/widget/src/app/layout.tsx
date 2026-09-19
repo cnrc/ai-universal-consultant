@@ -1,9 +1,7 @@
 import "./globals.css";
-import { Geist } from "next/font/google";
+import { GeistSans } from "geist/font/sans";
 import { cn } from "@/shared/lib/utils";
 import QueryProvider from "@/providers/query-provider";
-
-const geist = Geist({subsets:['latin'],variable:'--font-sans'});
 
 export default function RootLayout({
   children,
@@ -11,7 +9,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="ru" className={cn("font-sans", geist.variable)}>
+    <html lang="ru" className={cn("font-sans", GeistSans.variable)}>
       <body className="bg-transparent antialiased overflow-hidden">
         <QueryProvider>
           {children}
