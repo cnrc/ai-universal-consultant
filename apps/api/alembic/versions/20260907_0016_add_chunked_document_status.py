@@ -1,4 +1,4 @@
-"""Add 'chunked' status to knowledge_document CHECK constraint.
+"""Add 'chunked' & 'embedded' statuses to knowledge_document CHECK constraint.
 
 Revision ID: 0016
 Revises: 0015
@@ -20,11 +20,20 @@ def upgrade() -> None:
     op.create_check_constraint(
         "ck_knowledge_document_status",
         "knowledge_document",
-        "status IN ('uploaded', 'parsing', 'parsed', 'chunking', 'chunked', 'embedding', 'indexing', 'ready', 'failed')",
+        "status IN ('uploaded', 'parsing', 'parsed', 'chunking', 'chunked', 'embedding', 'embedded', 'indexing', 'ready', 'failed')",
     )
 
 
 def downgrade() -> None:
+    # --- 1. Сначала приводим данные в соответствие со старым constraint ---
+    op.execute(
+        "UPDATE knowledge_document SET status = 'chunking' WHERE status = 'chunked'"
+    )
+    op.execute(
+        "UPDATE knowledge_document SET status = 'embedding' WHERE status = 'embedded'"
+    )
+
+    # --- 2. Теперь можно безопасно менять constraint ---
     op.drop_constraint(
         "ck_knowledge_document_status", "knowledge_document", type_="check"
     )

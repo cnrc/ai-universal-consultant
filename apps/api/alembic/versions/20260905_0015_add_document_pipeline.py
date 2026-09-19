@@ -62,7 +62,16 @@ def upgrade() -> None:
         sa.Column("parsed_artifact_path", sa.Text(), nullable=True),
     )
 
-    # --- 2. Маппинг старых статусов на новые ---
+    # --- 2. Сначала меняем server_default, чтобы новые INSERT-ы были валидны ---
+    op.alter_column(
+        "knowledge_document",
+        "status",
+        existing_type=sa.String(),
+        server_default="uploaded",
+        existing_nullable=False,
+    )
+
+    # --- 3. Маппинг старых статусов на новые ---
     op.execute(
         "UPDATE knowledge_document SET status = 'uploaded' WHERE status = 'pending'"
     )
@@ -74,7 +83,7 @@ def upgrade() -> None:
     )
     # 'failed' остаётся как есть
 
-    # --- 3. Замена CHECK constraint ---
+    # --- 4. Замена CHECK constraint ---
     op.drop_constraint(
         "ck_knowledge_document_status", "knowledge_document", type_="check"
     )
@@ -91,20 +100,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    # --- 1. Обратный маппинг статусов ---
-    op.execute(
-        "UPDATE knowledge_document SET status = 'pending' WHERE status = 'uploaded'"
-    )
-    op.execute(
-        "UPDATE knowledge_document SET status = 'completed' WHERE status = 'ready'"
-    )
-    # 'failed' остаётся как есть
-    # Статусы parsing/parsed/chunking/embedding/indexing → processing (универсальный fallback)
-    op.execute(
-        "UPDATE knowledge_document SET status = 'processing' WHERE status IN ('parsing', 'parsed', 'chunking', 'embedding', 'indexing')"
-    )
-
-    # --- 2. Обратная замена CHECK constraint ---
+    # --- 1. Расширяем CHECK, чтобы 'pending' снова стал валидным ---
     op.drop_constraint(
         "ck_knowledge_document_progress", "knowledge_document", type_="check"
     )
@@ -117,7 +113,28 @@ def downgrade() -> None:
         "status IN ('pending', 'processing', 'completed', 'failed')",
     )
 
-    # --- 3. Удалить новые колонки ---
+    # --- 2. Возвращаем server_default='pending' ---
+    op.alter_column(
+        "knowledge_document",
+        "status",
+        existing_type=sa.String(),
+        server_default="pending",
+        existing_nullable=False,
+    )
+
+    # --- 3. Обратный маппинг статусов ---
+    op.execute(
+        "UPDATE knowledge_document SET status = 'pending' WHERE status = 'uploaded'"
+    )
+    op.execute(
+        "UPDATE knowledge_document SET status = 'completed' WHERE status = 'ready'"
+    )
+    op.execute(
+        "UPDATE knowledge_document SET status = 'processing' "
+        "WHERE status IN ('parsing', 'parsed', 'chunking', 'embedding', 'indexing')"
+    )
+
+    # --- 4. Удалить новые колонки ---
     op.drop_column("knowledge_document", "parsed_artifact_path")
     op.drop_column("knowledge_document", "error_message")
     op.drop_column("knowledge_document", "error_code")
