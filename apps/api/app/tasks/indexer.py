@@ -523,10 +523,16 @@ async def _run_embedding(
             await tracker.progress(percent=75, stage=TaskStage.EMBED)
             await session.commit()
 
-            index_document.delay(
+            child = index_document.delay(
                 document_id=document_id,
                 customer_id=customer_id,
                 parent_task_id=parent_task_id,
+            )
+            await record_task_enqueued(
+                task_id=child.id,
+                type=TaskType.DOCUMENT_INDEXING,
+                customer_id=cust_uuid,
+                resource_id=document_id,
             )
 
         except Exception:
