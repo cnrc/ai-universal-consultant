@@ -1,16 +1,21 @@
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { knowledgeApi, KnowledgeDocument, DocumentStatus } from '../api/knowledge-api';
-import { useTenant } from '@/providers/TenantProvider';
-import { useAuth } from '@/features/auth/hooks/use-auth';
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import {
+  knowledgeApi,
+  KnowledgeDocument,
+  DocumentStatus,
+} from "../api/knowledge-api";
+import { useTenant } from "@/providers/TenantProvider";
+import { useAuth } from "@/features/auth/hooks/use-auth";
 
 const PROCESSING_STATUSES = new Set<DocumentStatus>([
-  'uploaded',
-  'parsing',
-  'parsed',
-  'chunking',
-  'chunked',
-  'embedding',
-  'indexing',
+  "uploaded",
+  "parsing",
+  "parsed",
+  "chunking",
+  "chunked",
+  "embedding",
+  "embedded",
+  "indexing",
 ]);
 
 export interface Document {
@@ -25,7 +30,7 @@ export interface Document {
   updated_at: string;
 }
 
-export const KNOWLEDGE_QUERY_KEY = ['knowledge'];
+export const KNOWLEDGE_QUERY_KEY = ["knowledge"];
 
 export function useKnowledge() {
   const queryClient = useQueryClient();
@@ -36,9 +41,9 @@ export function useKnowledge() {
     queryKey: [...KNOWLEDGE_QUERY_KEY, currentTenantId],
     queryFn: async ({ signal }) => {
       const docs = await knowledgeApi.getDocuments(signal);
-      
-      const orgName = 'Организация';
-      
+
+      const orgName = "Организация";
+
       return docs.map((doc: KnowledgeDocument) => ({
         id: doc.id,
         file_name: doc.file_name,
@@ -54,7 +59,9 @@ export function useKnowledge() {
     enabled: !isAdmin || !!currentTenantId,
     refetchInterval: (query) => {
       const data = query.state.data as Document[] | undefined;
-      const hasPending = data?.some((doc) => PROCESSING_STATUSES.has(doc.status));
+      const hasPending = data?.some((doc) =>
+        PROCESSING_STATUSES.has(doc.status),
+      );
       return hasPending ? 3000 : false;
     },
   });

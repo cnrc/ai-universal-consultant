@@ -34,6 +34,7 @@ PROCESSING_STATUSES = {
     DocumentStatus.CHUNKING,
     DocumentStatus.CHUNKED,
     DocumentStatus.EMBEDDING,
+    DocumentStatus.EMBEDDED,
     DocumentStatus.INDEXING,
 }
 
