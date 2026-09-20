@@ -50,7 +50,7 @@ async def test_slot_unavailable_retries_without_release():
         ) as mock_release,
     ):
         with pytest.raises(Retry):
-            async with tenant_slot(CUSTOMER_ID, mock_task):
+            async with tenant_slot(CUSTOMER_ID):
                 pass
 
     mock_task.retry.assert_called_once_with(countdown=15, max_retries=40)
@@ -73,7 +73,7 @@ async def test_retry_exhaustion_no_release():
         ) as mock_release,
     ):
         with pytest.raises(MaxRetriesExceededError):
-            async with tenant_slot(CUSTOMER_ID, mock_task):
+            async with tenant_slot(CUSTOMER_ID):
                 pass
 
     mock_release.assert_not_awaited()
