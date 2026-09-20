@@ -6,13 +6,20 @@ from uuid import UUID
 from celery import shared_task
 
 from app.core.config import settings
-from app.core.enums import TaskErrorCode, TaskType
+from app.core.enums import DocumentErrorCode, TaskErrorCode, TaskStage, TaskType
 from app.db.session import SessionLocal
 from app.models.phase2 import KnowledgeDocument
 from app.repositories.tasks import AsyncTaskRepository
 from app.tasks.tenant_limit import release_tenant_slot
 
 logger = logging.getLogger(__name__)
+
+_STAGE_TO_CODE = {
+    TaskStage.PARSE: DocumentErrorCode.PARSE_ERROR,
+    TaskStage.CHUNK: DocumentErrorCode.CHUNK_ERROR,
+    TaskStage.EMBED: DocumentErrorCode.EMBEDDING_FAILED,
+    TaskStage.INDEX: DocumentErrorCode.INDEX_ERROR,
+}
 
 
 async def _reconcile() -> int:
@@ -28,6 +35,8 @@ async def _reconcile() -> int:
                 doc = await session.get(KnowledgeDocument, UUID(t.resource_id))
                 if doc is not None:
                     doc.status = "failed"
+                    doc.error_code = _STAGE_TO_CODE[TaskStage(t.stage)]
+                    doc.error_message = "Task staled"
                     try:
                         await release_tenant_slot(customer_id=str(doc.customer_id))
                         released += 1
@@ -38,10 +47,10 @@ async def _reconcile() -> int:
                             exc_info=True,
                         )
             await repo.mark_failed(
-                t.id,
-                TaskErrorCode.TASK_STUCK.value,
-                "Задача зависла в processing (timeout)",
-                t.stage,
+                task_id=t.id,
+                error_code=TaskErrorCode.TASK_STUCK.value,
+                error_message="Задача зависла в processing (timeout)",
+                stage=t.stage,
             )
         await session.commit()
         if released:
