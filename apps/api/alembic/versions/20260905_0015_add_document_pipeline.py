@@ -100,29 +100,16 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    # --- 1. Расширяем CHECK, чтобы 'pending' снова стал валидным ---
+    # --- 1. Снимаем новые CHECK-и (status и progress), чтобы промежуточные
+    #        значения вроде 'parsing'/'ready' были валидны на время UPDATE ---
     op.drop_constraint(
         "ck_knowledge_document_progress", "knowledge_document", type_="check"
     )
     op.drop_constraint(
         "ck_knowledge_document_status", "knowledge_document", type_="check"
     )
-    op.create_check_constraint(
-        "ck_knowledge_document_status",
-        "knowledge_document",
-        "status IN ('pending', 'processing', 'completed', 'failed')",
-    )
 
-    # --- 2. Возвращаем server_default='pending' ---
-    op.alter_column(
-        "knowledge_document",
-        "status",
-        existing_type=sa.String(),
-        server_default="pending",
-        existing_nullable=False,
-    )
-
-    # --- 3. Обратный маппинг статусов ---
+    # --- 2. Обратный маппинг статусов (до создания старого CHECK!) ---
     op.execute(
         "UPDATE knowledge_document SET status = 'pending' WHERE status = 'uploaded'"
     )
@@ -134,7 +121,24 @@ def downgrade() -> None:
         "WHERE status IN ('parsing', 'parsed', 'chunking', 'embedding', 'indexing')"
     )
 
-    # --- 4. Удалить новые колонки ---
+    # --- 3. Теперь данные содержат только старые значения —
+    #        можно безопасно создать старый CHECK ---
+    op.create_check_constraint(
+        "ck_knowledge_document_status",
+        "knowledge_document",
+        "status IN ('pending', 'processing', 'completed', 'failed')",
+    )
+
+    # --- 4. Возвращаем server_default='pending' ---
+    op.alter_column(
+        "knowledge_document",
+        "status",
+        existing_type=sa.String(),
+        server_default="pending",
+        existing_nullable=False,
+    )
+
+    # --- 5. Удаляем новые колонки ---
     op.drop_column("knowledge_document", "parsed_artifact_path")
     op.drop_column("knowledge_document", "error_message")
     op.drop_column("knowledge_document", "error_code")
