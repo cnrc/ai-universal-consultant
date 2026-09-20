@@ -461,7 +461,7 @@ async def _run_embedding(
             chunks = list(result.scalars().all())
 
             if not chunks:
-                doc.status = DocumentStatus.EMBEDDING
+                doc.status = DocumentStatus.EMBEDDED
                 doc.embedded_chunk_count = doc.chunk_count
                 doc.progress = 75
                 await tracker.progress(percent=75, stage=TaskStage.EMBED)
