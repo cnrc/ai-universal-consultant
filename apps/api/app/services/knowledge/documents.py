@@ -36,7 +36,7 @@ _CODE_TO_STATUS = {
     DocumentErrorCode.PARSE_ERROR: DocumentStatus.UPLOADED,
     DocumentErrorCode.CHUNK_ERROR: DocumentStatus.PARSED,
     DocumentErrorCode.EMBEDDING_FAILED: DocumentStatus.CHUNKED,
-    DocumentErrorCode.INDEX_ERROR: DocumentStatus.EMBEDDING,
+    DocumentErrorCode.INDEX_ERROR: DocumentStatus.EMBEDDED,
 }
 
 _PIPELINE_STAGE_TASK = {
