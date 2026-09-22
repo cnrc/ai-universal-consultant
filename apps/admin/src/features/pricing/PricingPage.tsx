@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import dynamic from 'next/dynamic';
 import { usePricing, Product, Service, PriceItem } from './hooks/use-pricing';
-import { DataState } from '@/shared/components/ui';
+import { DataState, TableSkeleton } from '@/shared/components/ui';
 import { usePagePerformance } from '@/shared/hooks/use-page-performance';
 import { PagePerfProfiler } from '@/shared/components/ui/PagePerfProfiler';
 
@@ -61,7 +61,8 @@ export function PricingPage() {
     allServices,
     allCategories,
     isLoading,
-    isError,
+    isTabLoading,
+    isTabError,
     createProduct,
     updateProduct,
     deleteProduct,
@@ -75,6 +76,8 @@ export function PricingPage() {
   } = usePricing({
     search: searchQuery,
     category: selectedCategory === 'all' ? undefined : selectedCategory,
+    activeTab,
+    isPriceModalOpen: priceModal.isOpen,
   });
 
   usePagePerformance('pricing', isLoading);
@@ -212,14 +215,16 @@ export function PricingPage() {
         ))}
       </div>
 
-      {tabDependsOnCatalog && (isLoading || isError) ? (
+      {tabDependsOnCatalog && isTabError ? (
         <DataState
-          isLoading={isLoading}
-          isError={isError}
+          isLoading={false}
+          isError={isTabError}
           onRetry={refetch}
           loadingLabel="Загружаем прайс-лист…"
           errorLabel="Не удалось загрузить данные"
         />
+      ) : tabDependsOnCatalog && isTabLoading ? (
+        <TableSkeleton columns={5} rows={5} />
       ) : (
         renderTab()
       )}
