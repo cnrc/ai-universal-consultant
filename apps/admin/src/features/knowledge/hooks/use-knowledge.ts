@@ -1,7 +1,9 @@
+import { useMemo } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { knowledgeApi, KnowledgeDocument } from '../api/knowledge-api';
 import { useTenant } from '@/providers/TenantProvider';
 import { useAuth } from '@/features/auth/hooks/use-auth';
+import { queryKeys, STALE_TIMES } from '@/shared/lib/query-keys';
 
 export interface Document {
   id: string;
@@ -15,7 +17,7 @@ export interface Document {
   updated_at: string;
 }
 
-export const KNOWLEDGE_QUERY_KEY = ['knowledge'];
+export const KNOWLEDGE_QUERY_KEY = queryKeys.knowledge.all;
 
 export function useKnowledge() {
   const queryClient = useQueryClient();
@@ -23,27 +25,15 @@ export function useKnowledge() {
   const { isAdmin } = useAuth();
 
   const documentsQuery = useQuery({
-    queryKey: [...KNOWLEDGE_QUERY_KEY, currentTenantId],
+    queryKey: queryKeys.knowledge.documents(currentTenantId),
     queryFn: async ({ signal }) => {
       const docs = await knowledgeApi.getDocuments(signal);
-      
-      const orgName = 'Организация';
-      
-      return docs.map((doc: KnowledgeDocument) => ({
-        id: doc.id,
-        file_name: doc.file_name,
-        status: doc.status,
-        file_size: undefined,
-        source_url: doc.source_url,
-        organization_id: doc.customer_id,
-        organization_name: orgName,
-        created_at: doc.created_at,
-        updated_at: doc.updated_at,
-      }));
+      return docs;
     },
     enabled: !isAdmin || !!currentTenantId,
+    staleTime: STALE_TIMES.KNOWLEDGE,
     refetchInterval: (query) => {
-      const data = query.state.data as Document[] | undefined;
+      const data = query.state.data as KnowledgeDocument[] | undefined;
       const hasPending = data?.some(
         (doc) => doc.status === 'pending' || doc.status === 'processing'
       );
@@ -51,17 +41,32 @@ export function useKnowledge() {
     },
   });
 
+  const documents: Document[] = useMemo(() => {
+    const docs = documentsQuery.data || [];
+    return docs.map((doc: KnowledgeDocument) => ({
+      id: doc.id,
+      file_name: doc.file_name,
+      status: doc.status,
+      file_size: undefined,
+      source_url: doc.source_url,
+      organization_id: doc.customer_id,
+      organization_name: 'Организация',
+      created_at: doc.created_at,
+      updated_at: doc.updated_at,
+    }));
+  }, [documentsQuery.data]);
+
   const uploadDocument = useMutation({
     mutationFn: (file: File) => knowledgeApi.uploadDocument(file),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: KNOWLEDGE_QUERY_KEY });
+      queryClient.invalidateQueries({ queryKey: queryKeys.knowledge.all });
     },
   });
 
   const deleteDocument = useMutation({
     mutationFn: knowledgeApi.deleteDocument,
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: KNOWLEDGE_QUERY_KEY });
+      queryClient.invalidateQueries({ queryKey: queryKeys.knowledge.all });
     },
   });
 
@@ -74,7 +79,7 @@ export function useKnowledge() {
   });
 
   return {
-    documents: documentsQuery.data || [],
+    documents,
     isLoading: documentsQuery.isLoading,
     isError: documentsQuery.isError,
     refetch: documentsQuery.refetch,
