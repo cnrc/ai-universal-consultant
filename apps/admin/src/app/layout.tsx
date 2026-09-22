@@ -1,12 +1,10 @@
 import "./globals.css";
-import { Geist } from "next/font/google";
+import { GeistSans } from "geist/font/sans";
 import { cn } from "@/shared/lib/utils";
 import QueryProvider from "@/providers/query-provider"; 
 import { SidebarProvider } from "@/providers/sidebar-provider"; 
 import { Toaster } from "sonner";
 import { TenantProvider } from "@/providers/TenantProvider";
-
-const geist = Geist({subsets:['latin'],variable:'--font-sans'});
 
 export default function RootLayout({
   children,
@@ -14,7 +12,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="ru" className={cn("font-sans", geist.variable)}>
+    <html lang="ru" className={cn("font-sans", GeistSans.variable)}>
       <body>
         <QueryProvider>
           <TenantProvider>

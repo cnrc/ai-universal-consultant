@@ -15,10 +15,11 @@ import { organizationsApi } from '@/features/organizations/api/organizations-api
 import { usePagePerformance } from '@/shared/hooks/use-page-performance';
 import { PagePerfProfiler } from '@/shared/components/ui/PagePerfProfiler';
 import { queryKeys, STALE_TIMES } from '@/shared/lib/query-keys';
+import { CAPABILITIES } from '@/shared/lib/capabilities';
 
 export function DashboardPage() {
   const router = useRouter();
-  const { user, isAdmin } = useAuth();
+  const { user, isAdmin, hasCapability } = useAuth();
   const { currentTenantId, clearTenant } = useTenant();
   const { stats, actions, analytics, isLoading, isStatsLoading, isAnalyticsLoading, isError, refetch } = useDashboard();
 
@@ -86,11 +87,31 @@ export function DashboardPage() {
   const orgDisplay = getOrgDisplay();
 
   const statItems = [
-    { label: 'Активные агенты', value: stats.activeAgents, sub: `из ${stats.totalAgents} созданных` },
-    { label: 'Документов в базе', value: stats.documents, sub: 'проиндексировано' },
-    { label: 'Позиций в прайсе', value: stats.pricingItems, sub: 'товары и услуги' },
-    { label: 'API-ключей', value: stats.apiKeys, sub: 'для виджета сайта' },
-  ];
+    {
+      label: 'Активные агенты',
+      value: stats.activeAgents,
+      sub: `из ${stats.totalAgents} созданных`,
+      capability: CAPABILITIES.AGENTS_READ,
+    },
+    {
+      label: 'Документов в базе',
+      value: stats.documents,
+      sub: 'проиндексировано',
+      capability: CAPABILITIES.KNOWLEDGE_READ,
+    },
+    {
+      label: 'Позиций в прайсе',
+      value: stats.pricingItems,
+      sub: 'товары и услуги',
+      capability: CAPABILITIES.PRICING_READ,
+    },
+    {
+      label: 'API-ключей',
+      value: stats.apiKeys,
+      sub: 'для виджета сайта',
+      capability: CAPABILITIES.INTEGRATIONS_MANAGE,
+    },
+  ].filter((item) => isAdmin || hasCapability(item.capability));
 
   return (
     <PagePerfProfiler id="dashboard">

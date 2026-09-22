@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { apiClient } from '@/api/client';
 import { useTenant } from '@/providers/TenantProvider';
 import { useAuth } from '@/features/auth/hooks/use-auth';
+import { CAPABILITIES, type Capability } from '@/shared/lib/capabilities';
 import { type IconName } from '@/shared/components/ui/Icons';
 import { queryKeys, STALE_TIMES } from '@/shared/lib/query-keys';
 
@@ -31,6 +32,7 @@ export interface QuickAction {
   desc: string;
   icon: IconName;
   href: string;
+  capability: Capability;
 }
 
 interface Agent {
@@ -78,47 +80,71 @@ const dashboardApi = {
 
 export function useDashboard() {
   const { currentTenantId } = useTenant();
-  const { isAdmin } = useAuth();
+  const { isAdmin, hasCapability } = useAuth();
+
+  // Дашборд агрегирует данные из нескольких ресурсов, часть из которых
+  // требует capabilities, которых у Manager по умолчанию нет
+  // (agents.read, integrations.manage — см. app.core.capabilities на
+  // backend). Не запрашиваем их без соответствующего права, иначе 403
+  // по одному ресурсу превращает в "ошибку" весь дашборд целиком.
+  //
+  // ВАЖНО: `enabled` в useQuery предотвращает только АВТОМАТИЧЕСКИЙ
+  // запуск запроса — вызов .refetch() его игнорирует и форсирует запрос
+  // в любом случае (это поведение TanStack Query, не баг). Поэтому одно
+  // и то же условие вычисляется в переменную и переиспользуется как для
+  // `enabled`, так и для guard'а перед каждым .refetch() ниже — иначе
+  // кнопка "Повторить" при временном сбое повторно бьёт и в запрещённые
+  // Manager'у ресурсы, получает 403 и не даёт восстановить загрузку.
+  const canReadAgents = isAdmin || hasCapability(CAPABILITIES.AGENTS_READ);
+  const canManageIntegrations = isAdmin || hasCapability(CAPABILITIES.INTEGRATIONS_MANAGE);
+  const hasTenantContext = !isAdmin || !!currentTenantId;
+
+  const agentsEnabled = canReadAgents && hasTenantContext;
+  const documentsEnabled = hasTenantContext;
+  const pricesEnabled = hasTenantContext;
+  const keysEnabled = canManageIntegrations && hasTenantContext;
+  const dialogsEnabled = hasTenantContext;
+  const ordersEnabled = hasTenantContext;
 
   const agentsQuery = useQuery({
     queryKey: queryKeys.agents.list(currentTenantId),
     queryFn: ({ signal }) => dashboardApi.getAgents(signal),
-    enabled: !isAdmin || !!currentTenantId,
+    enabled: agentsEnabled,
     staleTime: STALE_TIMES.AGENTS,
   });
 
   const documentsQuery = useQuery({
     queryKey: queryKeys.knowledge.documents(currentTenantId),
     queryFn: ({ signal }) => dashboardApi.getDocuments(signal),
-    enabled: !isAdmin || !!currentTenantId,
+    enabled: documentsEnabled,
     staleTime: STALE_TIMES.KNOWLEDGE,
   });
 
   const pricesQuery = useQuery({
     queryKey: queryKeys.pricing.prices(currentTenantId),
     queryFn: ({ signal }) => dashboardApi.getPrices(signal),
-    enabled: !isAdmin || !!currentTenantId,
+    enabled: pricesEnabled,
     staleTime: STALE_TIMES.PRICING,
   });
 
   const keysQuery = useQuery({
     queryKey: queryKeys.widget.keys(currentTenantId),
     queryFn: ({ signal }) => dashboardApi.getKeys(signal),
-    enabled: !isAdmin || !!currentTenantId,
+    enabled: keysEnabled,
     staleTime: STALE_TIMES.WIDGET,
   });
 
   const dialogsQuery = useQuery({
     queryKey: queryKeys.chats.list(currentTenantId),
     queryFn: ({ signal }) => dashboardApi.getDialogs(signal),
-    enabled: !isAdmin || !!currentTenantId,
+    enabled: dialogsEnabled,
     staleTime: STALE_TIMES.CHATS,
   });
 
   const ordersQuery = useQuery({
     queryKey: queryKeys.orders.list(currentTenantId),
     queryFn: ({ signal }) => dashboardApi.getOrders(signal),
-    enabled: !isAdmin || !!currentTenantId,
+    enabled: ordersEnabled,
     staleTime: STALE_TIMES.CHATS,
   });
 
@@ -188,44 +214,63 @@ export function useDashboard() {
     return { stats: calculatedStats, analytics: calculatedAnalytics };
   }, [agents, documents, prices, keys, dialogs, totalDialogs, orders]);
 
-  const actions: QuickAction[] = useMemo(
-    () => [
-      { 
-        label: 'Создать агента', 
-        desc: 'Настроить нового ИИ-консультанта', 
+  const actions: QuickAction[] = useMemo(() => {
+    const allActions: QuickAction[] = [
+      {
+        label: 'Создать агента',
+        desc: 'Настроить нового ИИ-консультанта',
         icon: 'Bot',
-        href: '/agents' 
+        href: '/agents',
+        capability: CAPABILITIES.AGENTS_MANAGE,
       },
-      { 
-        label: 'Загрузить документ', 
-        desc: 'Пополнить базу знаний', 
+      {
+        label: 'Загрузить документ',
+        desc: 'Пополнить базу знаний',
         icon: 'Upload',
-        href: '/knowledge' 
+        href: '/knowledge',
+        capability: CAPABILITIES.KNOWLEDGE_WRITE,
       },
-      { 
-        label: 'Добавить позицию прайса', 
-        desc: 'Товар, услуга или цена', 
+      {
+        label: 'Добавить позицию прайса',
+        desc: 'Товар, услуга или цена',
         icon: 'Tag',
-        href: '/pricing' 
+        href: '/pricing',
+        capability: CAPABILITIES.PRICING_WRITE,
       },
-      { 
-        label: 'Выпустить API-ключ', 
-        desc: 'Для встраивания виджета', 
+      {
+        label: 'Выпустить API-ключ',
+        desc: 'Для встраивания виджета',
         icon: 'Key',
-        href: '/settings/widget' 
+        href: '/settings/widget',
+        capability: CAPABILITIES.INTEGRATIONS_MANAGE,
       },
-    ],
-    []
-  );
+    ];
+    return allActions.filter(
+      (action) => isAdmin || hasCapability(action.capability)
+    );
+  }, [isAdmin, hasCapability]);
 
   const refetch = useCallback(() => {
-    agentsQuery.refetch();
-    documentsQuery.refetch();
-    pricesQuery.refetch();
-    keysQuery.refetch();
-    dialogsQuery.refetch();
-    ordersQuery.refetch();
-  }, [agentsQuery, documentsQuery, pricesQuery, keysQuery, dialogsQuery, ordersQuery]);
+    if (agentsEnabled) agentsQuery.refetch();
+    if (documentsEnabled) documentsQuery.refetch();
+    if (pricesEnabled) pricesQuery.refetch();
+    if (keysEnabled) keysQuery.refetch();
+    if (dialogsEnabled) dialogsQuery.refetch();
+    if (ordersEnabled) ordersQuery.refetch();
+  }, [
+    agentsEnabled,
+    documentsEnabled,
+    pricesEnabled,
+    keysEnabled,
+    dialogsEnabled,
+    ordersEnabled,
+    agentsQuery,
+    documentsQuery,
+    pricesQuery,
+    keysQuery,
+    dialogsQuery,
+    ordersQuery,
+  ]);
 
   return {
     stats,

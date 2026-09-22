@@ -5,7 +5,7 @@
 для проверки JWT токенов, авторизации ролей и работы со слоем данных.
 """
 
-from typing import AsyncGenerator
+from typing import AsyncGenerator, Awaitable, Callable
 from uuid import UUID
 import jwt
 from fastapi import Depends, HTTPException, status, Header, Request
@@ -17,6 +17,7 @@ from urllib.parse import urlparse
 from pydantic import BaseModel, Field
 
 from app.core.config import settings
+from app.core.capabilities import Capability, role_has_capability
 from app.db.session import SessionLocal
 from app.models.phase2 import User, ApiKey, ApiKeyDomain
 from app.integrations.storage.factory import get_storage_client
@@ -79,16 +80,31 @@ async def require_admin(current_user: User = Depends(get_current_user)) -> User:
     return current_user
 
 
-async def require_manager_or_admin(
-    current_user: User = Depends(get_current_user),
-) -> User:
-    """Защита: для ролей admin и manager."""
-    if current_user.role not in ["admin", "manager"]:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Access denied. Manager or Admin role required.",
-        )
-    return current_user
+def require_capability(capability: Capability) -> Callable[..., Awaitable[User]]:
+    """Фабрика зависимостей: разрешает доступ только пользователям,
+    чья роль обладает переданной capability.
+
+    Единая точка серверной проверки прав — используется вместо
+    точечных проверок `current_user.role == "..."` в роутерах.
+    Отсутствие нужной capability всегда даёт 403, а не 401/404,
+    независимо от того, какая это роль.
+
+    Пример:
+        @router.post("/agents", ...)
+        async def create_agent(
+            _: User = Depends(require_capability(Capability.AGENTS_MANAGE)),
+        ): ...
+    """
+
+    async def _checker(current_user: User = Depends(get_current_user)) -> User:
+        if not role_has_capability(current_user.role, capability):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"Missing required capability: {capability.value}",
+            )
+        return current_user
+
+    return _checker
 
 
 def get_knowledge_service(

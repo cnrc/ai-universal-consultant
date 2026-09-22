@@ -4,12 +4,14 @@ import { Button } from '@/shared/components/ui';
 import { useSettings } from '../hooks/use-settings';
 import { useToast } from '@/shared/hooks/use-toast';
 import { useTenant } from '@/providers/TenantProvider';
+import { useAuth } from '@/features/auth/hooks/use-auth';
 import { useRouter } from 'next/navigation';
 
 export const DangerZone = memo(function DangerZone() {
   const { success, error } = useToast();
   const router = useRouter();
   const { clearTenant } = useTenant();
+  const { isAdmin } = useAuth();
   const { organization, archiveOrganization, deleteOrganization, isArchiving, isDeleting, refetch } = useSettings();
 
   const handleArchive = async () => {
@@ -86,22 +88,24 @@ export const DangerZone = memo(function DangerZone() {
           </Button>
         </div>
 
-        <div className="flex items-center justify-between py-2">
-          <div>
-            <div className="font-medium text-sm">Удалить организацию</div>
-            <div className="text-xs text-muted-foreground">
-              Необратимо удалит все данные: агентов, промпты, документы, прайс
+        {isAdmin && (
+          <div className="flex items-center justify-between py-2">
+            <div>
+              <div className="font-medium text-sm">Удалить организацию</div>
+              <div className="text-xs text-muted-foreground">
+                Необратимо удалит все данные: агентов, промпты, документы, прайс
+              </div>
             </div>
+            <Button
+              variant="destructive"
+              size="sm"
+              onClick={handleDelete}
+              disabled={isDeleting}
+            >
+              {isDeleting ? 'Удаление...' : 'Удалить'}
+            </Button>
           </div>
-          <Button
-            variant="destructive"
-            size="sm"
-            onClick={handleDelete}
-            disabled={isDeleting}
-          >
-            {isDeleting ? 'Удаление...' : 'Удалить'}
-          </Button>
-        </div>
+        )}
       </CardContent>
     </Card>
   );

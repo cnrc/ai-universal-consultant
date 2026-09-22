@@ -12,6 +12,7 @@ import { useQuery } from '@tanstack/react-query';
 import { organizationsApi } from '@/features/organizations/api/organizations-api';
 import { useToast } from '@/shared/hooks/use-toast';
 import { queryKeys, STALE_TIMES } from '@/shared/lib/query-keys';
+import { CAPABILITIES, type Capability } from '@/shared/lib/capabilities';
 
 interface NavItem {
   id: string;
@@ -19,28 +20,42 @@ interface NavItem {
   icon: IconName;
   path?: string;
   requiresOrg?: boolean;
+  /**
+   * Пункт виден только administratору, независимо от capabilities.
+   * Зарезервировано для платформенных операций (управление
+   * организациями целиком), которые сознательно не входят в
+   * делегируемую модель capabilities — см. app.core.capabilities
+   * на backend.
+   */
   adminOnly?: boolean;
+  /**
+   * Пункт виден, если у пользователя есть эта capability.
+   * Источник правды — backend (/auth/me -> capabilities), это поле
+   * используется ТОЛЬКО для построения интерфейса и не заменяет
+   * серверную проверку прав на самих эндпоинтах.
+   */
+  capability?: Capability;
 }
 
 const NAV_ITEMS: NavItem[] = [
   { id: 'organizations', label: 'Организации', icon: 'Building2', adminOnly: true },
   { id: 'dashboard', label: 'Дашборд', icon: 'LayoutDashboard', requiresOrg: true },
-  { id: 'agents', label: 'Агенты', icon: 'Bot', requiresOrg: true },
-  { id: 'llm', label: 'LLM-провайдеры', icon: 'Cpu', requiresOrg: true, adminOnly: true },
-  { id: 'prompts', label: 'Промпты', icon: 'FileText', requiresOrg: true },
-  { id: 'knowledge', label: 'База знаний', icon: 'Database', requiresOrg: true },
-  { id: 'pricing', label: 'Прайс-лист', icon: 'Tag', requiresOrg: true },
-  { id: 'widget', label: 'Виджет сайта', icon: 'Code2', requiresOrg: true, path: '/settings/widget' },
-  { id: 'chats', label: 'Чаты', icon: 'MessageSquare', requiresOrg: true },
-  { id: 'escalations', label: 'Эскалации', icon: 'AlertTriangle', requiresOrg: true },
-  { id: 'analytics', label: 'Аналитика', icon: 'ChartBar', adminOnly: true },
+  { id: 'agents', label: 'Агенты', icon: 'Bot', requiresOrg: true, capability: CAPABILITIES.AGENTS_READ },
+  { id: 'llm', label: 'LLM-провайдеры', icon: 'Cpu', requiresOrg: true, capability: CAPABILITIES.INTEGRATIONS_MANAGE },
+  { id: 'prompts', label: 'Промпты', icon: 'FileText', requiresOrg: true, capability: CAPABILITIES.PROMPTS_READ },
+  { id: 'knowledge', label: 'База знаний', icon: 'Database', requiresOrg: true, capability: CAPABILITIES.KNOWLEDGE_READ },
+  { id: 'pricing', label: 'Прайс-лист', icon: 'Tag', requiresOrg: true, capability: CAPABILITIES.PRICING_READ },
+  { id: 'widget', label: 'Виджет сайта', icon: 'Code2', requiresOrg: true, path: '/settings/widget', capability: CAPABILITIES.INTEGRATIONS_MANAGE },
+  { id: 'chats', label: 'Чаты', icon: 'MessageSquare', requiresOrg: true, capability: CAPABILITIES.CHATS_READ },
+  { id: 'escalations', label: 'Эскалации', icon: 'AlertTriangle', requiresOrg: true, capability: CAPABILITIES.CHATS_READ },
+  { id: 'analytics', label: 'Аналитика', icon: 'ChartBar', requiresOrg: true, capability: CAPABILITIES.ANALYTICS_READ },
   { id: 'settings', label: 'Настройки', icon: 'Settings' },
 ];
 
 export function Sidebar() {
   const pathname = usePathname();
   const { isOpen, close } = useSidebar();
-  const { user, isAdmin, logout } = useAuth();
+  const { user, isAdmin, hasCapability, logout } = useAuth();
   const { currentTenantId, clearTenant } = useTenant();
   const { success } = useToast();
 
@@ -60,6 +75,7 @@ export function Sidebar() {
 
   const visibleItems = NAV_ITEMS.filter((item) => {
     if (item.adminOnly && !isAdmin) return false;
+    if (item.capability && !isAdmin && !hasCapability(item.capability)) return false;
     if (item.requiresOrg && !hasOrg) return false;
     return true;
   });

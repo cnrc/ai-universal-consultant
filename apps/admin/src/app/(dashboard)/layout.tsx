@@ -5,9 +5,35 @@ import { useRouter, usePathname } from 'next/navigation';
 import { Header } from '@/shared/components/Header';
 import { Sidebar } from '@/shared/components/Sidebar';
 import { useAuth } from '@/features/auth/hooks/use-auth';
+import { useToast } from '@/shared/hooks/use-toast';
 import { Icon } from '@/shared/components/ui/Icons';
+import { CAPABILITIES, type Capability } from '@/shared/lib/capabilities';
 
 const PUBLIC_FOR_ADMIN = ['/organizations', '/analytics', '/settings'];
+
+// Разделы, доступность которых определяется capability пользователя —
+// то же соответствие, что используется в Sidebar для скрытия пунктов
+// меню. Это ТОЛЬКО UX (аккуратный редирект вместо экрана с ошибкой
+// API при прямом переходе по URL) — реальная защита всегда на backend.
+// Порядок важен: более специфичные пути проверяются раньше общих.
+const PATH_CAPABILITY: [string, Capability][] = [
+  ['/settings/widget', CAPABILITIES.INTEGRATIONS_MANAGE],
+  ['/agents', CAPABILITIES.AGENTS_READ],
+  ['/llm', CAPABILITIES.INTEGRATIONS_MANAGE],
+  ['/prompts', CAPABILITIES.PROMPTS_READ],
+  ['/knowledge', CAPABILITIES.KNOWLEDGE_READ],
+  ['/pricing', CAPABILITIES.PRICING_READ],
+  ['/chats', CAPABILITIES.CHATS_READ],
+  ['/escalations', CAPABILITIES.CHATS_READ],
+  ['/analytics', CAPABILITIES.ANALYTICS_READ],
+];
+
+function getRequiredCapability(pathname: string): Capability | null {
+  const match = PATH_CAPABILITY.find(
+    ([path]) => pathname === path || pathname.startsWith(`${path}/`)
+  );
+  return match ? match[1] : null;
+}
 
 export default function DashboardLayout({
   children,
@@ -16,7 +42,8 @@ export default function DashboardLayout({
 }) {
   const router = useRouter();
   const pathname = usePathname();
-  const { user, isAuthenticated, isLoading, isAdmin, getCustomerId } = useAuth();
+  const { user, isAuthenticated, isLoading, isAdmin, hasCapability, getCustomerId } = useAuth();
+  const { error: toastError } = useToast();
 
   useEffect(() => {
     if (isLoading) return;
@@ -31,6 +58,14 @@ export default function DashboardLayout({
         router.push('/dashboard');
         return;
       }
+
+      const requiredCapability = getRequiredCapability(pathname);
+      if (requiredCapability && !hasCapability(requiredCapability)) {
+        toastError('Недостаточно прав для доступа к этому разделу');
+        router.push('/dashboard');
+        return;
+      }
+
       const customerId = getCustomerId();
       if (customerId) {
         localStorage.setItem('tenant_id', customerId);
@@ -56,7 +91,7 @@ export default function DashboardLayout({
         return;
       }
     }
-  }, [isLoading, isAuthenticated, user, isAdmin, pathname, router, getCustomerId]);
+  }, [isLoading, isAuthenticated, user, isAdmin, hasCapability, pathname, router, getCustomerId, toastError]);
 
   if (isLoading) {
     return (

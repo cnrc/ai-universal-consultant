@@ -26,6 +26,15 @@ MOCK_USER = User(
     role="manager",
 )
 
+TEST_ADMIN_USER_ID = uuid4()
+MOCK_ADMIN_USER = User(
+    id=TEST_ADMIN_USER_ID,
+    customer_id=TEST_MANAGER_CUSTOMER_ID,
+    email="admin@test.com",
+    password_hash=TEST_HASH,
+    role="admin",
+)
+
 TEST_PUBLIC_ID = secrets.token_hex(8)
 TEST_SECRET_PART = "securetokenforwebwidget32bytes"
 
@@ -83,6 +92,23 @@ def manager_token_headers() -> dict:
 
 
 @pytest.fixture
+def admin_token_headers() -> dict:
+    """Формирует заголовок авторизации JWT для администратора.
+
+    integrations.manage (управление widget-ключами и доменами) по
+    умолчанию есть только у admin — см. app.core.capabilities.
+    """
+    token = create_access_token(
+        data={
+            "sub": str(TEST_ADMIN_USER_ID),
+            "customer_id": str(TEST_MANAGER_CUSTOMER_ID),
+            "role": "admin",
+        }
+    )
+    return {"Authorization": f"Bearer {token}"}
+
+
+@pytest.fixture
 def test_app() -> FastAPI:
     """Создает тестовое приложение и объявляет будущий публичный эндпоинт виджета."""
     local_app = FastAPI()
@@ -116,11 +142,11 @@ class TestWidgetAuthFlow:
         mock_commit,
         mock_refresh,
         client: TestClient,
-        manager_token_headers: dict,
+        admin_token_headers: dict,
     ):
-        """Менеджер организации может успешно выпустить API-ключ для агента."""
+        """Admin (обладатель integrations.manage) может успешно выпустить API-ключ для агента."""
         mock_user_res = MagicMock()
-        mock_user_res.scalars.return_value.first.return_value = MOCK_USER
+        mock_user_res.scalars.return_value.first.return_value = MOCK_ADMIN_USER
 
         from app.models.phase2 import Agent
 
@@ -143,7 +169,7 @@ class TestWidgetAuthFlow:
         response = client.post(
             "/api/v1/widget-access/keys",
             json={"agent_id": str(TEST_AGENT_ID), "name": "Основной сайт"},
-            headers=manager_token_headers,
+            headers=admin_token_headers,
         )
         assert response.status_code == status.HTTP_201_CREATED
         data = response.json()
@@ -162,11 +188,11 @@ class TestWidgetAuthFlow:
         mock_commit,
         mock_refresh,
         client: TestClient,
-        manager_token_headers: dict,
+        admin_token_headers: dict,
     ):
-        """Менеджер организации может успешно выполнить ротацию существующего ключа."""
+        """Admin (обладатель integrations.manage) может успешно выполнить ротацию существующего ключа."""
         mock_user_res = MagicMock()
-        mock_user_res.scalars.return_value.first.return_value = MOCK_USER
+        mock_user_res.scalars.return_value.first.return_value = MOCK_ADMIN_USER
 
         mock_api_key_copy = ApiKey(
             id=TEST_KEY_ID,
@@ -188,7 +214,7 @@ class TestWidgetAuthFlow:
 
         response = client.post(
             f"/api/v1/widget-access/keys/{TEST_KEY_ID}/rotate",
-            headers=manager_token_headers,
+            headers=admin_token_headers,
         )
         assert response.status_code == status.HTTP_200_OK
         data = response.json()
@@ -197,6 +223,32 @@ class TestWidgetAuthFlow:
         assert data["api_key"] != TEST_RAW_API_KEY
         assert "public_id" in data
         assert data["public_id"] != TEST_PUBLIC_ID
+
+    @patch("sqlalchemy.ext.asyncio.AsyncSession.execute")
+    def test_create_api_key_by_manager_without_capability_returns_403(
+        self,
+        mock_execute,
+        client: TestClient,
+        manager_token_headers: dict,
+    ):
+        """Manager по умолчанию не имеет integrations.manage — 403, а не 201.
+
+        Раньше создание widget API-ключей проверялось грубо
+        (require_manager_or_admin), поэтому менеджер мог их создавать.
+        После перехода на явные capabilities это больше не так по
+        умолчанию — см. app.core.capabilities.ROLE_CAPABILITIES.
+        """
+        mock_user_res = MagicMock()
+        mock_user_res.scalars.return_value.first.return_value = MOCK_USER
+        mock_execute.return_value = mock_user_res
+
+        response = client.post(
+            "/api/v1/widget-access/keys",
+            json={"agent_id": str(TEST_AGENT_ID), "name": "Основной сайт"},
+            headers=manager_token_headers,
+        )
+        assert response.status_code == status.HTTP_403_FORBIDDEN
+        assert "integrations.manage" in response.json()["detail"]
 
     def test_widget_auth_valid_key_and_domain(self):
         """Виджет успешно авторизуется при валидном ключе и совпадении домена из белого списка."""
@@ -345,7 +397,4 @@ class TestWidgetAuthFlow:
         )
 
         assert response.status_code == status.HTTP_403_FORBIDDEN
-        assert (
-            "Access denied" in response.json()["detail"]
-            or "permissions" in response.json()["detail"].lower()
-        )
+        assert "integrations.manage" in response.json()["detail"]

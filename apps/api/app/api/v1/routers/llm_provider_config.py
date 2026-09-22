@@ -6,8 +6,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.dependencies import (
     get_db,
     get_effective_customer_id,
-    require_manager_or_admin,
+    require_capability,
 )
+from app.core.capabilities import Capability
 from app.integrations.llm import get_supported_provider_types
 from app.schemas.llm_provider_config import (
     LlmProviderConfigCreate,
@@ -38,7 +39,7 @@ router = APIRouter(
     status_code=status.HTTP_200_OK,
 )
 async def list_supported_provider_types(
-    _: User = Depends(require_manager_or_admin),
+    _: User = Depends(require_capability(Capability.INTEGRATIONS_MANAGE)),
 ) -> list[SupportedProviderType]:
     return [
         SupportedProviderType(value=key, label=label)
@@ -56,6 +57,7 @@ async def list_supported_provider_types(
 async def list_llm_provider_configs(
     db: AsyncSession = Depends(get_db),
     customer_id: UUID = Depends(get_effective_customer_id),
+    _: User = Depends(require_capability(Capability.INTEGRATIONS_MANAGE)),
 ) -> list[LlmProviderConfigResponse]:
     service = LlmProviderConfigService(db, customer_id)
     configs = await service.list()
@@ -73,7 +75,7 @@ async def create_llm_provider_config(
     data: LlmProviderConfigCreate,
     db: AsyncSession = Depends(get_db),
     customer_id: UUID = Depends(get_effective_customer_id),
-    _: User = Depends(require_manager_or_admin),
+    _: User = Depends(require_capability(Capability.INTEGRATIONS_MANAGE)),
 ) -> LlmProviderConfigResponse:
     service = LlmProviderConfigService(db, customer_id)
     config = await service.create(data)
@@ -91,6 +93,7 @@ async def get_llm_provider_config(
     config_id: UUID,
     db: AsyncSession = Depends(get_db),
     customer_id: UUID = Depends(get_effective_customer_id),
+    _: User = Depends(require_capability(Capability.INTEGRATIONS_MANAGE)),
 ) -> LlmProviderConfigResponse:
     service = LlmProviderConfigService(db, customer_id)
     config = await service.get(config_id)
@@ -114,7 +117,7 @@ async def update_llm_provider_config(
     data: LlmProviderConfigUpdate,
     db: AsyncSession = Depends(get_db),
     customer_id: UUID = Depends(get_effective_customer_id),
-    _: User = Depends(require_manager_or_admin),
+    _: User = Depends(require_capability(Capability.INTEGRATIONS_MANAGE)),
 ) -> LlmProviderConfigResponse:
     service = LlmProviderConfigService(db, customer_id)
     config = await service.update(config_id, data)
@@ -136,7 +139,7 @@ async def delete_llm_provider_config(
     config_id: UUID,
     db: AsyncSession = Depends(get_db),
     customer_id: UUID = Depends(get_effective_customer_id),
-    _: User = Depends(require_manager_or_admin),
+    _: User = Depends(require_capability(Capability.INTEGRATIONS_MANAGE)),
 ) -> None:
     service = LlmProviderConfigService(db, customer_id)
     deleted = await service.delete(config_id)

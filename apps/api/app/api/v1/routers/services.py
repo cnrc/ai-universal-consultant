@@ -11,8 +11,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.dependencies import (
     get_effective_customer_id,
     get_db,
-    require_manager_or_admin,
+    require_capability,
 )
+from app.core.capabilities import Capability
 from app.models.phase2 import User
 from app.repositories.pricing import ServiceRepository
 from app.schemas.pricing import ServiceCreate, ServiceResponse, ServiceUpdate
@@ -30,7 +31,7 @@ async def create_service(
     service: ServiceCreate,
     customer_id: UUID = Depends(get_effective_customer_id),
     db: AsyncSession = Depends(get_db),
-    _: User = Depends(require_manager_or_admin),
+    _: User = Depends(require_capability(Capability.PRICING_WRITE)),
 ) -> ServiceResponse:
     """Создать новую услугу в прайс-листе."""
     repo = ServiceRepository(db)
@@ -59,6 +60,7 @@ async def list_services(
     category: Optional[str] = Query(None, description="Фильтр по категории"),
     customer_id: UUID = Depends(get_effective_customer_id),
     db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_capability(Capability.PRICING_READ)),
 ) -> list[ServiceResponse]:
     """Получить список услуг клиента."""
     repo = ServiceRepository(db)
@@ -77,6 +79,7 @@ async def get_service(
     service_id: UUID,
     customer_id: UUID = Depends(get_effective_customer_id),
     db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_capability(Capability.PRICING_READ)),
 ) -> ServiceResponse:
     """Получить услугу по ID."""
     repo = ServiceRepository(db)
@@ -99,7 +102,7 @@ async def update_service(
     service_update: ServiceUpdate,
     customer_id: UUID = Depends(get_effective_customer_id),
     db: AsyncSession = Depends(get_db),
-    _: User = Depends(require_manager_or_admin),
+    _: User = Depends(require_capability(Capability.PRICING_WRITE)),
 ) -> ServiceResponse:
     """Обновить услугу."""
     repo = ServiceRepository(db)
@@ -136,7 +139,7 @@ async def delete_service(
     service_id: UUID,
     customer_id: UUID = Depends(get_effective_customer_id),
     db: AsyncSession = Depends(get_db),
-    _: User = Depends(require_manager_or_admin),
+    _: User = Depends(require_capability(Capability.PRICING_WRITE)),
 ) -> None:
     """Удалить услугу."""
     repo = ServiceRepository(db)
