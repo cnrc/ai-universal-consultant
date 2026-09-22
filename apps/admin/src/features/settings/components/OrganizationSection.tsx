@@ -1,9 +1,9 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, memo } from 'react';
 import { Card, CardContent, CardHeader, CardTitle, Input, Label, Button } from '@/shared/components/ui';
 import { useSettings } from '../hooks/use-settings';
 import { useToast } from '@/shared/hooks/use-toast';
 
-export function OrganizationSection() {
+export const OrganizationSection = memo(function OrganizationSection() {
   const { success, error } = useToast();
   const { organization, updateOrganization, isUpdating } = useSettings();
   const [name, setName] = useState(organization.name);
@@ -109,4 +109,4 @@ export function OrganizationSection() {
       </CardContent>
     </Card>
   );
-}
+});

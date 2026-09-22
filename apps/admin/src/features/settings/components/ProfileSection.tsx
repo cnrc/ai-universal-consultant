@@ -1,10 +1,11 @@
+import { memo } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/shared/components/ui';
 import { useSettings } from '../hooks/use-settings';
 import { Badge } from '@/shared/components/ui';
 import { Copy } from 'lucide-react';
 import { useToast } from '@/shared/hooks/use-toast';
 
-export function ProfileSection() {
+export const ProfileSection = memo(function ProfileSection() {
   const { success } = useToast();
   const { user } = useSettings();
 
@@ -54,4 +55,4 @@ export function ProfileSection() {
       </CardContent>
     </Card>
   );
-}
+});

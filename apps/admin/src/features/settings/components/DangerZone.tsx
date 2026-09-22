@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/shared/components/ui';
 import { Button } from '@/shared/components/ui';
 import { useSettings } from '../hooks/use-settings';
@@ -5,7 +6,7 @@ import { useToast } from '@/shared/hooks/use-toast';
 import { useTenant } from '@/providers/TenantProvider';
 import { useRouter } from 'next/navigation';
 
-export function DangerZone() {
+export const DangerZone = memo(function DangerZone() {
   const { success, error } = useToast();
   const router = useRouter();
   const { clearTenant } = useTenant();
@@ -104,4 +105,4 @@ export function DangerZone() {
       </CardContent>
     </Card>
   );
-}
+});
