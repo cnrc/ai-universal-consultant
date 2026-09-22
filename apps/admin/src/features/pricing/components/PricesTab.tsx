@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useState, useMemo, memo } from 'react';
 import { Plus, Edit, Trash2 } from 'lucide-react';
-import { Card, CardContent, Button } from '@/shared/components/ui';
+import { Card, CardContent, Button, Pagination } from '@/shared/components/ui';
 import { PriceItem } from '../hooks/use-pricing';
 import { PriceModal } from './PriceModal';
 
@@ -8,6 +8,7 @@ interface PricesTabProps {
   prices: PriceItem[];
   products: Array<{ id: string; name: string; sku: string }>;
   services: Array<{ id: string; name: string }>;
+  pageSize?: number;
   onAdd?: (data: { product_id?: string; service_id?: string; price: number; currency?: string }) => Promise<void>;
   onEdit?: (id: string, data: { product_id?: string; service_id?: string; price: number; currency?: string }) => Promise<void>;
   onDelete?: (id: string) => void;
@@ -15,10 +16,11 @@ interface PricesTabProps {
   isUpdating?: boolean;
 }
 
-export function PricesTab({
+export const PricesTab = memo(function PricesTab({
   prices,
   products,
   services,
+  pageSize = 10,
   onAdd,
   onEdit,
   onDelete,
@@ -27,15 +29,40 @@ export function PricesTab({
 }: PricesTabProps) {
   const [modalOpen, setModalOpen] = useState(false);
   const [editingPrice, setEditingPrice] = useState<PriceItem | null>(null);
+  const [currentPage, setCurrentPage] = useState(1);
+
+  const productsMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const p of products) {
+      map.set(p.id, p.name);
+    }
+    return map;
+  }, [products]);
+
+  const servicesMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const s of services) {
+      map.set(s.id, s.name);
+    }
+    return map;
+  }, [services]);
+
+  const totalPages = Math.ceil(prices.length / pageSize);
+  const safeCurrentPage = Math.min(currentPage, Math.max(1, totalPages));
+
+  const paginatedPrices = useMemo(() => {
+    const startIndex = (safeCurrentPage - 1) * pageSize;
+    return prices.slice(startIndex, startIndex + pageSize);
+  }, [prices, safeCurrentPage, pageSize]);
 
   const getItemName = (price: PriceItem) => {
     if (price.product_id) {
-      const product = products.find((p) => p.id === price.product_id);
-      return product ? product.name : `Товар #${price.product_id.slice(0, 8)}`;
+      const name = productsMap.get(price.product_id);
+      return name || `Товар #${price.product_id.slice(0, 8)}`;
     }
     if (price.service_id) {
-      const service = services.find((s) => s.id === price.service_id);
-      return service ? service.name : `Услуга #${price.service_id.slice(0, 8)}`;
+      const name = servicesMap.get(price.service_id);
+      return name || `Услуга #${price.service_id.slice(0, 8)}`;
     }
     return '—';
   };
@@ -136,7 +163,7 @@ export function PricesTab({
                 </tr>
               </thead>
               <tbody>
-                {prices.map((price) => (
+                {paginatedPrices.map((price) => (
                   <tr key={price.id} className="border-t hover:bg-muted/50 transition-colors">
                     <td className="py-3 px-4 font-medium">{getItemName(price)}</td>
                     <td className="py-3 px-4 font-mono text-sm">{formatPrice(price.price)}</td>
@@ -171,6 +198,14 @@ export function PricesTab({
         </CardContent>
       </Card>
 
+        <Pagination
+          currentPage={safeCurrentPage}
+          totalItems={prices.length}
+          pageSize={pageSize}
+          onPageChange={setCurrentPage}
+          className="px-4 pb-2"
+        />
+
       {/* Модалка */}
       <PriceModal
         isOpen={modalOpen}
@@ -186,4 +221,4 @@ export function PricesTab({
       />
     </div>
   );
-}
+});
