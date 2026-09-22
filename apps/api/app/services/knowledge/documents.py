@@ -44,6 +44,7 @@ _PIPELINE_STAGE_TASK = {
     DocumentStatus.PARSED: chunk_document,
     DocumentStatus.CHUNKED: embed_document,
     DocumentStatus.EMBEDDING: index_document,
+    DocumentStatus.EMBEDDED: index_document,
 }
 
 

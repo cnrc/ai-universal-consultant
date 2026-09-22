@@ -66,10 +66,10 @@ async def test_stale_document_indexing_marked_failed_and_doc_updated():
 
     assert count == 1
     repo.mark_failed.assert_awaited_once_with(
-        "t1",
-        TaskErrorCode.TASK_STUCK.value,
-        "Задача зависла в processing (timeout)",
-        "embed",
+        task_id="t1",
+        error_code=TaskErrorCode.TASK_STUCK.value,
+        error_message="Задача зависла в processing (timeout)",
+        stage="embed",
     )
     # документ должен быть переведён в failed (регрессия на doc.status == "failed")
     assert doc.status == "failed"

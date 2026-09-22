@@ -129,7 +129,8 @@ class TestParsingTask:
         assert doc.parsed_artifact_path == doc.file_path + PARSED_ARTIFACT_SUFFIX
         assert doc.parser_version == get_parser_version()
         assert doc.parsed_at is not None
-        fake.session.commit.assert_called_once()
+        # PARSING + PARSED
+        assert fake.session.commit.await_count == 2
         mock_extractor.extract.assert_called_once_with(b"raw file bytes")
         mock_chunk_task.delay.assert_called_once_with(
             document_id=document_id,
@@ -392,6 +393,8 @@ class TestEmbeddingTask:
     def _build_session(self, doc, chunks):
         fake = FakeSession(doc)
         fake.mock_result.scalars.return_value.all.return_value = chunks
+        # уже встроенные чанки: без этого session.scalar вернёт MagicMock
+        fake.session.scalar = AsyncMock(return_value=0)
         return fake.session
 
     @patch("app.tasks.indexer.index_document")
@@ -422,7 +425,8 @@ class TestEmbeddingTask:
         assert [c.embedding for c in chunks] == vectors
         assert doc.embedded_chunk_count == 2
         assert doc.progress == 75
-        assert session.commit.await_count == 2
+        # EMBEDDING + batch + EMBEDDED
+        assert session.commit.await_count == 3
         mock_index_task.delay.assert_called_once_with(
             document_id=document_id,
             customer_id=customer_id,
@@ -618,7 +622,8 @@ class TestEmbeddingTask:
         assert all(c.embedding is not None for c in chunks)
         assert doc.embedded_chunk_count == 50
         assert doc.progress == 75
-        assert session.commit.await_count == 4
+        # EMBEDDING + 3 батча + EMBEDDED
+        assert session.commit.await_count == 5
         mock_index_task.delay.assert_called_once_with(
             document_id=document_id,
             customer_id=customer_id,
@@ -634,7 +639,7 @@ class TestIndexingTask:
         document_id,
         customer_id,
     ):
-        doc = make_doc(document_id, customer_id, DocumentStatus.EMBEDDING)
+        doc = make_doc(document_id, customer_id, DocumentStatus.EMBEDDED)
         fake = FakeSession(doc, unembedded=None)
         mock_session_local.return_value = fake.session
 
@@ -643,7 +648,8 @@ class TestIndexingTask:
         assert doc.status == DocumentStatus.READY
         assert doc.progress == 100
         assert doc.finished_at is not None
-        fake.session.commit.assert_called_once()
+        # INDEXING + READY
+        assert fake.session.commit.await_count == 2
 
     @patch("app.tasks.indexer.SessionLocal")
     def test_index_rejects_document_with_unembedded_chunks(
@@ -652,7 +658,7 @@ class TestIndexingTask:
         document_id,
         customer_id,
     ):
-        doc = make_doc(document_id, customer_id, DocumentStatus.EMBEDDING)
+        doc = make_doc(document_id, customer_id, DocumentStatus.EMBEDDED)
         fake = FakeSession(doc, unembedded=3)
         mock_session_local.return_value = fake.session
 

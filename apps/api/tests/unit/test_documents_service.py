@@ -56,13 +56,14 @@ class TestRetryDocument:
             DocumentStatus.PARSED: MagicMock(name="chunk_task"),
             DocumentStatus.CHUNKED: MagicMock(name="embed_task"),
             DocumentStatus.EMBEDDING: MagicMock(name="index_task"),
+            DocumentStatus.EMBEDDED: MagicMock(name="index_task"),
         }
 
         cases = [
             (DocumentErrorCode.PARSE_ERROR, DocumentStatus.UPLOADED, True),
             (DocumentErrorCode.CHUNK_ERROR, DocumentStatus.PARSED, True),
             (DocumentErrorCode.EMBEDDING_FAILED, DocumentStatus.CHUNKED, False),
-            (DocumentErrorCode.INDEX_ERROR, DocumentStatus.EMBEDDING, False),
+            (DocumentErrorCode.INDEX_ERROR, DocumentStatus.EMBEDDED, False),
         ]
 
         for error_code, expected_status, reset_counts in cases:
