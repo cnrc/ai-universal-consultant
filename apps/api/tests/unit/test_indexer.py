@@ -21,6 +21,7 @@ from app.tasks.indexer import (
     parse_document,
 )
 from app.integrations.storage.paths import PARSED_ARTIFACT_SUFFIX
+from app.tasks.extractor import get_parser_version
 
 
 @pytest.fixture
@@ -41,6 +42,7 @@ def make_doc(doc_id: str, cust_id: str, status: str) -> MagicMock:
     doc.file_path = f"customers/{cust_id}/knowledge/{doc_id}/test.txt"
     doc.file_name = "test.txt"
     doc.parsed_artifact_path = None
+    doc.parser_version = None
     doc.chunk_count = 0
     doc.embedded_chunk_count = 0
     doc.progress = 0
@@ -125,6 +127,7 @@ class TestParsingTask:
         assert doc.status == DocumentStatus.PARSED
         assert doc.progress == 25
         assert doc.parsed_artifact_path == doc.file_path + PARSED_ARTIFACT_SUFFIX
+        assert doc.parser_version == get_parser_version()
         assert doc.parsed_at is not None
         fake.session.commit.assert_called_once()
         mock_extractor.extract.assert_called_once_with(b"raw file bytes")
@@ -227,6 +230,7 @@ class TestChunkingTask:
     ):
         doc = make_doc(document_id, customer_id, DocumentStatus.PARSED)
         doc.parsed_artifact_path = doc.file_path + PARSED_ARTIFACT_SUFFIX
+        doc.parser_version = get_parser_version()
         old_chunk = make_chunk("old chunk")
         fake = FakeSession(doc, existing_chunks=[old_chunk])
         mock_session_local.return_value = fake.session
@@ -242,12 +246,67 @@ class TestChunkingTask:
         assert doc.chunk_count == 2
         assert doc.progress == 50
         mock_storage.get_bytes.assert_called_once_with(doc.parsed_artifact_path)
+        mock_storage.put_bytes.assert_not_called()
         fake.session.delete.assert_called_once_with(old_chunk)
 
         added = [call.args[0] for call in fake.session.add.call_args_list]
         assert [c.chunk_index for c in added] == [0, 1]
         assert all(c.embedding is None for c in added)
 
+        mock_embed_task.delay.assert_called_once_with(
+            document_id=document_id,
+            customer_id=customer_id,
+            parent_task_id="parent-1",
+        )
+
+    @pytest.mark.parametrize("stored_version", [None, "stale-parser-hash"])
+    @patch("app.tasks.indexer.embed_document")
+    @patch("app.tasks.indexer.chunk_text")
+    @patch("app.tasks.indexer.get_extractor")
+    @patch("app.tasks.indexer.get_storage_client")
+    @patch("app.tasks.indexer.SessionLocal")
+    def test_chunk_reextracts_when_parser_version_mismatch(
+        self,
+        mock_session_local,
+        mock_get_storage,
+        mock_get_extractor,
+        mock_chunk_text,
+        mock_embed_task,
+        stored_version,
+        document_id,
+        customer_id,
+    ):
+        """Issue #72: устаревший (или legacy NULL) artifact не переиспользуется —
+        текст берётся из исходного файла, артефакт и parser_version обновляются."""
+        doc = make_doc(document_id, customer_id, DocumentStatus.PARSED)
+        doc.parsed_artifact_path = doc.file_path + PARSED_ARTIFACT_SUFFIX
+        doc.parser_version = stored_version
+        fake = FakeSession(doc)
+        mock_session_local.return_value = fake.session
+
+        mock_storage = MagicMock()
+        mock_storage.get_bytes.return_value = b"fresh raw bytes"
+        mock_get_storage.return_value = mock_storage
+
+        mock_extractor = MagicMock()
+        mock_extractor.extract.return_value = "fresh extracted text"
+        mock_get_extractor.return_value = mock_extractor
+
+        mock_chunk_text.return_value = ["chunk1"]
+
+        asyncio.run(_run_chunking(document_id, customer_id, parent_task_id="parent-1"))
+
+        # устаревший artifact НЕ читается — только исходной файл
+        mock_storage.get_bytes.assert_called_once_with(doc.file_path)
+        mock_extractor.extract.assert_called_once_with(b"fresh raw bytes")
+        mock_storage.put_bytes.assert_called_once_with(
+            key=doc.parsed_artifact_path,
+            data=b"fresh extracted text",
+            content_type="text/plain; charset=utf-8",
+        )
+        assert doc.parser_version == get_parser_version()
+        assert mock_chunk_text.call_args.kwargs["text"] == "fresh extracted text"
+        assert doc.status == DocumentStatus.CHUNKED
         mock_embed_task.delay.assert_called_once_with(
             document_id=document_id,
             customer_id=customer_id,

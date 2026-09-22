@@ -23,7 +23,7 @@ from app.integrations.storage.factory import get_storage_client
 from app.models.phase2 import KnowledgeDocument, KnowledgeChunk
 from app.tasks.chunker import chunk_text
 from app.tasks.embeddings import create_embedding_adapter
-from app.tasks.extractor import get_extractor
+from app.tasks.extractor import get_extractor, get_parser_version
 from app.tasks.tenant_limit import TenantSlotUnavailableError, tenant_slot
 from app.tasks.tracker import TaskTracker, record_task_enqueued
 
@@ -270,6 +270,7 @@ async def _run_parsing(document_id: str, customer_id: str, task_id: str) -> None
             )
 
             doc.parsed_artifact_path = artifact_key
+            doc.parser_version = get_parser_version()
             doc.parsed_at = datetime.now(timezone.utc)
             doc.status = DocumentStatus.PARSED
             doc.progress = 25
@@ -385,11 +386,20 @@ async def _run_chunking(
         try:
             storage = get_storage_client()
 
-            if doc.parsed_artifact_path:
+            # issue #72: reuse artifact только при неизменном parser_version
+            parser_version = get_parser_version()
+            if doc.parsed_artifact_path and doc.parser_version == parser_version:
                 raw_text = storage.get_bytes(doc.parsed_artifact_path).decode("utf-8")
             else:
                 file_bytes = storage.get_bytes(doc.file_path)
                 raw_text = get_extractor(doc.file_name).extract(file_bytes)
+                if doc.parsed_artifact_path:
+                    storage.put_bytes(
+                        key=doc.parsed_artifact_path,
+                        data=raw_text.encode("utf-8"),
+                        content_type="text/plain; charset=utf-8",
+                    )
+                    doc.parser_version = parser_version
 
             chunks = chunk_text(
                 text=raw_text,

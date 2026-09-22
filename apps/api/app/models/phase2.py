@@ -319,6 +319,10 @@ class KnowledgeDocument(BaseModel):
         Text,
         nullable=True,
     )
+    parser_version: Mapped[str | None] = mapped_column(
+        String(64),
+        nullable=True,
+    )
 
     __table_args__ = (
         UniqueConstraint(
