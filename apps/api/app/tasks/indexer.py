@@ -1,11 +1,12 @@
 import asyncio
 from datetime import datetime, timezone
 import logging
-from typing import Optional
+from typing import NoReturn, Optional
 from uuid import UUID
 
 from app.integrations.storage.paths import PARSED_ARTIFACT_SUFFIX
 from celery import shared_task
+from celery.exceptions import MaxRetriesExceededError
 from sqlalchemy import func, select
 
 from app.core.config import settings
@@ -89,6 +90,49 @@ async def _mark_parent_terminal_failure(
         await session.commit()
 
 
+def _retry_or_mark_terminal_failure(
+    task,
+    exc: Exception,
+    *,
+    stage: TaskStage,
+    terminal_message: str,
+    task_id: str,
+    customer_id: str,
+    document_id: str,
+) -> NoReturn:
+    """Retry the task, or finalize the document once retries are exhausted.
+
+    Celery's Task.retry(exc=...) re-raises ``exc`` itself instead of
+    MaxRetriesExceededError when the limit is reached
+    (celery/app/task.py: ``retries > max_retries`` → ``raise_with_context(exc)``),
+    so exhaustion is detected explicitly from request.retries *before*
+    scheduling a retry. Without this check the document would stay stuck in
+    its current pipeline status after the final failed attempt.
+    """
+    max_retries = task.max_retries
+    retries_exhausted = isinstance(exc, MaxRetriesExceededError) or (
+        max_retries is not None and task.request.retries >= max_retries
+    )
+    if retries_exhausted:
+        try:
+            asyncio.run(
+                _mark_parent_terminal_failure(
+                    task_id=task_id,
+                    customer_id=customer_id,
+                    document_id=document_id,
+                    stage=stage,
+                    message=terminal_message,
+                )
+            )
+        except Exception:
+            logger.exception(
+                "Failed to mark document %s as failed after retry exhaustion",
+                document_id,
+            )
+        raise exc
+    raise task.retry(exc=exc)
+
+
 @shared_task(
     bind=True,
     name="tasks.parse_document",
@@ -122,18 +166,15 @@ def parse_document(self, document_id: str, customer_id: str) -> str:
         )
         raise
     except Exception as exc:
-        raise self.retry(exc=exc)
-    except self.MaxRetriesExceededError:
-        asyncio.run(
-            _mark_parent_terminal_failure(
-                task_id=self.request.id,
-                customer_id=customer_id,
-                document_id=document_id,
-                stage=TaskStage.PARSE,
-                message="Parsing not complete: repetition limit exceeded",
-            )
+        _retry_or_mark_terminal_failure(
+            self,
+            exc,
+            stage=TaskStage.PARSE,
+            terminal_message="Parsing not complete: repetition limit exceeded",
+            task_id=self.request.id,
+            customer_id=customer_id,
+            document_id=document_id,
         )
-        raise
 
 
 async def _run_parsing(document_id: str, customer_id: str, task_id: str) -> None:
@@ -247,18 +288,15 @@ def chunk_document(
         )
         raise
     except Exception as exc:
-        raise self.retry(exc=exc)
-    except self.MaxRetriesExceededError:
-        asyncio.run(
-            _mark_parent_terminal_failure(
-                task_id=tid,
-                customer_id=customer_id,
-                document_id=document_id,
-                stage=TaskStage.CHUNK,
-                message="Chunking not complete: repetition limit exceeded",
-            )
+        _retry_or_mark_terminal_failure(
+            self,
+            exc,
+            stage=TaskStage.CHUNK,
+            terminal_message="Chunking not complete: repetition limit exceeded",
+            task_id=tid,
+            customer_id=customer_id,
+            document_id=document_id,
         )
-        raise
 
 
 async def _run_chunking(
@@ -401,18 +439,15 @@ def embed_document(
         )
         raise
     except Exception as exc:
-        raise self.retry(exc=exc)
-    except self.MaxRetriesExceededError:
-        asyncio.run(
-            _mark_parent_terminal_failure(
-                task_id=tid,
-                customer_id=customer_id,
-                document_id=document_id,
-                stage=TaskStage.EMBED,
-                message="Embedding not complete: repetition limit exceeded",
-            )
+        _retry_or_mark_terminal_failure(
+            self,
+            exc,
+            stage=TaskStage.EMBED,
+            terminal_message="Embedding not complete: repetition limit exceeded",
+            task_id=tid,
+            customer_id=customer_id,
+            document_id=document_id,
         )
-        raise
 
 
 async def _run_embedding(
@@ -575,18 +610,15 @@ def index_document(
         )
         raise
     except Exception as exc:
-        raise self.retry(exc=exc)
-    except self.MaxRetriesExceededError:
-        asyncio.run(
-            _mark_parent_terminal_failure(
-                task_id=tid,
-                customer_id=customer_id,
-                document_id=document_id,
-                stage=TaskStage.INDEX,
-                message="Indexing not complete: repetition limit exceeded",
-            )
+        _retry_or_mark_terminal_failure(
+            self,
+            exc,
+            stage=TaskStage.INDEX,
+            terminal_message="Indexing not complete: repetition limit exceeded",
+            task_id=tid,
+            customer_id=customer_id,
+            document_id=document_id,
         )
-        raise
 
 
 async def _run_indexing(document_id: str, customer_id: str, task_id: str) -> None:

@@ -4,9 +4,10 @@ from unittest.mock import ANY, AsyncMock, MagicMock, patch
 from uuid import UUID, uuid4
 
 import pytest
+from celery.exceptions import MaxRetriesExceededError, Retry
 
 from app.core.config import settings
-from app.core.enums import DocumentStatus
+from app.core.enums import DocumentStatus, TaskStage
 from app.models.phase2 import KnowledgeDocument, KnowledgeChunk
 from app.tasks.indexer import (
     _is_document_cancellable,
@@ -87,7 +88,7 @@ def make_chunk(content: str) -> MagicMock:
 
 def _noop_tenant_slot(*args, **kwargs):
     @asynccontextmanager
-    async def _ctx(customer_id, task, **kw):
+    async def _ctx(*args, **kwargs):
         yield
 
     return _ctx(*args, **kwargs)
@@ -774,3 +775,87 @@ class TestIsDocumentCancellable:
         )
 
         assert result is False
+
+
+class TestRetryExhaustionTerminalFailure:
+    """Terminal failure обязан выполняться при исчерпании Celery retries.
+
+    Celery Task.retry(exc=exc) после лимита бросает исходное exc, а не
+    MaxRetriesExceededError, поэтому старая ветка
+    ``except self.MaxRetriesExceededError`` была недостижима и документ
+    оставался в parsing/chunking/embedding/indexing вместо failed.
+    """
+
+    @patch("app.tasks.indexer._mark_parent_terminal_failure", new_callable=AsyncMock)
+    @patch("app.tasks.indexer._run_parsing")
+    @patch("app.tasks.indexer.tenant_slot")
+    def test_parse_marks_terminal_failure_when_retries_exhausted(
+        self, mock_tenant_slot, mock_run_parsing, mock_mark, document_id, customer_id
+    ):
+        mock_tenant_slot.side_effect = _noop_tenant_slot
+        mock_run_parsing.side_effect = RuntimeError("S3 unavailable")
+
+        task = parse_document._get_current_object()
+        task.push_request(args=(document_id, customer_id), kwargs={}, retries=3)
+        try:
+            with pytest.raises(RuntimeError, match="S3 unavailable"):
+                task.run(document_id, customer_id)
+        finally:
+            task.pop_request()
+
+        mock_mark.assert_awaited_once_with(
+            task_id=ANY,
+            customer_id=customer_id,
+            document_id=document_id,
+            stage=TaskStage.PARSE,
+            message="Parsing not complete: repetition limit exceeded",
+        )
+
+    @patch("app.tasks.indexer._mark_parent_terminal_failure", new_callable=AsyncMock)
+    @patch("app.tasks.indexer._run_parsing")
+    @patch("app.tasks.indexer.tenant_slot")
+    def test_parse_schedules_retry_while_attempts_remain(
+        self, mock_tenant_slot, mock_run_parsing, mock_mark, document_id, customer_id
+    ):
+        mock_tenant_slot.side_effect = _noop_tenant_slot
+        mock_run_parsing.side_effect = RuntimeError("S3 unavailable")
+
+        task = parse_document._get_current_object()
+        with patch.object(task, "retry", side_effect=Retry("scheduled")) as mock_retry:
+            task.push_request(args=(document_id, customer_id), kwargs={}, retries=0)
+            try:
+                with pytest.raises(Retry, match="scheduled"):
+                    task.run(document_id, customer_id)
+            finally:
+                task.pop_request()
+
+        mock_retry.assert_called_once()
+        assert isinstance(mock_retry.call_args.kwargs["exc"], RuntimeError)
+        mock_mark.assert_not_awaited()
+
+    @patch("app.tasks.indexer._mark_parent_terminal_failure", new_callable=AsyncMock)
+    @patch("app.tasks.indexer._run_indexing")
+    @patch("app.tasks.indexer.tenant_slot")
+    def test_index_marks_terminal_when_max_retries_exceeded_propagates(
+        self, mock_tenant_slot, mock_run_indexing, mock_mark, document_id, customer_id
+    ):
+        mock_tenant_slot.side_effect = _noop_tenant_slot
+        mock_run_indexing.side_effect = MaxRetriesExceededError("exhausted")
+
+        task = index_document._get_current_object()
+        task.push_request(
+            args=(document_id, customer_id, "parent-1"), kwargs={}, retries=0
+        )
+        try:
+            with pytest.raises(MaxRetriesExceededError):
+                task.run(document_id, customer_id, "parent-1")
+        finally:
+            task.pop_request()
+
+        mock_mark.assert_awaited_once_with(
+            task_id="parent-1",
+            customer_id=customer_id,
+            document_id=document_id,
+            stage=TaskStage.INDEX,
+            message="Indexing not complete: repetition limit exceeded",
+        )
