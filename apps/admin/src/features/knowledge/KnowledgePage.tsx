@@ -1,12 +1,12 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useMemo, useCallback } from 'react';
 import { Search, X } from 'lucide-react';
 import { useKnowledge, Document } from './hooks/use-knowledge';
 import { DocumentTable } from './components/DocumentTable';
 import { UploadZone } from './components/UploadZone';
 import { useToast } from '@/shared/hooks/use-toast';
-import { DataState } from '@/shared/components/ui';
+import { DataState, TableSkeleton } from '@/shared/components/ui';
 import { usePagePerformance } from '@/shared/hooks/use-page-performance';
 import { PagePerfProfiler } from '@/shared/components/ui/PagePerfProfiler';
 
@@ -29,12 +29,15 @@ export function KnowledgePage() {
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState<Document[] | null>(null);
 
-  const filteredDocs = documents.filter(
-    (doc) =>
-      doc.file_name.toLowerCase().includes(searchQuery.toLowerCase())
-  );
+  const filteredDocs = useMemo(() => {
+    const query = searchQuery.toLowerCase().trim();
+    if (!query) return documents;
+    return documents.filter((doc) =>
+      doc.file_name.toLowerCase().includes(query)
+    );
+  }, [documents, searchQuery]);
 
-  const handleSearch = async () => {
+  const handleSearch = useCallback(async () => {
     if (!searchQuery.trim()) {
       setSearchResults(null);
       return;
@@ -62,14 +65,14 @@ export function KnowledgePage() {
       error('Ошибка при поиске');
       setSearchResults([]);
     }
-  };
+  }, [searchQuery, searchDocuments, error]);
 
-  const clearSearch = () => {
+  const clearSearch = useCallback(() => {
     setSearchQuery('');
     setSearchResults(null);
-  };
+  }, []);
 
-  const handleUpload = async (files: File[]) => {
+  const handleUpload = useCallback(async (files: File[]) => {
     try {
       for (const file of files) {
         await uploadDocument.mutateAsync(file);
@@ -78,9 +81,9 @@ export function KnowledgePage() {
     } catch {
       error('Ошибка при загрузке файлов');
     }
-  };
+  }, [uploadDocument, success, error]);
 
-  const handleDelete = async (id: string) => {
+  const handleDelete = useCallback(async (id: string) => {
     if (!confirm('Удалить документ?')) return;
     try {
       await deleteDocument.mutateAsync(id);
@@ -88,9 +91,9 @@ export function KnowledgePage() {
     } catch {
       error('Ошибка при удалении');
     }
-  };
+  }, [deleteDocument, success, error]);
 
-  const handleDownload = async (doc: Document) => {
+  const handleDownload = useCallback(async (doc: Document) => {
     try {
       const blob = await downloadDocument.mutateAsync(doc.id);
       const url = URL.createObjectURL(blob);
@@ -104,9 +107,12 @@ export function KnowledgePage() {
     } catch {
       error('Ошибка при скачивании');
     }
-  };
+  }, [downloadDocument, error]);
 
-  const displayedDocs = searchResults !== null ? searchResults : filteredDocs;
+  const displayedDocs = useMemo(
+    () => (searchResults !== null ? searchResults : filteredDocs),
+    [searchResults, filteredDocs]
+  );
 
   return (
     <PagePerfProfiler id="knowledge">
@@ -163,14 +169,15 @@ export function KnowledgePage() {
         </div>
       )}
 
-      {isLoading || isError ? (
+      {isError && displayedDocs.length === 0 ? (
         <DataState
-          isLoading={isLoading}
+          isLoading={false}
           isError={isError}
           onRetry={refetch}
-          loadingLabel="Загружаем документы…"
           errorLabel="Не удалось загрузить список документов"
         />
+      ) : isLoading ? (
+        <TableSkeleton columns={5} rows={5} />
       ) : (
         <DocumentTable
           documents={displayedDocs}

@@ -1,5 +1,6 @@
+import { useState, useMemo, memo } from 'react';
 import { Download, Eye, Trash2, FileText, Search } from 'lucide-react';
-import { Card, CardContent } from '@/shared/components/ui';
+import { Card, CardContent, Pagination } from '@/shared/components/ui';
 import { Document } from '../hooks/use-knowledge';
 import { DocumentStatusBadge } from './DocumentStatusBadge';
 
@@ -7,19 +8,30 @@ interface DocumentTableProps {
   documents: Document[];
   searchQuery?: string;
   isSearching?: boolean;
+  pageSize?: number;
   onDelete?: (id: string) => void;
   onView?: (document: Document) => void;
   onDownload?: (document: Document) => void;
 }
 
-export function DocumentTable({ 
+export const DocumentTable = memo(function DocumentTable({ 
   documents, 
   searchQuery = '',
   isSearching = false,
+  pageSize = 10,
   onDelete, 
   onView,
   onDownload
 }: DocumentTableProps) {
+  const [currentPage, setCurrentPage] = useState(1);
+
+  const totalPages = Math.ceil(documents.length / pageSize);
+  const safeCurrentPage = Math.min(currentPage, Math.max(1, totalPages));
+
+  const paginatedDocuments = useMemo(() => {
+    const startIndex = (safeCurrentPage - 1) * pageSize;
+    return documents.slice(startIndex, startIndex + pageSize);
+  }, [documents, safeCurrentPage, pageSize]);
   if (isSearching) {
     return (
       <Card>
@@ -105,7 +117,7 @@ export function DocumentTable({
               </tr>
             </thead>
             <tbody>
-              {documents.map((doc) => (
+              {paginatedDocuments.map((doc) => (
                 <tr key={doc.id} className="border-t hover:bg-muted/50 transition-colors">
                   <td className="py-3 px-4">
                     <div className="flex items-center gap-2">
@@ -164,6 +176,14 @@ export function DocumentTable({
           </table>
         </div>
       </CardContent>
+
+      <Pagination
+        currentPage={safeCurrentPage}
+        totalItems={documents.length}
+        pageSize={pageSize}
+        onPageChange={setCurrentPage}
+        className="px-4 pb-2"
+      />
     </Card>
   );
-}
+});
