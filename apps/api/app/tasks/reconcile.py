@@ -27,6 +27,11 @@ async def _reconcile() -> int:
         seconds=settings.CELERY_TASK_STALE_TIMEOUT
     )
     released = 0
+    # Слот на тенанта может быть представлен несколькими stale-строками
+    # (агрегатная root-строка + собственная child-строка stage-задачи) —
+    # release делаем не чаще одного раза на тенанта за прогон, иначе
+    # счётчик слотов уйдёт в минус.
+    released_customers: set[str] = set()
     async with SessionLocal() as session:
         repo = AsyncTaskRepository(session)
         stale = await repo.find_stale_processing(threshold)
@@ -37,15 +42,18 @@ async def _reconcile() -> int:
                     doc.status = "failed"
                     doc.error_code = _STAGE_TO_CODE[TaskStage(t.stage)]
                     doc.error_message = "Task staled"
-                    try:
-                        await release_tenant_slot(customer_id=str(doc.customer_id))
-                        released += 1
-                    except Exception:
-                        logger.warning(
-                            "Failed to release tenant slot for stale task %s",
-                            t.id,
-                            exc_info=True,
-                        )
+                    customer_key = str(doc.customer_id)
+                    if customer_key not in released_customers:
+                        try:
+                            await release_tenant_slot(customer_id=customer_key)
+                            released_customers.add(customer_key)
+                            released += 1
+                        except Exception:
+                            logger.warning(
+                                "Failed to release tenant slot for stale task %s",
+                                t.id,
+                                exc_info=True,
+                            )
             await repo.mark_failed(
                 task_id=t.id,
                 error_code=TaskErrorCode.TASK_STUCK.value,

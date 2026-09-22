@@ -148,3 +148,31 @@ def test_celery_task_entrypoint_runs_reconcile():
     assert result == 1
     repo.mark_failed.assert_awaited_once()
     assert doc.status == "failed"
+
+
+async def test_release_tenant_slot_deduplicated_per_customer():
+    """Root- и child-строки одного тенанта → release слота только один раз."""
+    doc = MagicMock()
+    doc.status = "processing"
+    doc.customer_id = uuid4()
+    session = _make_session(doc)
+    repo = MagicMock()
+    repo.find_stale_processing = AsyncMock(
+        return_value=[
+            _make_stale("root-1", resource_id=str(uuid4())),
+            _make_stale("child-1", resource_id=str(uuid4())),
+        ]
+    )
+    repo.mark_failed = AsyncMock()
+
+    with (
+        _patch(session, repo),
+        patch(
+            "app.tasks.reconcile.release_tenant_slot", new_callable=AsyncMock
+        ) as mock_release,
+    ):
+        count = await _reconcile()
+
+    assert count == 2
+    assert repo.mark_failed.await_count == 2
+    mock_release.assert_awaited_once_with(customer_id=str(doc.customer_id))

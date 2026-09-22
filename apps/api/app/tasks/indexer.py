@@ -66,6 +66,7 @@ async def _mark_parent_terminal_failure(
     stage: TaskStage,
     message: str,
     code: TaskErrorCode = TaskErrorCode.UNEXPECTED_ERROR,
+    child_task_id: str | None = None,
 ) -> None:
     cust_uuid = UUID(customer_id)
     async with SessionLocal() as session:
@@ -80,6 +81,7 @@ async def _mark_parent_terminal_failure(
             type=TaskType.DOCUMENT_INDEXING,
             customer_id=cust_uuid,
             resource_id=document_id,
+            mirror_ids=(child_task_id,) if child_task_id else (),
         )
         await tracker.ensure_created()
         await tracker.fail(
@@ -124,6 +126,7 @@ def _retry_or_mark_terminal_failure(
             asyncio.run(
                 _mark_parent_terminal_failure(
                     task_id=task_id,
+                    child_task_id=task.request.id,
                     customer_id=customer_id,
                     document_id=document_id,
                     stage=stage,
@@ -137,6 +140,34 @@ def _retry_or_mark_terminal_failure(
             )
         raise exc
     raise task.retry(exc=exc)
+
+
+async def _complete_child_task_row(
+    task_id: str, customer_id: str, document_id: str
+) -> None:
+    """Финализировать собственную child-строку BackgroundTask после успешного stage.
+
+    Child-строка (создана parent'ом через record_task_enqueued со статусом
+    pending) соответствует собственному Celery id stage-задачи. Без явной
+    финализации она навсегда оставалась бы pending, ломая мониторинг и
+    делая cancellation непредсказуемым. Уже терминальные строки
+    (failed/cancelled) не перезаписываются.
+    """
+    try:
+        async with SessionLocal() as session:
+            tracker = TaskTracker(
+                session=session,
+                task_id=task_id,
+                type=TaskType.DOCUMENT_INDEXING,
+                customer_id=UUID(customer_id),
+                resource_id=document_id,
+            )
+            await tracker.complete_if_active()
+            await session.commit()
+    except Exception:
+        logger.warning(
+            "Failed to mark child task %s as completed", task_id, exc_info=True
+        )
 
 
 @shared_task(
@@ -163,6 +194,7 @@ def parse_document(self, document_id: str, customer_id: str) -> str:
         asyncio.run(
             _mark_parent_terminal_failure(
                 task_id=self.request.id,
+                child_task_id=self.request.id,
                 customer_id=customer_id,
                 document_id=document_id,
                 stage=TaskStage.PARSE,
@@ -270,21 +302,28 @@ async def _run_parsing(document_id: str, customer_id: str, task_id: str) -> None
 def chunk_document(
     self, document_id: str, customer_id: str, parent_task_id: Optional[str] = None
 ) -> str:
-    tid: str = parent_task_id or self.request.id
+    child_id: str = self.request.id
+    tid: str = parent_task_id or child_id
 
     async def _process() -> None:
         async with tenant_slot(customer_id=customer_id, task=self):
             return await _run_chunking(
-                document_id=document_id, customer_id=customer_id, parent_task_id=tid
+                document_id=document_id,
+                customer_id=customer_id,
+                parent_task_id=tid,
+                task_id=child_id,
             )
 
     try:
         asyncio.run(_process())
+        if child_id and child_id != tid:
+            asyncio.run(_complete_child_task_row(child_id, customer_id, document_id))
         return f"Document {document_id} chunked successfully"
     except TenantSlotUnavailableError as exc:
         asyncio.run(
             _mark_parent_terminal_failure(
                 task_id=tid,
+                child_task_id=child_id,
                 customer_id=customer_id,
                 document_id=document_id,
                 stage=TaskStage.CHUNK,
@@ -309,9 +348,11 @@ async def _run_chunking(
     document_id: str,
     customer_id: str,
     parent_task_id: str,
+    task_id: str | None = None,
 ) -> None:
     doc_uuid = UUID(document_id)
     cust_uuid = UUID(customer_id)
+    own_id = task_id or parent_task_id
 
     async with SessionLocal() as session:
         doc = await session.get(KnowledgeDocument, doc_uuid)
@@ -332,10 +373,11 @@ async def _run_chunking(
 
         tracker = TaskTracker(
             session=session,
-            task_id=parent_task_id,
+            task_id=own_id,
             type=TaskType.DOCUMENT_INDEXING,
             customer_id=cust_uuid,
             resource_id=str(doc_uuid),
+            mirror_ids=(parent_task_id,),
         )
         await tracker.ensure_created()
         await tracker.start(TaskStage.CHUNK)
@@ -421,21 +463,28 @@ def embed_document(
     customer_id: str,
     parent_task_id: Optional[str] = None,
 ) -> str:
-    tid: str = parent_task_id or self.request.id
+    child_id: str = self.request.id
+    tid: str = parent_task_id or child_id
 
     async def _process():
         async with tenant_slot(customer_id=customer_id, task=self):
             return await _run_embedding(
-                document_id=document_id, customer_id=customer_id, parent_task_id=tid
+                document_id=document_id,
+                customer_id=customer_id,
+                parent_task_id=tid,
+                task_id=child_id,
             )
 
     try:
         asyncio.run(_process())
+        if child_id and child_id != tid:
+            asyncio.run(_complete_child_task_row(child_id, customer_id, document_id))
         return f"Document {document_id} embedded successfully"
     except TenantSlotUnavailableError as exc:
         asyncio.run(
             _mark_parent_terminal_failure(
                 task_id=tid,
+                child_task_id=child_id,
                 customer_id=customer_id,
                 document_id=document_id,
                 stage=TaskStage.EMBED,
@@ -457,11 +506,15 @@ def embed_document(
 
 
 async def _run_embedding(
-    document_id: str, customer_id: str, parent_task_id: str
+    document_id: str,
+    customer_id: str,
+    parent_task_id: str,
+    task_id: str | None = None,
 ) -> None:
     doc_uuid = UUID(document_id)
     cust_uuid = UUID(customer_id)
     budget = TimeBudget(settings.BACKGROUND_REQUEST_BUDGET)
+    own_id = task_id or parent_task_id
 
     async with SessionLocal() as session:
         doc = await session.get(KnowledgeDocument, doc_uuid)
@@ -482,10 +535,11 @@ async def _run_embedding(
 
         tracker = TaskTracker(
             session=session,
-            task_id=parent_task_id,
+            task_id=own_id,
             type=TaskType.DOCUMENT_INDEXING,
             customer_id=cust_uuid,
             resource_id=str(doc_uuid),
+            mirror_ids=(parent_task_id,),
         )
         await tracker.ensure_created()
         await tracker.start(TaskStage.EMBED)
@@ -592,21 +646,28 @@ async def _run_embedding(
 def index_document(
     self, document_id: str, customer_id: str, parent_task_id: Optional[str] = None
 ) -> str:
-    tid: str = parent_task_id or self.request.id
+    child_id: str = self.request.id
+    tid: str = parent_task_id or child_id
 
     async def _process():
         async with tenant_slot(customer_id=customer_id, task=self):
             return await _run_indexing(
-                document_id=document_id, customer_id=customer_id, task_id=tid
+                document_id=document_id,
+                customer_id=customer_id,
+                task_id=tid,
+                child_task_id=child_id,
             )
 
     try:
         asyncio.run(_process())
+        if child_id and child_id != tid:
+            asyncio.run(_complete_child_task_row(child_id, customer_id, document_id))
         return f"Document {document_id} ready"
     except TenantSlotUnavailableError as exc:
         asyncio.run(
             _mark_parent_terminal_failure(
                 task_id=tid,
+                child_task_id=child_id,
                 customer_id=customer_id,
                 document_id=document_id,
                 stage=TaskStage.INDEX,
@@ -627,9 +688,15 @@ def index_document(
         )
 
 
-async def _run_indexing(document_id: str, customer_id: str, task_id: str) -> None:
+async def _run_indexing(
+    document_id: str,
+    customer_id: str,
+    task_id: str,
+    child_task_id: str | None = None,
+) -> None:
     doc_uuid = UUID(document_id)
     cust_uuid = UUID(customer_id)
+    own_id = child_task_id or task_id
 
     async with SessionLocal() as session:
         doc = await session.get(KnowledgeDocument, doc_uuid)
@@ -650,10 +717,11 @@ async def _run_indexing(document_id: str, customer_id: str, task_id: str) -> Non
 
         tracker = TaskTracker(
             session=session,
-            task_id=task_id,
+            task_id=own_id,
             type=TaskType.DOCUMENT_INDEXING,
             customer_id=cust_uuid,
             resource_id=str(doc_uuid),
+            mirror_ids=(task_id,),
         )
         await tracker.ensure_created()
         await tracker.start(TaskStage.INDEX)

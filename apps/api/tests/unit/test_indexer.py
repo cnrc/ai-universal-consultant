@@ -665,7 +665,10 @@ class TestCeleryTaskWrappers:
         result = chunk_document(document_id, customer_id)
 
         mock_run_chunking.assert_called_once_with(
-            document_id=document_id, customer_id=customer_id, parent_task_id=ANY
+            document_id=document_id,
+            customer_id=customer_id,
+            parent_task_id=ANY,
+            task_id=ANY,
         )
         assert f"Document {document_id} chunked successfully" in result
 
@@ -680,7 +683,10 @@ class TestCeleryTaskWrappers:
         result = embed_document(document_id, customer_id)
 
         mock_run_embedding.assert_called_once_with(
-            document_id=document_id, customer_id=customer_id, parent_task_id=ANY
+            document_id=document_id,
+            customer_id=customer_id,
+            parent_task_id=ANY,
+            task_id=ANY,
         )
         assert f"Document {document_id} embedded successfully" in result
 
@@ -695,7 +701,10 @@ class TestCeleryTaskWrappers:
         result = index_document(document_id, customer_id)
 
         mock_run_indexing.assert_called_once_with(
-            document_id=document_id, customer_id=customer_id, task_id=ANY
+            document_id=document_id,
+            customer_id=customer_id,
+            task_id=ANY,
+            child_task_id=ANY,
         )
         assert f"Document {document_id} ready" in result
 
@@ -805,6 +814,7 @@ class TestRetryExhaustionTerminalFailure:
 
         mock_mark.assert_awaited_once_with(
             task_id=ANY,
+            child_task_id=ANY,
             customer_id=customer_id,
             document_id=document_id,
             stage=TaskStage.PARSE,
@@ -844,7 +854,10 @@ class TestRetryExhaustionTerminalFailure:
 
         task = index_document._get_current_object()
         task.push_request(
-            args=(document_id, customer_id, "parent-1"), kwargs={}, retries=0
+            args=(document_id, customer_id, "parent-1"),
+            kwargs={},
+            retries=0,
+            id="child-9",
         )
         try:
             with pytest.raises(MaxRetriesExceededError):
@@ -854,6 +867,7 @@ class TestRetryExhaustionTerminalFailure:
 
         mock_mark.assert_awaited_once_with(
             task_id="parent-1",
+            child_task_id="child-9",
             customer_id=customer_id,
             document_id=document_id,
             stage=TaskStage.INDEX,
@@ -883,3 +897,148 @@ class TestRetryExhaustionTerminalFailure:
 
         mock_retry.assert_not_called()
         mock_mark.assert_not_awaited()
+
+
+class TestChildTaskRowConsistency:
+    """Child-строки BackgroundTask обязаны отражать собственный Celery id.
+
+    Child создаётся parent'ом через record_task_enqueued(child.id) со статусом
+    pending; без обновления собственной строки при выполнении stage и без
+    финализации при успешном завершении она навсегда остаётся pending —
+    это ломает мониторинг и cancellation.
+    """
+
+    @patch("app.tasks.indexer.TaskTracker")
+    @patch("app.tasks.indexer.embed_document")
+    @patch("app.tasks.indexer.chunk_text")
+    @patch("app.tasks.indexer.get_storage_client")
+    @patch("app.tasks.indexer.SessionLocal")
+    def test_chunk_tracking_updates_child_and_parent_rows(
+        self,
+        mock_session_local,
+        mock_get_storage,
+        mock_chunk_text,
+        mock_embed_task,
+        mock_tracker_cls,
+        document_id,
+        customer_id,
+    ):
+        doc = make_doc(document_id, customer_id, DocumentStatus.PARSED)
+        fake = FakeSession(doc)
+        mock_session_local.return_value = fake.session
+
+        tracker = mock_tracker_cls.return_value
+        tracker.ensure_created = AsyncMock()
+        tracker.start = AsyncMock()
+        tracker.progress = AsyncMock()
+
+        mock_storage = MagicMock()
+        mock_storage.get_bytes.return_value = b"parsed artifact text"
+        mock_get_storage.return_value = mock_storage
+        mock_chunk_text.return_value = ["chunk1"]
+
+        asyncio.run(
+            _run_chunking(
+                document_id,
+                customer_id,
+                parent_task_id="root-1",
+                task_id="child-1",
+            )
+        )
+
+        kwargs = mock_tracker_cls.call_args.kwargs
+        assert kwargs["task_id"] == "child-1"
+        assert kwargs["mirror_ids"] == ("root-1",)
+
+        tracker.ensure_created.assert_awaited_once()
+        tracker.start.assert_awaited_once_with(TaskStage.CHUNK)
+        tracker.progress.assert_awaited_once_with(
+            percent=50, stage=TaskStage.CHUNK
+        )
+
+    @patch("app.tasks.indexer._complete_child_task_row", new_callable=AsyncMock)
+    @patch("app.tasks.indexer._run_chunking")
+    @patch("app.tasks.indexer.tenant_slot")
+    def test_chunk_success_completes_own_child_row(
+        self,
+        mock_tenant_slot,
+        mock_run_chunking,
+        mock_complete_child,
+        document_id,
+        customer_id,
+    ):
+        mock_tenant_slot.side_effect = _noop_tenant_slot
+        mock_run_chunking.return_value = None
+
+        task = chunk_document._get_current_object()
+        task.push_request(args=(), kwargs={}, id="child-1")
+        try:
+            result = task.run(document_id, customer_id, parent_task_id="root-1")
+        finally:
+            task.pop_request()
+
+        assert f"Document {document_id} chunked successfully" in result
+        mock_complete_child.assert_awaited_once_with(
+            "child-1", customer_id, document_id
+        )
+
+    @patch("app.tasks.indexer._complete_child_task_row", new_callable=AsyncMock)
+    @patch("app.tasks.indexer._run_chunking")
+    @patch("app.tasks.indexer.tenant_slot")
+    def test_chunk_resume_root_row_not_completed_mid_pipeline(
+        self,
+        mock_tenant_slot,
+        mock_run_chunking,
+        mock_complete_child,
+        document_id,
+        customer_id,
+    ):
+        """Resume-пайплайн (без parent_task_id): child == aggregate root.
+
+        Агрегатная строка не должна завершаться после chunk — она
+        завершается только в конце index-стадии.
+        """
+        mock_tenant_slot.side_effect = _noop_tenant_slot
+        mock_run_chunking.return_value = None
+
+        task = chunk_document._get_current_object()
+        task.push_request(args=(), kwargs={}, id="child-1")
+        try:
+            task.run(document_id, customer_id)
+        finally:
+            task.pop_request()
+
+        mock_complete_child.assert_not_awaited()
+
+    @patch("app.tasks.indexer._mark_parent_terminal_failure", new_callable=AsyncMock)
+    @patch("app.tasks.indexer.tenant_slot")
+    def test_chunk_slot_unavailable_fails_child_row(
+        self,
+        mock_tenant_slot,
+        mock_mark,
+        document_id,
+        customer_id,
+    ):
+        from app.tasks.tenant_limit import TenantSlotUnavailableError
+
+        mock_tenant_slot.side_effect = TenantSlotUnavailableError(
+            customer_id=customer_id, attempts=40, countdown=15
+        )
+
+        task = chunk_document._get_current_object()
+        task.push_request(args=(), kwargs={}, id="child-1")
+        try:
+            with pytest.raises(TenantSlotUnavailableError):
+                task.run(document_id, customer_id, parent_task_id="root-1")
+        finally:
+            task.pop_request()
+
+        mock_mark.assert_awaited_once_with(
+            task_id="root-1",
+            child_task_id="child-1",
+            customer_id=customer_id,
+            document_id=document_id,
+            stage=TaskStage.CHUNK,
+            code=ANY,
+            message=ANY,
+        )
