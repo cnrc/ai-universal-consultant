@@ -1,9 +1,10 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useMemo, useCallback } from 'react';
+import { useRouter } from 'next/navigation';
 import { Plus, Search, Bot } from 'lucide-react';
 import { useAgents, Agent } from './hooks/use-agents';
-import { AgentCard } from './components/AgentCard';
+import { AgentCard, AgentCardSkeleton } from './components/AgentCard';
 import dynamic from 'next/dynamic';
 import { useToast } from '@/shared/hooks/use-toast';
 import { DataState } from '@/shared/components/ui';
@@ -16,6 +17,7 @@ const AgentFormModal = dynamic(
 );
 
 export function AgentsPage() {
+  const router = useRouter();
   const { success, error } = useToast();
   const { agents, isLoading, isError, refetch, deleteAgent, toggleAgent } = useAgents();
 
@@ -24,13 +26,17 @@ export function AgentsPage() {
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [editingAgent, setEditingAgent] = useState<Agent | null>(null);
 
-  const filtered = agents.filter(
-    (agent) =>
-      agent.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      agent.organization_name.toLowerCase().includes(searchQuery.toLowerCase())
-  );
+  const filtered = useMemo(() => {
+    const query = searchQuery.toLowerCase().trim();
+    if (!query) return agents;
+    return agents.filter(
+      (agent) =>
+        agent.name.toLowerCase().includes(query) ||
+        agent.organization_name.toLowerCase().includes(query)
+    );
+  }, [agents, searchQuery]);
 
-  const handleToggle = async (id: string) => {
+  const handleToggle = useCallback(async (id: string) => {
     const agent = agents.find((a) => a.id === id);
     if (!agent) return;
     try {
@@ -39,13 +45,13 @@ export function AgentsPage() {
     } catch {
       error('Ошибка при изменении статуса агента');
     }
-  };
+  }, [agents, toggleAgent, success, error]);
 
-  const handleEdit = (agent: Agent) => {
+  const handleEdit = useCallback((agent: Agent) => {
     setEditingAgent(agent);
-  };
+  }, []);
 
-  const handleDelete = async (id: string) => {
+  const handleDelete = useCallback(async (id: string) => {
     if (!confirm('Удалить агента?')) return;
     try {
       await deleteAgent.mutateAsync(id);
@@ -53,11 +59,11 @@ export function AgentsPage() {
     } catch {
       error('Ошибка при удалении агента');
     }
-  };
+  }, [deleteAgent, success, error]);
 
-  const handleChats = (id: string) => {
-    window.location.href = `/chats?agentId=${id}`;
-  };
+  const handleChats = useCallback((id: string) => {
+    router.push(`/chats?agentId=${id}`);
+  }, [router]);
 
   return (
     <PagePerfProfiler id="agents">
@@ -89,16 +95,20 @@ export function AgentsPage() {
         />
       </div>
 
-      {/* ✅ Показываем сообщение, но не блокируем интерфейс */}
-      {isLoading || isError ? (
+      {isError && agents.length === 0 ? (
         <DataState
-          isLoading={isLoading}
+          isLoading={false}
           isError={isError}
           onRetry={refetch}
-          loadingLabel="Загружаем агентов…"
           errorLabel="Не удалось загрузить список агентов"
         />
-      ) : agents.length === 0 && !isLoading ? (
+      ) : isLoading ? (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {Array.from({ length: 4 }).map((_, i) => (
+            <AgentCardSkeleton key={i} />
+          ))}
+        </div>
+      ) : agents.length === 0 ? (
         <div className="flex flex-col items-center justify-center py-12 border rounded-lg text-center">
           <Bot className="w-12 h-12 text-muted-foreground mb-4" />
           <p className="text-muted-foreground mb-2">Нет агентов в текущей организации</p>
@@ -106,7 +116,7 @@ export function AgentsPage() {
             Создайте первого агента, чтобы начать работу
           </p>
         </div>
-      ) : filtered.length === 0 && agents.length > 0 ? (
+      ) : filtered.length === 0 ? (
         <div className="text-center py-12 border rounded-lg">
           <p className="text-muted-foreground">Агенты не найдены</p>
         </div>
