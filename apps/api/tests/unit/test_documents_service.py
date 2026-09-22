@@ -138,7 +138,7 @@ class TestRetryDocument:
 
 
 class TestCancelInflightTasks:
-    @patch("app.tasks.tenant_limit.release_tenant_slot", new_callable=AsyncMock)
+    @patch("app.tasks.tenant_limit.force_release_tenant_slot", new_callable=AsyncMock)
     @patch("celery.current_app")
     def test_delete_during_processing_releases_tenant_slot(
         self, mock_celery_app, mock_release
@@ -161,4 +161,8 @@ class TestCancelInflightTasks:
 
         assert task.status == "cancelled"
         mock_celery_app.control.revoke.assert_called_once_with("task-1", terminate=True)
-        mock_release.assert_awaited_once_with(customer_id=str(doc.customer_id))
+        # force-release по owner_id (Celery id): снимает capacity только этой
+        # задачи, идемпотентно рядом с finally живого worker'а
+        mock_release.assert_awaited_once_with(
+            customer_id=str(doc.customer_id), owner_id="task-1"
+        )

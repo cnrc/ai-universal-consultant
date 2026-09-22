@@ -359,9 +359,12 @@ class KnowledgeService:
                 "Failed to revoke Celery tasks for document %s", doc.id, exc_info=True
             )
         try:
-            from app.tasks.tenant_limit import release_tenant_slot
+            from app.tasks.tenant_limit import force_release_tenant_slot
 
-            await release_tenant_slot(customer_id=str(doc.customer_id))
+            for task in tasks:
+                await force_release_tenant_slot(
+                    customer_id=str(doc.customer_id), owner_id=task.id
+                )
         except Exception:
             logger.warning(
                 "Failed to release tenant slot for document %s",

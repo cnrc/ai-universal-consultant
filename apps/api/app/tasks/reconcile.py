@@ -10,7 +10,7 @@ from app.core.enums import DocumentErrorCode, TaskErrorCode, TaskStage, TaskType
 from app.db.session import SessionLocal
 from app.models.phase2 import KnowledgeDocument
 from app.repositories.tasks import AsyncTaskRepository
-from app.tasks.tenant_limit import release_tenant_slot
+from app.tasks.tenant_limit import force_release_tenant_slot
 
 logger = logging.getLogger(__name__)
 
@@ -27,11 +27,6 @@ async def _reconcile() -> int:
         seconds=settings.CELERY_TASK_STALE_TIMEOUT
     )
     released = 0
-    # Слот на тенанта может быть представлен несколькими stale-строками
-    # (агрегатная root-строка + собственная child-строка stage-задачи) —
-    # release делаем не чаще одного раза на тенанта за прогон, иначе
-    # счётчик слотов уйдёт в минус.
-    released_customers: set[str] = set()
     async with SessionLocal() as session:
         repo = AsyncTaskRepository(session)
         stale = await repo.find_stale_processing(threshold)
@@ -42,18 +37,20 @@ async def _reconcile() -> int:
                     doc.status = "failed"
                     doc.error_code = _STAGE_TO_CODE[TaskStage(t.stage)]
                     doc.error_message = "Task staled"
-                    customer_key = str(doc.customer_id)
-                    if customer_key not in released_customers:
-                        try:
-                            await release_tenant_slot(customer_id=customer_key)
-                            released_customers.add(customer_key)
+                    try:
+                        # Force-release по owner_id (Celery id): снимает capacity
+                        # только если эта задача реально держала слот; идемпотентен
+                        # рядом с finally живого worker'а (DECR ровно один раз).
+                        if await force_release_tenant_slot(
+                            customer_id=str(doc.customer_id), owner_id=t.id
+                        ):
                             released += 1
-                        except Exception:
-                            logger.warning(
-                                "Failed to release tenant slot for stale task %s",
-                                t.id,
-                                exc_info=True,
-                            )
+                    except Exception:
+                        logger.warning(
+                            "Failed to release tenant slot for stale task %s",
+                            t.id,
+                            exc_info=True,
+                        )
             await repo.mark_failed(
                 task_id=t.id,
                 error_code=TaskErrorCode.TASK_STUCK.value,

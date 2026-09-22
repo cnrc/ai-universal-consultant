@@ -150,8 +150,12 @@ def test_celery_task_entrypoint_runs_reconcile():
     assert doc.status == "failed"
 
 
-async def test_release_tenant_slot_deduplicated_per_customer():
-    """Root- и child-строки одного тенанта → release слота только один раз."""
+async def test_force_release_per_stale_task_owner():
+    """Каждая stale-строка force-released по своему owner_id (Celery id).
+
+    Root- и child-строки снимаются независимо: capacity снимается только
+    если эта конкретная задача держала слот; нет owner-ключа → no-op.
+    """
     doc = MagicMock()
     doc.status = "processing"
     doc.customer_id = uuid4()
@@ -168,11 +172,17 @@ async def test_release_tenant_slot_deduplicated_per_customer():
     with (
         _patch(session, repo),
         patch(
-            "app.tasks.reconcile.release_tenant_slot", new_callable=AsyncMock
+            "app.tasks.reconcile.force_release_tenant_slot",
+            new_callable=AsyncMock,
+            return_value=True,
         ) as mock_release,
     ):
         count = await _reconcile()
 
     assert count == 2
     assert repo.mark_failed.await_count == 2
-    mock_release.assert_awaited_once_with(customer_id=str(doc.customer_id))
+    assert mock_release.await_count == 2
+    owner_ids = {c.kwargs["owner_id"] for c in mock_release.await_args_list}
+    assert owner_ids == {"root-1", "child-1"}
+    for c in mock_release.await_args_list:
+        assert c.kwargs["customer_id"] == str(doc.customer_id)
