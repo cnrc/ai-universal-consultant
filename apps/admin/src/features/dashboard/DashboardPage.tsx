@@ -14,24 +14,26 @@ import { useQuery } from '@tanstack/react-query';
 import { organizationsApi } from '@/features/organizations/api/organizations-api';
 import { usePagePerformance } from '@/shared/hooks/use-page-performance';
 import { PagePerfProfiler } from '@/shared/components/ui/PagePerfProfiler';
+import { queryKeys, STALE_TIMES } from '@/shared/lib/query-keys';
 import { CAPABILITIES } from '@/shared/lib/capabilities';
 
 export function DashboardPage() {
   const router = useRouter();
   const { user, isAdmin, hasCapability } = useAuth();
   const { currentTenantId, clearTenant } = useTenant();
-  const { stats, actions, analytics, isLoading, isError, refetch } = useDashboard();
+  const { stats, actions, analytics, isLoading, isStatsLoading, isAnalyticsLoading, isError, refetch } = useDashboard();
 
   usePagePerformance('dashboard', isLoading);
 
   const { data: myOrganization } = useQuery({
-    queryKey: ['my-organization'],
+    queryKey: queryKeys.organizations.me(),
     queryFn: ({ signal }) => organizationsApi.getMyOrganization(signal),
     enabled: !isAdmin && !!user,
+    staleTime: STALE_TIMES.ORGANIZATIONS,
   });
 
   const { data: currentOrg } = useQuery({
-    queryKey: ['current-organization', currentTenantId],
+    queryKey: queryKeys.organizations.detail(currentTenantId),
     queryFn: ({ signal }) => {
       if (currentTenantId) {
         return organizationsApi.getById(currentTenantId, signal);
@@ -39,6 +41,7 @@ export function DashboardPage() {
       return null;
     },
     enabled: isAdmin && !!currentTenantId,
+    staleTime: STALE_TIMES.ORGANIZATIONS,
   });
 
   if (isAdmin && !currentTenantId) {
@@ -145,17 +148,16 @@ export function DashboardPage() {
           </p>
         </div>
       </div>
-      {isLoading || isError ? (
+      {isError && !stats.totalAgents ? (
         <DataState
-          isLoading={isLoading}
+          isLoading={false}
           isError={isError}
           onRetry={refetch}
-          loadingLabel="Загружаем статистику…"
           errorLabel="Не удалось загрузить статистику дашборда"
           minHeight="min-h-[140px]"
         />
       ) : (
-        <StatsGrid items={statItems} />
+        <StatsGrid items={statItems} isLoading={isStatsLoading} />
       )}
 
       <QuickLinks />
@@ -163,17 +165,7 @@ export function DashboardPage() {
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
         <QuickActions items={actions} />
         <div className="space-y-6">
-          {isLoading || isError ? (
-            <DataState
-              isLoading={isLoading}
-              isError={isError}
-              onRetry={refetch}
-              loadingLabel="Загружаем аналитику…"
-              minHeight="min-h-[140px]"
-            />
-          ) : (
-            <AnalyticsPreview data={analytics} />
-          )}
+          <AnalyticsPreview data={analytics} isLoading={isAnalyticsLoading} />
         </div>
       </div>
     </div>

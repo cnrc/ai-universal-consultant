@@ -1,8 +1,9 @@
+import { memo } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/shared/components/ui';
 import { Badge } from '@/shared/components/ui';
 import { useSettings } from '../hooks/use-settings';
 
-export function TechnicalSection() {
+export const TechnicalSection = memo(function TechnicalSection() {
   const { technical } = useSettings();
 
   return (
@@ -38,4 +39,4 @@ export function TechnicalSection() {
       </CardContent>
     </Card>
   );
-}
+});

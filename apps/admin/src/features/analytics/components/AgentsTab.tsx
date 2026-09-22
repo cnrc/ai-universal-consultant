@@ -1,3 +1,4 @@
+import { memo, useMemo } from 'react';
 import { Card, CardContent } from '@/shared/components/ui';
 import type { AgentStats } from '../api/analytics-api';
 import { Badge } from '@/shared/components/ui';
@@ -7,8 +8,14 @@ interface AgentsTabProps {
   agents: AgentStats[];
 }
 
-export function AgentsTab({ agents }: AgentsTabProps) {
-  const totalRequests = agents.reduce((sum, a) => sum + a.requests, 0);
+export const AgentsTab = memo(function AgentsTab({ agents }: AgentsTabProps) {
+  const { totalRequests, avgSuccess } = useMemo(() => {
+    const total = agents.reduce((sum, a) => sum + a.requests, 0);
+    const avg = agents.length > 0
+      ? (agents.reduce((sum, a) => sum + a.success, 0) / agents.length).toFixed(1)
+      : '0.0';
+    return { totalRequests: total, avgSuccess: avg };
+  }, [agents]);
 
   return (
     <div className="space-y-6">
@@ -38,7 +45,7 @@ export function AgentsTab({ agents }: AgentsTabProps) {
               Средняя успешность
             </div>
             <div className="text-2xl font-bold mt-1">
-              {(agents.reduce((sum, a) => sum + a.success, 0) / agents.length).toFixed(1)}%
+              {avgSuccess}%
             </div>
           </CardContent>
         </Card>
@@ -101,4 +108,4 @@ export function AgentsTab({ agents }: AgentsTabProps) {
       </Card>
     </div>
   );
-}
+});

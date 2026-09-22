@@ -1,8 +1,10 @@
-import { useQuery, useMutation} from '@tanstack/react-query';
+import { useMemo } from 'react';
+import { useQuery, useMutation } from '@tanstack/react-query';
 import { chatsApi, Dialog } from '../api/chats-api';
 import { agentsApi } from '@/features/agents/api/agents-api';
 import { useTenant } from '@/providers/TenantProvider';
 import { useAuth } from '@/features/auth/hooks/use-auth';
+import { queryKeys, STALE_TIMES } from '@/shared/lib/query-keys';
 
 export interface ChatMessage {
   id: string;
@@ -31,42 +33,66 @@ export interface Chat {
 
 export const CHATS_QUERY_KEY = ['chats'];
 
+export function useChatMessages(dialogId: string | null | undefined) {
+  return useQuery({
+    queryKey: queryKeys.chats.messages(dialogId),
+    queryFn: ({ signal }) => chatsApi.getMessages(dialogId!, signal),
+    enabled: !!dialogId,
+    staleTime: STALE_TIMES.MESSAGES,
+  });
+}
+
 export function useChats() {
   const { currentTenantId } = useTenant();
   const { isAdmin } = useAuth();
 
-  const dialogsQuery = useQuery({
-    queryKey: [...CHATS_QUERY_KEY, currentTenantId],
-    queryFn: async ({ signal }) => {
-      const response = await chatsApi.getDialogs({ limit: 100 }, signal);
-
-      const agents = await agentsApi.getAll(undefined, signal);
-      const agentMap = new Map(
-        agents.map((a) => [a.id, a.name])
-      );
-      
-      const orgName = 'Организация';
-      
-      return response.items.map((dialog: Dialog) => ({
-        id: dialog.id,
-        lead_id: dialog.lead_id,
-        lead_name: dialog.lead?.name || 'Клиент',
-        lead_phone: dialog.lead?.phone || '',
-        lead_email: dialog.lead?.email || '',
-        agent_id: dialog.agent_id,
-        agent_name: dialog.agent_name || agentMap.get(dialog.agent_id) || 'Агент',
-        organization_id: dialog.customer_id,
-        organization_name: orgName,
-        status: dialog.status,
-        platform: dialog.platform as 'telegram' | 'widget',
-        messages: [],
-        unread: 0,
-        created_at: dialog.created_at,
-        updated_at: dialog.updated_at,
-      }));
-    },
+  const agentsQuery = useQuery({
+    queryKey: queryKeys.agents.list(currentTenantId),
+    queryFn: ({ signal }) => agentsApi.getAll(undefined, signal),
+    staleTime: STALE_TIMES.AGENTS,
     enabled: !isAdmin || !!currentTenantId,
   });
+
+  const dialogsQuery = useQuery({
+    queryKey: queryKeys.chats.list(currentTenantId),
+    queryFn: ({ signal }) => chatsApi.getDialogs({ limit: 100 }, signal),
+    staleTime: STALE_TIMES.CHATS,
+    enabled: !isAdmin || !!currentTenantId,
+  });
+
+  const agentMap = useMemo(() => {
+    const map = new Map<string, string>();
+    if (agentsQuery.data) {
+      for (const a of agentsQuery.data) {
+        map.set(a.id, a.name);
+      }
+    }
+    return map;
+  }, [agentsQuery.data]);
+
+  const chats = useMemo(() => {
+    if (!dialogsQuery.data?.items) return [];
+    const STATUS_ORDER = { active: 0, escalated: 1, closed: 2 };
+    return dialogsQuery.data.items.map((dialog: Dialog) => ({
+      id: dialog.id,
+      lead_id: dialog.lead_id,
+      lead_name: dialog.lead?.name || 'Клиент',
+      lead_phone: dialog.lead?.phone || '',
+      lead_email: dialog.lead?.email || '',
+      agent_id: dialog.agent_id,
+      agent_name: dialog.agent_name || agentMap.get(dialog.agent_id) || 'Агент',
+      organization_id: dialog.customer_id,
+      organization_name: 'Организация',
+      status: dialog.status,
+      platform: dialog.platform as 'telegram' | 'widget',
+      messages: [],
+      unread: 0,
+      created_at: dialog.created_at,
+      updated_at: dialog.updated_at,
+    })).sort(
+      (a, b) => (STATUS_ORDER[a.status] ?? 99) - (STATUS_ORDER[b.status] ?? 99)
+    );
+  }, [dialogsQuery.data, agentMap]);
 
   const getMessages = useMutation({
     mutationFn: (dialogId: string) => chatsApi.getMessages(dialogId),
@@ -76,14 +102,8 @@ export function useChats() {
     mutationFn: (id: string) => chatsApi.getDialog(id),
   });
 
-  const STATUS_ORDER = { active: 0, escalated: 1, closed: 2 };
-  
-  const sortedChats = [...(dialogsQuery.data || [])].sort(
-    (a, b) => (STATUS_ORDER[a.status] ?? 99) - (STATUS_ORDER[b.status] ?? 99)
-  );
-
   return {
-    chats: sortedChats,
+    chats,
     isLoading: dialogsQuery.isLoading,
     isError: dialogsQuery.isError,
     refetch: dialogsQuery.refetch,

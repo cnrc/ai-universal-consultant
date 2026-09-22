@@ -1,6 +1,6 @@
 'use client';
 
-import { createContext, useContext, useState, useEffect, ReactNode } from 'react';
+import { createContext, useContext, useState, useEffect, useCallback, useMemo, ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/features/auth/hooks/use-auth';
 import { getTenantId, setTenantId, clearTenantId } from '@/shared/utils/tenant';
@@ -41,23 +41,28 @@ export function TenantProvider({ children }: { children: ReactNode }) {
     }
   }, [user, isAdmin]);
 
-  const setCurrentTenant = (tenantId: string | null) => {
+  const setCurrentTenant = useCallback((tenantId: string | null) => {
     if (tenantId) {
       setTenantId(tenantId);
     } else {
       clearTenantId();
     }
     setCurrentTenantId(tenantId);
-  };
+  }, []);
 
-  const clearTenant = () => {
+  const clearTenant = useCallback(() => {
     clearTenantId();
     setCurrentTenantId(null);
     router.push('/organizations');
-  };
+  }, [router]);
+
+  const contextValue = useMemo(
+    () => ({ currentTenantId, setCurrentTenant, clearTenant, isLoading }),
+    [currentTenantId, setCurrentTenant, clearTenant, isLoading]
+  );
 
   return (
-    <TenantContext.Provider value={{ currentTenantId, setCurrentTenant, clearTenant, isLoading }}>
+    <TenantContext.Provider value={contextValue}>
       {children}
     </TenantContext.Provider>
   );

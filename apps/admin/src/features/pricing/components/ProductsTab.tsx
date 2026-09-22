@@ -1,11 +1,12 @@
-import { useState } from 'react';
+import { useState, useMemo, memo } from 'react';
 import { Plus, Edit, Trash2, Search, X } from 'lucide-react';
-import { Card, CardContent, Button } from '@/shared/components/ui';
+import { Card, CardContent, Button, Pagination } from '@/shared/components/ui';
 import { Product } from '../hooks/use-pricing';
 
 interface ProductsTabProps {
   products: Product[];
   categories: string[];
+  pageSize?: number;
   onAdd?: () => void;
   onEdit?: (product: Product) => void;
   onDelete?: (id: string) => void;
@@ -15,9 +16,10 @@ interface ProductsTabProps {
   selectedCategory?: string;
 }
 
-export function ProductsTab({
+export const ProductsTab = memo(function ProductsTab({
   products,
   categories,
+  pageSize = 10,
   onAdd,
   onEdit,
   onDelete,
@@ -27,6 +29,15 @@ export function ProductsTab({
   selectedCategory = 'all',
 }: ProductsTabProps) {
   const [localSearch, setLocalSearch] = useState(searchQuery);
+  const [currentPage, setCurrentPage] = useState(1);
+
+  const totalPages = Math.ceil(products.length / pageSize);
+  const safeCurrentPage = Math.min(currentPage, Math.max(1, totalPages));
+
+  const paginatedProducts = useMemo(() => {
+    const startIndex = (safeCurrentPage - 1) * pageSize;
+    return products.slice(startIndex, startIndex + pageSize);
+  }, [products, safeCurrentPage, pageSize]);
 
   const handleSearch = () => {
     if (onSearch) onSearch(localSearch);
@@ -135,7 +146,7 @@ export function ProductsTab({
                 </tr>
               </thead>
               <tbody>
-                {products.map((product) => (
+                {paginatedProducts.map((product) => (
                   <tr key={product.id} className="border-t hover:bg-muted/50 transition-colors">
                     <td className="py-3 px-4 font-mono text-sm">{product.sku || '—'}</td>
                     <td className="py-3 px-4 font-medium">{product.name}</td>
@@ -174,7 +185,15 @@ export function ProductsTab({
             </div>
           )}
         </CardContent>
+
+        <Pagination
+          currentPage={safeCurrentPage}
+          totalItems={products.length}
+          pageSize={pageSize}
+          onPageChange={setCurrentPage}
+          className="px-4 pb-2"
+        />
       </Card>
     </div>
   );
-}
+});

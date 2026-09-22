@@ -1,5 +1,6 @@
+import { memo } from 'react';
 import { Bot, Power, Edit, Trash2, MessageSquare } from 'lucide-react';
-import { Card, CardContent } from '@/shared/components/ui';
+import { Card, CardContent, Skeleton } from '@/shared/components/ui';
 import { Agent } from '../hooks/use-agents';
 import { AgentStatusBadge } from './AgentStatusBadge';
 
@@ -11,7 +12,7 @@ interface AgentCardProps {
   onChats?: (id: string) => void;
 }
 
-export function AgentCard({
+export const AgentCard = memo(function AgentCard({
   agent,
   onToggle,
   onEdit,
@@ -89,6 +90,32 @@ export function AgentCard({
               <Trash2 className="w-3.5 h-3.5" />
             </button>
           )}
+        </div>
+      </CardContent>
+    </Card>
+  );
+});
+
+export function AgentCardSkeleton() {
+  return (
+    <Card>
+      <CardContent className="pt-6 space-y-4">
+        <div className="flex justify-between items-start">
+          <div className="space-y-2">
+            <Skeleton className="h-5 w-32" />
+            <Skeleton className="h-3 w-20" />
+          </div>
+          <Skeleton className="h-5 w-16 rounded-full" />
+        </div>
+        <div className="space-y-2 pt-2">
+          <Skeleton className="h-4 w-40" />
+          <Skeleton className="h-4 w-48" />
+          <Skeleton className="h-4 w-36" />
+        </div>
+        <div className="flex gap-2 pt-4 border-t">
+          <Skeleton className="h-7 w-16" />
+          <Skeleton className="h-7 w-24" />
+          <Skeleton className="h-7 w-20" />
         </div>
       </CardContent>
     </Card>

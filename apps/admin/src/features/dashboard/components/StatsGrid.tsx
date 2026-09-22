@@ -1,6 +1,6 @@
 'use client';
 
-import { Card, CardContent } from '@/shared/components/ui';
+import { Card, CardContent, Skeleton } from '@/shared/components/ui';
 import { Icon, type IconName } from '@/shared/components/ui/Icons';
 
 interface StatsGridProps {
@@ -9,6 +9,7 @@ interface StatsGridProps {
     value: number;
     sub?: string;
   }[];
+  isLoading?: boolean;
 }
 
 const ICON_MAP: Record<string, IconName> = {
@@ -18,7 +19,24 @@ const ICON_MAP: Record<string, IconName> = {
   'API-ключей': 'Key',
 };
 
-export function StatsGrid({ items }: StatsGridProps) {
+export function StatsGrid({ items, isLoading }: StatsGridProps) {
+  if (isLoading) {
+    return (
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+        {Array.from({ length: 4 }).map((_, i) => (
+          <Card key={i}>
+            <CardContent className="pt-6 space-y-3">
+              <Skeleton className="h-5 w-5 rounded" />
+              <Skeleton className="h-8 w-16" />
+              <Skeleton className="h-4 w-28" />
+              <Skeleton className="h-3 w-20" />
+            </CardContent>
+          </Card>
+        ))}
+      </div>
+    );
+  }
+
   return (
     <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
       {items.map((item) => {

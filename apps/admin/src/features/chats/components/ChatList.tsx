@@ -1,3 +1,4 @@
+import { memo, useState, useMemo } from 'react';
 import { Chat } from '../hooks/use-chats';
 import { ChatStatusBadge } from './ChatStatusBadge';
 
@@ -5,9 +6,27 @@ interface ChatListProps {
   chats: Chat[];
   selectedId: string | null;
   onSelect: (chat: Chat) => void;
+  pageSize?: number;
 }
 
-export function ChatList({ chats, selectedId, onSelect }: ChatListProps) {
+export const ChatList = memo(function ChatList({
+  chats,
+  selectedId,
+  onSelect,
+  pageSize = 30,
+}: ChatListProps) {
+  const [visibleCount, setVisibleCount] = useState(pageSize);
+
+  const visibleChats = useMemo(() => {
+    return chats.slice(0, visibleCount);
+  }, [chats, visibleCount]);
+
+  const hasMore = visibleCount < chats.length;
+
+  const handleLoadMore = () => {
+    setVisibleCount((prev) => Math.min(prev + pageSize, chats.length));
+  };
+
   const formatTime = (date: string) => {
     return new Date(date).toLocaleTimeString('ru-RU', {
       hour: '2-digit',
@@ -34,7 +53,7 @@ export function ChatList({ chats, selectedId, onSelect }: ChatListProps) {
 
   return (
     <div className="divide-y">
-      {chats.map((chat) => (
+      {visibleChats.map((chat) => (
         <button
           key={chat.id}
           onClick={() => onSelect(chat)}
@@ -73,6 +92,17 @@ export function ChatList({ chats, selectedId, onSelect }: ChatListProps) {
           </div>
         </button>
       ))}
+
+      {hasMore && (
+        <div className="p-3 text-center border-t bg-muted/20">
+          <button
+            onClick={handleLoadMore}
+            className="text-xs text-primary font-medium hover:underline py-1 px-3 cursor-pointer"
+          >
+            Показать ещё ({chats.length - visibleCount} из {chats.length})
+          </button>
+        </div>
+      )}
     </div>
   );
-}
+});

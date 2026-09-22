@@ -1,11 +1,12 @@
-import { useState } from 'react';
+import { useState, useMemo, memo } from 'react';
 import { Plus, Edit, Trash2, Search, X } from 'lucide-react';
-import { Card, CardContent, Button } from '@/shared/components/ui';
+import { Card, CardContent, Button, Pagination } from '@/shared/components/ui';
 import { Service } from '../hooks/use-pricing';
 
 interface ServicesTabProps {
   services: Service[];
   categories: string[];
+  pageSize?: number;
   onAdd?: () => void;
   onEdit?: (service: Service) => void;
   onDelete?: (id: string) => void;
@@ -15,9 +16,10 @@ interface ServicesTabProps {
   selectedCategory?: string;
 }
 
-export function ServicesTab({
+export const ServicesTab = memo(function ServicesTab({
   services,
   categories,
+  pageSize = 10,
   onAdd,
   onEdit,
   onDelete,
@@ -27,6 +29,15 @@ export function ServicesTab({
   selectedCategory = 'all',
 }: ServicesTabProps) {
   const [localSearch, setLocalSearch] = useState(searchQuery);
+  const [currentPage, setCurrentPage] = useState(1);
+
+  const totalPages = Math.ceil(services.length / pageSize);
+  const safeCurrentPage = Math.min(currentPage, Math.max(1, totalPages));
+
+  const paginatedServices = useMemo(() => {
+    const startIndex = (safeCurrentPage - 1) * pageSize;
+    return services.slice(startIndex, startIndex + pageSize);
+  }, [services, safeCurrentPage, pageSize]);
 
   const handleSearch = () => {
     if (onSearch) onSearch(localSearch);
@@ -130,7 +141,7 @@ export function ServicesTab({
                 </tr>
               </thead>
               <tbody>
-                {services.map((service) => (
+                {paginatedServices.map((service) => (
                   <tr key={service.id} className="border-t hover:bg-muted/50 transition-colors">
                     <td className="py-3 px-4 font-medium">{service.name}</td>
                     <td className="py-3 px-4 text-muted-foreground">{service.category}</td>
@@ -170,7 +181,15 @@ export function ServicesTab({
             </div>
           )}
         </CardContent>
+
+        <Pagination
+          currentPage={safeCurrentPage}
+          totalItems={services.length}
+          pageSize={pageSize}
+          onPageChange={setCurrentPage}
+          className="px-4 pb-2"
+        />
       </Card>
     </div>
   );
-}
+});
