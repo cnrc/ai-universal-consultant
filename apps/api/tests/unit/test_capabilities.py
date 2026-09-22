@@ -98,25 +98,37 @@ class TestFrontendCapabilityParity:
     между backend и frontend через /auth/me.
     """
 
-    FRONTEND_CAPABILITIES_PATH = (
-        Path(__file__).resolve().parents[4]
-        / "apps"
-        / "admin"
-        / "src"
-        / "shared"
-        / "lib"
-        / "capabilities.ts"
-    )
+    @classmethod
+    def _frontend_capabilities_path(cls) -> Path:
+        """Путь к apps/admin/src/shared/lib/capabilities.ts.
 
-    def _read_frontend_capability_values(self) -> set[str]:
+        Ищем, поднимаясь от файла теста вверх, а не по фиксированной
+        глубине parents[N]: глубина зависит от окружения (монорепо
+        apps/api/tests/unit vs backend-контейнер /app/tests/unit), а
+        IndexError при импорте роняет collection целиком — до skip
+        в тесте дело бы просто не дошло.
+        """
+        here = Path(__file__).resolve()
+        relative = Path("apps/admin/src/shared/lib/capabilities.ts")
+        for ancestor in here.parents:
+            candidate = ancestor / relative
+            if candidate.is_file():
+                return candidate
+        # Файла нет ни над одним предком (например, в backend-контейнере
+        # смонтирован только apps/api) — возвращаем несуществующий путь,
+        # чтобы тест ушёл в pytest.skip, а не упал.
+        return here.parent / relative
+
+    def _read_frontend_capability_values(self, path: Path) -> set[str]:
         import re
 
-        content = self.FRONTEND_CAPABILITIES_PATH.read_text(encoding="utf-8")
+        content = path.read_text(encoding="utf-8")
         # Значения capability всегда вида "domain.action" в одинарных кавычках.
         return set(re.findall(r"'([a-z_]+\.[a-z_]+)'", content))
 
     def test_frontend_capabilities_match_backend_exactly(self):
-        if not self.FRONTEND_CAPABILITIES_PATH.exists():
+        frontend_path = self._frontend_capabilities_path()
+        if not frontend_path.is_file():
             # Тест сравнивает файлы ДВУХ приложений монорепо и рассчитан на
             # запуск там, где оба лежат рядом на одной файловой системе
             # (так уже сделано в CI: job backend-tests гоняет pytest на
@@ -138,7 +150,7 @@ class TestFrontendCapabilityParity:
             )
 
         backend_values = {c.value for c in Capability}
-        frontend_values = self._read_frontend_capability_values()
+        frontend_values = self._read_frontend_capability_values(frontend_path)
 
         missing_on_frontend = backend_values - frontend_values
         extra_on_frontend = frontend_values - backend_values
