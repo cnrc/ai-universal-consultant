@@ -41,21 +41,14 @@ async def test_happy_path_acquires_and_releases():
         async with tenant_slot(CUSTOMER_ID):
             pass
 
-    mock_acquire.assert_awaited_once_with(
-        CUSTOMER_ID, owner_id=ANY, token=ANY
-    )
-    mock_release.assert_awaited_once_with(
-        CUSTOMER_ID, owner_id=ANY, token=ANY
-    )
+    mock_acquire.assert_awaited_once_with(CUSTOMER_ID, owner_id=ANY, token=ANY)
+    mock_release.assert_awaited_once_with(CUSTOMER_ID, owner_id=ANY, token=ANY)
     # release использует тот же lease, что и acquire (owner + token)
-    assert (
-        mock_release.await_args.kwargs["owner_id"]
-        == mock_acquire.await_args.kwargs["owner_id"]
-    )
-    assert (
-        mock_release.await_args.kwargs["token"]
-        == mock_acquire.await_args.kwargs["token"]
-    )
+    acquire_call = mock_acquire.await_args
+    release_call = mock_release.await_args
+    assert acquire_call is not None and release_call is not None
+    assert release_call.kwargs["owner_id"] == acquire_call.kwargs["owner_id"]
+    assert release_call.kwargs["token"] == acquire_call.kwargs["token"]
 
 
 async def test_owner_id_is_celery_task_request_id():
@@ -77,8 +70,11 @@ async def test_owner_id_is_celery_task_request_id():
         async with tenant_slot(CUSTOMER_ID, task=mock_task):
             pass
 
-    assert mock_acquire.await_args.kwargs["owner_id"] == "celery-task-9"
-    assert mock_release.await_args.kwargs["owner_id"] == "celery-task-9"
+    acquire_call = mock_acquire.await_args
+    release_call = mock_release.await_args
+    assert acquire_call is not None and release_call is not None
+    assert acquire_call.kwargs["owner_id"] == "celery-task-9"
+    assert release_call.kwargs["owner_id"] == "celery-task-9"
 
 
 async def test_slot_unavailable_schedules_celery_retry_without_release():
@@ -142,9 +138,7 @@ async def test_work_exception_releases_slot():
             async with tenant_slot(CUSTOMER_ID):
                 raise RuntimeError("boom")
 
-    mock_release.assert_awaited_once_with(
-        CUSTOMER_ID, owner_id=ANY, token=ANY
-    )
+    mock_release.assert_awaited_once_with(CUSTOMER_ID, owner_id=ANY, token=ANY)
 
 
 async def test_without_task_instance_raises_tenant_slot_unavailable():
@@ -178,7 +172,9 @@ async def test_custom_retry_params_passed_to_task_retry():
         patch("app.tasks.tenant_limit.release_tenant_slot", new_callable=AsyncMock),
     ):
         with pytest.raises(Retry):
-            async with tenant_slot(CUSTOMER_ID, task=mock_task, max_retries=10, countdown=30):
+            async with tenant_slot(
+                CUSTOMER_ID, task=mock_task, max_retries=10, countdown=30
+            ):
                 pass
 
     mock_task.retry.assert_called_once_with(countdown=30, max_retries=10)

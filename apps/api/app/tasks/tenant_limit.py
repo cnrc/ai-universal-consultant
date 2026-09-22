@@ -104,9 +104,7 @@ async def acquire_tenant_slot(
         return False
 
 
-async def release_tenant_slot(
-    customer_id: str, *, owner_id: str, token: str
-) -> bool:
+async def release_tenant_slot(customer_id: str, *, owner_id: str, token: str) -> bool:
     """Holder-релиз: capacity снимается только при совпадении token.
 
     Если слот уже force-released (cancel/reconcile) или перехвачен другой
@@ -218,6 +216,4 @@ async def tenant_slot(
         yield
     finally:
         if acquired:
-            await release_tenant_slot(
-                customer_id, owner_id=owner_id, token=token
-            )
+            await release_tenant_slot(customer_id, owner_id=owner_id, token=token)

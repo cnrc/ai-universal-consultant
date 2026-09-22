@@ -1017,9 +1017,7 @@ class TestChildTaskRowConsistency:
 
         tracker.ensure_created.assert_awaited_once()
         tracker.start.assert_awaited_once_with(TaskStage.CHUNK)
-        tracker.progress.assert_awaited_once_with(
-            percent=50, stage=TaskStage.CHUNK
-        )
+        tracker.progress.assert_awaited_once_with(percent=50, stage=TaskStage.CHUNK)
 
     @patch("app.tasks.indexer._complete_child_task_row", new_callable=AsyncMock)
     @patch("app.tasks.indexer._run_chunking")

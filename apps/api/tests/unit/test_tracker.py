@@ -50,9 +50,7 @@ async def test_fail_updates_primary_and_mirror_rows():
 
     await tracker.fail(TaskErrorCode.UNEXPECTED_ERROR, "boom", TaskStage.CHUNK)
 
-    repo.mark_failed.assert_any_await(
-        "child-1", "unexpected_error", "boom", "chunk"
-    )
+    repo.mark_failed.assert_any_await("child-1", "unexpected_error", "boom", "chunk")
     repo.mark_failed.assert_any_await("root-1", "unexpected_error", "boom", "chunk")
     assert repo.mark_failed.await_count == 2
 

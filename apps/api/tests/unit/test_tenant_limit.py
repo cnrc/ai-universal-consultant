@@ -96,9 +96,7 @@ async def test_release_holder_passes_owner_and_token(mock_client, customer_id):
     redis = _mock_redis(eval_return=1)
     mock_client.return_value = redis
 
-    result = await release_tenant_slot(
-        customer_id, owner_id="task-1", token="tok-1"
-    )
+    result = await release_tenant_slot(customer_id, owner_id="task-1", token="tok-1")
 
     assert result is True
     args, _ = redis.eval.call_args
@@ -111,15 +109,11 @@ async def test_release_holder_passes_owner_and_token(mock_client, customer_id):
 
 
 @patch("app.tasks.tenant_limit._redis_client")
-async def test_release_returns_false_when_owner_already_gone(
-    mock_client, customer_id
-):
+async def test_release_returns_false_when_owner_already_gone(mock_client, customer_id):
     redis = _mock_redis(eval_return=0)
     mock_client.return_value = redis
 
-    result = await release_tenant_slot(
-        customer_id, owner_id="task-1", token="tok-1"
-    )
+    result = await release_tenant_slot(customer_id, owner_id="task-1", token="tok-1")
 
     assert result is False
 

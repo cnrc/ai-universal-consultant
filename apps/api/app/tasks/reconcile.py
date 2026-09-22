@@ -35,7 +35,11 @@ async def _reconcile() -> int:
                 doc = await session.get(KnowledgeDocument, UUID(t.resource_id))
                 if doc is not None:
                     doc.status = "failed"
-                    doc.error_code = _STAGE_TO_CODE[TaskStage(t.stage)]
+                    doc.error_code = (
+                        _STAGE_TO_CODE[TaskStage(t.stage)]
+                        if t.stage is not None
+                        else None
+                    )
                     doc.error_message = "Task staled"
                     try:
                         # Force-release по owner_id (Celery id): снимает capacity
