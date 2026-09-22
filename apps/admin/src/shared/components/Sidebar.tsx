@@ -11,6 +11,7 @@ import { X } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { organizationsApi } from '@/features/organizations/api/organizations-api';
 import { useToast } from '@/shared/hooks/use-toast';
+import { queryKeys, STALE_TIMES } from '@/shared/lib/query-keys';
 
 interface NavItem {
   id: string;
@@ -44,9 +45,10 @@ export function Sidebar() {
   const { success } = useToast();
 
   const { data: myOrganization } = useQuery({
-    queryKey: ['my-organization'],
+    queryKey: queryKeys.organizations.me(),
     queryFn: ({ signal }) => organizationsApi.getMyOrganization(signal),
     enabled: !isAdmin && !!user,
+    staleTime: STALE_TIMES.ORGANIZATIONS,
   });
 
   const hasOrganization = (): boolean => {

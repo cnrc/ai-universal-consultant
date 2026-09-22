@@ -10,6 +10,7 @@ import { Menu, ArrowLeft } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { organizationsApi } from '@/features/organizations/api/organizations-api';
 import { useToast } from '@/shared/hooks/use-toast';
+import { queryKeys, STALE_TIMES } from '@/shared/lib/query-keys';
 
 export function Header() {
   const router = useRouter();
@@ -20,13 +21,14 @@ export function Header() {
   const { success } = useToast();
 
   const { data: myOrganization } = useQuery({
-    queryKey: ['my-organization'],
+    queryKey: queryKeys.organizations.me(),
     queryFn: ({ signal }) => organizationsApi.getMyOrganization(signal),
     enabled: !isAdmin && !!user,
+    staleTime: STALE_TIMES.ORGANIZATIONS,
   });
 
   const { data: adminOrganization } = useQuery({
-    queryKey: ['admin-organization', currentTenantId],
+    queryKey: queryKeys.organizations.detail(currentTenantId),
     queryFn: ({ signal }) => {
       if (currentTenantId) {
         return organizationsApi.getById(currentTenantId, signal);
@@ -34,6 +36,7 @@ export function Header() {
       return null;
     },
     enabled: isAdmin && !!currentTenantId,
+    staleTime: STALE_TIMES.ORGANIZATIONS,
   });
 
   const getCurrentOrgName = (): string | null => {
