@@ -9,6 +9,7 @@ from app.core.config import settings
 from app.core.enums import DocumentStatus
 from app.models.phase2 import KnowledgeDocument, KnowledgeChunk
 from app.tasks.indexer import (
+    _is_document_cancellable,
     _run_chunking,
     _run_embedding,
     _run_indexing,
@@ -696,3 +697,80 @@ class TestCeleryTaskWrappers:
             document_id=document_id, customer_id=customer_id, task_id=ANY
         )
         assert f"Document {document_id} ready" in result
+
+
+class TestIsDocumentCancellable:
+    def _session(self, doc):
+        session = AsyncMock()
+        session.get = AsyncMock(return_value=doc)
+        session.refresh = AsyncMock()
+        return session
+
+    def test_returns_true_and_skips_refresh_when_document_deleted(
+        self, document_id, customer_id
+    ):
+        session = self._session(None)
+
+        result = asyncio.run(
+            _is_document_cancellable(
+                session,
+                UUID(document_id),
+                UUID(customer_id),
+                (DocumentStatus.PARSING,),
+            )
+        )
+
+        assert result is True
+        session.get.assert_awaited_once_with(
+            KnowledgeDocument, UUID(document_id), populate_existing=True
+        )
+        session.refresh.assert_not_called()
+
+    def test_returns_true_when_customer_mismatch(self, document_id, customer_id):
+        doc = make_doc(document_id, customer_id, DocumentStatus.PARSING)
+        session = self._session(doc)
+
+        result = asyncio.run(
+            _is_document_cancellable(
+                session,
+                UUID(document_id),
+                uuid4(),
+                (DocumentStatus.PARSING,),
+            )
+        )
+
+        assert result is True
+
+    def test_returns_true_when_status_left_expected_pipeline(
+        self, document_id, customer_id
+    ):
+        doc = make_doc(document_id, customer_id, DocumentStatus.FAILED)
+        session = self._session(doc)
+
+        result = asyncio.run(
+            _is_document_cancellable(
+                session,
+                UUID(document_id),
+                UUID(customer_id),
+                (DocumentStatus.PARSING,),
+            )
+        )
+
+        assert result is True
+
+    def test_returns_false_when_document_still_in_expected_status(
+        self, document_id, customer_id
+    ):
+        doc = make_doc(document_id, customer_id, DocumentStatus.PARSING)
+        session = self._session(doc)
+
+        result = asyncio.run(
+            _is_document_cancellable(
+                session,
+                UUID(document_id),
+                UUID(customer_id),
+                (DocumentStatus.PARSING,),
+            )
+        )
+
+        assert result is False

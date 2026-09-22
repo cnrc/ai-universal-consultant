@@ -50,8 +50,7 @@ async def _is_document_cancellable(
     session, doc_uuid: UUID, cust_uuid: UUID, expected_statuses: tuple
 ) -> bool:
     """Re-fetch document and return True if it was deleted or left the expected pipeline."""
-    doc = await session.get(KnowledgeDocument, doc_uuid)
-    await session.refresh(doc)
+    doc = await session.get(KnowledgeDocument, doc_uuid, populate_existing=True)
     if doc is None or doc.customer_id != cust_uuid:
         return True
     if doc.status not in expected_statuses:
