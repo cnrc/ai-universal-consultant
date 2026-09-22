@@ -1,4 +1,4 @@
-import { ReactNode } from 'react';
+import { ReactNode, memo } from 'react';
 import { Card, CardContent } from '@/shared/components/ui';
 import { cn } from '@/shared/lib/utils';
 
@@ -13,7 +13,7 @@ interface StatsCardProps {
   className?: string;
 }
 
-export function StatsCard({ label, value, icon, change, className }: StatsCardProps) {
+export const StatsCard = memo(function StatsCard({ label, value, icon, change, className }: StatsCardProps) {
   return (
     <Card className={cn(className)}>
       <CardContent className="pt-6">
@@ -35,4 +35,4 @@ export function StatsCard({ label, value, icon, change, className }: StatsCardPr
       </CardContent>
     </Card>
   );
-}
+});

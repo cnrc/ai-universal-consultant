@@ -1,3 +1,4 @@
+import { memo, useMemo } from 'react';
 import { MessageSquare, TrendingUp, AlertCircle, ShoppingBag } from 'lucide-react';
 import type { AnalyticsOverview, DailyData } from '../api/analytics-api';
 import { StatsCard } from './StatsCard';
@@ -8,8 +9,11 @@ interface OverviewTabProps {
   dailyData: DailyData[];
 }
 
-export function OverviewTab({ overview, dailyData }: OverviewTabProps) {
-  const maxRequests = Math.max(...dailyData.map((d) => d.requests), 1);
+export const OverviewTab = memo(function OverviewTab({ overview, dailyData }: OverviewTabProps) {
+  const maxRequests = useMemo(
+    () => Math.max(...dailyData.map((d) => d.requests), 1),
+    [dailyData]
+  );
 
   return (
     <div className="space-y-6">
@@ -133,4 +137,4 @@ export function OverviewTab({ overview, dailyData }: OverviewTabProps) {
       </div>
     </div>
   );
-}
+});
