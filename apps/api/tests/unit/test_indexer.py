@@ -859,3 +859,27 @@ class TestRetryExhaustionTerminalFailure:
             stage=TaskStage.INDEX,
             message="Indexing not complete: repetition limit exceeded",
         )
+
+    @patch("app.tasks.indexer._mark_parent_terminal_failure", new_callable=AsyncMock)
+    @patch("app.tasks.indexer.tenant_slot")
+    def test_slot_wait_retry_propagates_without_extra_retry(
+        self, mock_tenant_slot, mock_mark, document_id, customer_id
+    ):
+        """Retry из tenant_slot (ожидание слота) проходит насквозь:
+
+        уже опубликованная Celery-реплика не должна порождать вторую —
+        helper обязан пробросить Retry, не вызывая task.retry() снова.
+        """
+        mock_tenant_slot.side_effect = Retry("slot busy")
+
+        task = parse_document._get_current_object()
+        with patch.object(task, "retry") as mock_retry:
+            task.push_request(args=(document_id, customer_id), kwargs={}, retries=0)
+            try:
+                with pytest.raises(Retry, match="slot busy"):
+                    task.run(document_id, customer_id)
+            finally:
+                task.pop_request()
+
+        mock_retry.assert_not_called()
+        mock_mark.assert_not_awaited()

@@ -266,7 +266,7 @@ async def _mark_price_import_terminal_failure(
 )
 def import_pricelist(self, customer_id: str, file_url: str) -> dict:
     async def _process():
-        async with tenant_slot(customer_id=customer_id):
+        async with tenant_slot(customer_id=customer_id, task=self):
             return await _import()
 
     async def _import():

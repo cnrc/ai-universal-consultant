@@ -1,8 +1,8 @@
-import asyncio
 import logging
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 
+from celery import Task
 from redis.asyncio import Redis
 
 from app.core.config import settings
@@ -93,6 +93,7 @@ class TenantSlotUnavailableError(Exception):
 @asynccontextmanager
 async def tenant_slot(
     customer_id: str,
+    task: Task | None = None,
     max_retries: int = 40,
     countdown: int = 15,
 ) -> AsyncGenerator[None, None]:
@@ -103,23 +104,37 @@ async def tenant_slot(
         - A retry attempt does not release a slot it never acquired.
         - An error before acquire results in no release.
         - An error after acquire guarantees release (via finally).
+        - The Celery worker is never blocked waiting for a slot: on
+          contention the task re-schedules itself via ``task.retry(
+          countdown=...)`` — each delivery is a short attempt, so soft/hard
+          time limits are never approached while waiting.
+        - After ``max_retries`` failed wait attempts (the exhaustion check
+          mirrors celery's own ``request.retries + 1 > max_retries``) raises
+          :class:`TenantSlotUnavailableError` so task wrappers can finalize
+          the document with code TENANT_SLOT_UNAVAILABLE.
+
+    Note: wait retries increment the same ``request.retries`` counter that
+    body-failure retries use (celery semantics), so waits share the task's
+    overall retry budget.
     """
     acquired = False
     try:
-        for attempt in range(max_retries):
-            acquired = await acquire_tenant_slot(customer_id)
-            if acquired:
-                break
-            if attempt < max_retries - 1:
-                await asyncio.sleep(countdown)
+        acquired = await acquire_tenant_slot(customer_id)
         if not acquired:
-            raise TenantSlotUnavailableError(
-                customer_id=customer_id,
-                attempts=max_retries,
-                countdown=countdown,
-            )
+            if task is None:
+                raise TenantSlotUnavailableError(
+                    customer_id=customer_id,
+                    attempts=max_retries,
+                    countdown=countdown,
+                )
+            if task.request.retries + 1 > max_retries:
+                raise TenantSlotUnavailableError(
+                    customer_id=customer_id,
+                    attempts=max_retries,
+                    countdown=countdown,
+                )
+            raise task.retry(countdown=countdown, max_retries=max_retries)
         yield
     finally:
         if acquired:
             await release_tenant_slot(customer_id)
-            acquired = False

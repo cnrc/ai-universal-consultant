@@ -1,20 +1,30 @@
 """Юнит-тесты tenant_slot — context manager для владения слотом.
 
-Проверяет все 4 гарантии из ТЗ:
-  1. Слот освобождается только владельцем.
-  2. Повторная попытка не освобождает чужой слот.
+Проверяет гарантии:
+  1. Слот освобождается только владельцем (acquired flag).
+  2. Недоступный слот НЕ блокирует воркер: ожидание идёт через
+     task.retry(countdown=...) — доставка завершается, worker свободен.
   3. Ошибка до получения слота не вызывает освобождение.
   4. Ошибка после получения слота гарантированно освобождает слот.
+  5. Исчерпание попыток ожидания / отсутствие task-инстанса →
+     TenantSlotUnavailableError (а не голый MaxRetriesExceededError).
 """
 
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from celery.exceptions import MaxRetriesExceededError, Retry
+from celery.exceptions import Retry
 
-from app.tasks.tenant_limit import tenant_slot
+from app.tasks.tenant_limit import TenantSlotUnavailableError, tenant_slot
 
 CUSTOMER_ID = "cust-test"
+
+
+def _mock_task(retries: int = 0):
+    task = MagicMock()
+    task.request.retries = retries
+    task.retry.side_effect = Retry("no slot")
+    return task
 
 
 async def test_happy_path_acquires_and_releases():
@@ -35,9 +45,9 @@ async def test_happy_path_acquires_and_releases():
     mock_release.assert_awaited_once_with(CUSTOMER_ID)
 
 
-async def test_slot_unavailable_retries_without_release():
-    mock_task = MagicMock()
-    mock_task.retry.side_effect = Retry("no slot")
+async def test_slot_unavailable_schedules_celery_retry_without_release():
+    """Нет слота → task.retry(countdown=15) освобождает worker, release не зовётся."""
+    mock_task = _mock_task()
 
     with (
         patch(
@@ -50,17 +60,17 @@ async def test_slot_unavailable_retries_without_release():
         ) as mock_release,
     ):
         with pytest.raises(Retry):
-            async with tenant_slot(CUSTOMER_ID):
+            async with tenant_slot(CUSTOMER_ID, task=mock_task):
                 pass
 
     mock_task.retry.assert_called_once_with(countdown=15, max_retries=40)
     mock_release.assert_not_awaited()
 
 
-async def test_retry_exhaustion_no_release():
-    """MaxRetriesExceededError — слот не был получен, release не вызывается."""
-    mock_task = MagicMock()
-    mock_task.retry.side_effect = MaxRetriesExceededError("exhausted")
+async def test_retry_exhaustion_raises_tenant_slot_unavailable_without_release():
+    """Попытки ожидания исчерпаны → TenantSlotUnavailableError, retry не вызывается."""
+    mock_task = _mock_task(retries=40)
+    mock_task.retry.side_effect = None
 
     with (
         patch(
@@ -72,10 +82,11 @@ async def test_retry_exhaustion_no_release():
             "app.tasks.tenant_limit.release_tenant_slot", new_callable=AsyncMock
         ) as mock_release,
     ):
-        with pytest.raises(MaxRetriesExceededError):
-            async with tenant_slot(CUSTOMER_ID):
+        with pytest.raises(TenantSlotUnavailableError):
+            async with tenant_slot(CUSTOMER_ID, task=mock_task, max_retries=40):
                 pass
 
+    mock_task.retry.assert_not_called()
     mock_release.assert_not_awaited()
 
 
@@ -98,8 +109,8 @@ async def test_work_exception_releases_slot():
     mock_release.assert_awaited_once_with(CUSTOMER_ID)
 
 
-async def test_no_task_instance_raises_runtime_error():
-    """Без task-инстанса при недоступном слоте → RuntimeError."""
+async def test_without_task_instance_raises_tenant_slot_unavailable():
+    """Без task-инстанса ожидать слот некуда → fail-closed доменная ошибка."""
     with (
         patch(
             "app.tasks.tenant_limit.acquire_tenant_slot",
@@ -110,16 +121,15 @@ async def test_no_task_instance_raises_runtime_error():
             "app.tasks.tenant_limit.release_tenant_slot", new_callable=AsyncMock
         ) as mock_release,
     ):
-        with pytest.raises(RuntimeError, match="no task instance"):
+        with pytest.raises(TenantSlotUnavailableError):
             async with tenant_slot(CUSTOMER_ID):
                 pass
 
     mock_release.assert_not_awaited()
 
 
-async def test_custom_retry_params():
-    mock_task = MagicMock()
-    mock_task.retry.side_effect = Retry("no slot")
+async def test_custom_retry_params_passed_to_task_retry():
+    mock_task = _mock_task()
 
     with (
         patch(
@@ -130,7 +140,7 @@ async def test_custom_retry_params():
         patch("app.tasks.tenant_limit.release_tenant_slot", new_callable=AsyncMock),
     ):
         with pytest.raises(Retry):
-            async with tenant_slot(CUSTOMER_ID, max_retries=10, countdown=30):
+            async with tenant_slot(CUSTOMER_ID, task=mock_task, max_retries=10, countdown=30):
                 pass
 
     mock_task.retry.assert_called_once_with(countdown=30, max_retries=10)

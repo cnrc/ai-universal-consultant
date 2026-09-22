@@ -6,7 +6,7 @@ from uuid import UUID
 
 from app.integrations.storage.paths import PARSED_ARTIFACT_SUFFIX
 from celery import shared_task
-from celery.exceptions import MaxRetriesExceededError
+from celery.exceptions import MaxRetriesExceededError, Retry
 from sqlalchemy import func, select
 
 from app.core.config import settings
@@ -108,7 +108,13 @@ def _retry_or_mark_terminal_failure(
     so exhaustion is detected explicitly from request.retries *before*
     scheduling a retry. Without this check the document would stay stuck in
     its current pipeline status after the final failed attempt.
+
+    Retry (raised by tenant_slot while waiting for a slot) is celery's own
+    "already re-scheduled" signal: it must propagate untouched — calling
+    task.retry() again would publish a duplicate message.
     """
+    if isinstance(exc, Retry):
+        raise exc
     max_retries = task.max_retries
     retries_exhausted = isinstance(exc, MaxRetriesExceededError) or (
         max_retries is not None and task.request.retries >= max_retries
@@ -143,7 +149,7 @@ def _retry_or_mark_terminal_failure(
 )
 def parse_document(self, document_id: str, customer_id: str) -> str:
     async def _process() -> None:
-        async with tenant_slot(customer_id=customer_id):
+        async with tenant_slot(customer_id=customer_id, task=self):
             return await _run_parsing(
                 document_id=document_id,
                 customer_id=customer_id,
@@ -267,7 +273,7 @@ def chunk_document(
     tid: str = parent_task_id or self.request.id
 
     async def _process() -> None:
-        async with tenant_slot(customer_id=customer_id):
+        async with tenant_slot(customer_id=customer_id, task=self):
             return await _run_chunking(
                 document_id=document_id, customer_id=customer_id, parent_task_id=tid
             )
@@ -418,7 +424,7 @@ def embed_document(
     tid: str = parent_task_id or self.request.id
 
     async def _process():
-        async with tenant_slot(customer_id=customer_id):
+        async with tenant_slot(customer_id=customer_id, task=self):
             return await _run_embedding(
                 document_id=document_id, customer_id=customer_id, parent_task_id=tid
             )
@@ -589,7 +595,7 @@ def index_document(
     tid: str = parent_task_id or self.request.id
 
     async def _process():
-        async with tenant_slot(customer_id=customer_id):
+        async with tenant_slot(customer_id=customer_id, task=self):
             return await _run_indexing(
                 document_id=document_id, customer_id=customer_id, task_id=tid
             )
