@@ -6,7 +6,13 @@ from uuid import UUID
 from celery import shared_task
 
 from app.core.config import settings
-from app.core.enums import DocumentErrorCode, TaskErrorCode, TaskStage, TaskType
+from app.core.enums import (
+    DocumentErrorCode,
+    DocumentStatus,
+    TaskErrorCode,
+    TaskStage,
+    TaskType,
+)
 from app.db.session import SessionLocal
 from app.models.phase2 import KnowledgeDocument
 from app.repositories.tasks import AsyncTaskRepository
@@ -21,6 +27,34 @@ _STAGE_TO_CODE = {
     TaskStage.INDEX: DocumentErrorCode.INDEX_ERROR,
 }
 
+_STATUS_TO_ACTIVE_STAGE = {
+    DocumentStatus.PARSING: TaskStage.PARSE,
+    DocumentStatus.CHUNKING: TaskStage.CHUNK,
+    DocumentStatus.EMBEDDING: TaskStage.EMBED,
+    DocumentStatus.INDEXING: TaskStage.INDEX,
+}
+
+
+def _matching_active_stage(doc_status: str, task_stage: str | None) -> TaskStage | None:
+    """Активная стадия документа, если зависшая задача ей соответствует.
+
+    None означает, что документ уже ушёл дальше этой стадии (ready/failed),
+    стоит на другой стадии, либо соответствие не удалось установить из-за
+    stage=NULL/значения вне TaskStage. Это защищает от сценария, когда
+    child-строку не удалось закрыть (см. ``_complete_child_task_row`` в
+    ``app/tasks/indexer.py``, который глотает ошибки записи), пайплайн при этом
+    дошёл до конца, а reconcile через timeout откатывал готовый документ в
+    failed.
+    """
+    if task_stage is None:
+        return None
+    try:
+        active = _STATUS_TO_ACTIVE_STAGE[DocumentStatus(doc_status)]
+        candidate = TaskStage(task_stage)
+    except (ValueError, KeyError):
+        return None
+    return active if candidate == active else None
+
 
 async def _reconcile() -> int:
     threshold = datetime.now(timezone.utc) - timedelta(
@@ -33,14 +67,28 @@ async def _reconcile() -> int:
         for t in stale:
             if t.type == TaskType.DOCUMENT_INDEXING.value and t.resource_id:
                 doc = await session.get(KnowledgeDocument, UUID(t.resource_id))
-                if doc is not None:
-                    doc.status = "failed"
-                    doc.error_code = (
-                        _STAGE_TO_CODE[TaskStage(t.stage)]
-                        if t.stage is not None
-                        else None
+                if doc is None:
+                    logger.info(
+                        "Stale task %s: document %s not found, task row only",
+                        t.id,
+                        t.resource_id,
                     )
-                    doc.error_message = "Task staled"
+                else:
+                    active_stage = _matching_active_stage(doc.status, t.stage)
+                    if active_stage is not None:
+                        doc.status = DocumentStatus.FAILED.value
+                        doc.error_code = _STAGE_TO_CODE[active_stage]
+                        doc.error_message = "Task staled"
+                    else:
+                        logger.info(
+                            "Stale task %s (stage=%s) skipped: document %s is in "
+                            "status %r, the stage has already been left",
+                            t.id,
+                            t.stage,
+                            t.resource_id,
+                            doc.status,
+                        )
+                if doc is not None:
                     try:
                         # Force-release по owner_id (Celery id): снимает capacity
                         # только если эта задача реально держала слот; идемпотентен
