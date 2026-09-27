@@ -74,6 +74,7 @@ async def _integration_cleanup(
             "prompt_template",
             "llm_provider_config",
             "knowledge_chunk",
+            "pipeline_outbox",
             "knowledge_document",
             "background_task",
             "user",

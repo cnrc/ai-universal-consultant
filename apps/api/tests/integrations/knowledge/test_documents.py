@@ -103,8 +103,12 @@ class TestKnowledgeBaseFlow:
     @patch("sqlalchemy.ext.asyncio.AsyncSession.commit")
     @patch("sqlalchemy.ext.asyncio.AsyncSession.execute")
     @patch("app.integrations.storage.s3_client.Boto3S3StorageClient.put_bytes")
+    @patch("app.integrations.storage.s3_client.Boto3S3StorageClient.delete_object")
+    @patch("sqlalchemy.ext.asyncio.AsyncSession.flush")
     def test_upload_document_success(
         self,
+        mock_flush,
+        mock_delete,
         mock_put,
         mock_execute,
         mock_commit,
