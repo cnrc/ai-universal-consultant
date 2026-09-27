@@ -7,9 +7,15 @@ import pytest
 from fastapi import HTTPException
 
 from app.core.enums import DocumentErrorCode, DocumentStatus
-from app.models.phase2 import KnowledgeDocument
+from app.models.phase2 import KnowledgeDocument, PipelineOutbox
 from app.models.tasks import BackgroundTask
 from app.services.knowledge.documents import KnowledgeService
+from app.tasks.outbox import (
+    STAGE_TASK_CHUNK,
+    STAGE_TASK_EMBED,
+    STAGE_TASK_INDEX,
+    STAGE_TASK_PARSE,
+)
 
 
 def make_service(db: Any = None) -> Any:
@@ -19,6 +25,15 @@ def make_service(db: Any = None) -> Any:
     service.max_file_size = 10 * 1024 * 1024
     service.allowed_extensions = {".pdf", ".txt", ".docx"}
     return service
+
+
+def outbox_entries(db: Any) -> list:
+    """Записи PipelineOutbox, добавленные сервисом в этой сессии."""
+    return [
+        call.args[0]
+        for call in db.add.call_args_list
+        if isinstance(call.args[0], PipelineOutbox)
+    ]
 
 
 def make_doc(status: str = "failed", *, cust_id=None) -> MagicMock:
@@ -44,19 +59,71 @@ def _mock_find_document_result(doc) -> MagicMock:
     return result
 
 
+def make_upload_file(name: str = "doc.txt") -> MagicMock:
+    file = MagicMock()
+    file.filename = name
+    file.content_type = "text/plain"
+    file.read = AsyncMock(side_effect=[b"file content", b""])
+    return file
+
+
+class TestUploadDocument:
+    def test_enqueues_first_stage_in_same_transaction_as_document(self):
+        """Первая стадия обязана попасть в outbox вместе с коммитом документа.
+
+        Иначе падение публикации оставляет документ в статусе 'uploaded'
+        навсегда, а retry API работает только для 'failed'.
+        """
+        service = make_service()
+        dup_result = MagicMock()
+        dup_result.scalar_one_or_none.return_value = None
+        service.db.execute = AsyncMock(return_value=dup_result)
+
+        customer_id = uuid4()
+        doc = asyncio.run(
+            service.upload_document(customer_id=customer_id, file=make_upload_file())
+        )
+
+        assert doc.status == DocumentStatus.UPLOADED
+        assert doc.id is not None
+
+        entries = outbox_entries(service.db)
+        assert len(entries) == 1
+        entry = entries[0]
+        assert entry.task_name == STAGE_TASK_PARSE
+        assert entry.payload == {
+            "document_id": str(doc.id),
+            "customer_id": str(customer_id),
+        }
+        # Документ и outbox-запись зафиксированы одной транзакцией.
+        service.db.commit.assert_awaited_once()
+
+    def test_rollback_discards_outbox_entry_when_commit_fails(self):
+        service = make_service()
+        dup_result = MagicMock()
+        dup_result.scalar_one_or_none.return_value = None
+        service.db.execute = AsyncMock(return_value=dup_result)
+        service.db.commit = AsyncMock(side_effect=RuntimeError("db down"))
+
+        with pytest.raises(HTTPException) as exc_info:
+            asyncio.run(
+                service.upload_document(customer_id=uuid4(), file=make_upload_file())
+            )
+
+        assert exc_info.value.status_code == 500
+        service.db.rollback.assert_awaited_once()
+        # S3-объект удаляется, а запись outbox откатывается вместе с документом.
+        service.storage_client.delete_object.assert_called_once()
+
+
 class TestRetryDocument:
-    @patch(
-        "app.services.knowledge.documents.record_task_enqueued", new_callable=AsyncMock
-    )
-    def test_retry_failed_document_resumes_from_failed_stage(
-        self, mock_record_enqueued
-    ):
+    def test_retry_failed_document_resumes_from_failed_stage(self):
         mock_stage_tasks = {
-            DocumentStatus.UPLOADED: MagicMock(name="parse_task"),
-            DocumentStatus.PARSED: MagicMock(name="chunk_task"),
-            DocumentStatus.CHUNKED: MagicMock(name="embed_task"),
-            DocumentStatus.EMBEDDING: MagicMock(name="index_task"),
-            DocumentStatus.EMBEDDED: MagicMock(name="index_task"),
+            DocumentStatus.UPLOADED: STAGE_TASK_PARSE,
+            DocumentStatus.PARSED: STAGE_TASK_CHUNK,
+            DocumentStatus.CHUNKED: STAGE_TASK_EMBED,
+            DocumentStatus.EMBEDDING: STAGE_TASK_EMBED,
+            DocumentStatus.EMBEDDED: STAGE_TASK_INDEX,
         }
 
         cases = [
@@ -96,21 +163,52 @@ class TestRetryDocument:
             assert doc.error_message is None
             service.db.commit.assert_awaited()
 
-            expected_task = mock_stage_tasks[expected_status]
-            expected_task.delay.assert_called_once_with(
-                document_id=str(doc.id),
-                customer_id=str(doc.customer_id),
-            )
-            for status, task in mock_stage_tasks.items():
-                if status != expected_status:
-                    task.delay.assert_not_called()
-
-            mock_record_enqueued.assert_awaited()
+            entries = outbox_entries(service.db)
+            assert len(entries) == 1
+            assert entries[0].task_name == mock_stage_tasks[expected_status]
+            assert entries[0].payload == {
+                "document_id": str(doc.id),
+                "customer_id": str(doc.customer_id),
+            }
             assert result is doc
 
-            mock_record_enqueued.reset_mock()
-            for task in mock_stage_tasks.values():
-                task.reset_mock()
+    def test_retry_maps_embedding_status_to_embed_stage(self):
+        """Документ, застрявший в 'embedding', обязан продолжить эмбеддинг.
+
+        Раньше статус маппился на index_document, что пропускало бы незавершённый
+        эмбеддинг и роняло индексацию на проверке 'chunks without embeddings'.
+        """
+        doc = make_doc(status=DocumentStatus.FAILED)
+        doc.error_code = DocumentErrorCode.EMBEDDING_FAILED
+        service = make_service()
+        service.db.execute = AsyncMock(return_value=_mock_find_document_result(doc))
+
+        asyncio.run(
+            service.retry_document(customer_id=doc.customer_id, document_id=doc.id)
+        )
+
+        assert outbox_entries(service.db)[0].task_name == STAGE_TASK_EMBED
+
+    def test_retry_clears_stale_outbox_entry(self):
+        """Неотправленная запись (документ признан failed) снимается перед reset.
+
+        Иначе повторный retry упёрся бы в конфликт dedup_key.
+        """
+        doc = make_doc(status=DocumentStatus.FAILED)
+        doc.error_code = DocumentErrorCode.PARSE_ERROR
+        service = make_service()
+        service.db.execute = AsyncMock(return_value=_mock_find_document_result(doc))
+
+        asyncio.run(
+            service.retry_document(customer_id=doc.customer_id, document_id=doc.id)
+        )
+
+        # execute вызывается и на поиск документа, и на удаление outbox-записей
+        assert service.db.execute.await_count == 2
+        delete_stmt = service.db.execute.await_args_list[1].args[0]
+        assert delete_stmt.__class__.__name__ == "Delete"
+        assert delete_stmt.table.name == "pipeline_outbox"
+        assert doc.id in delete_stmt.compile().params.values()
 
     def test_retry_non_failed_document_raises_409(self):
         doc = make_doc(status=DocumentStatus.READY)

@@ -8,7 +8,7 @@ from celery.exceptions import MaxRetriesExceededError, Retry
 
 from app.core.config import settings
 from app.core.enums import DocumentStatus, TaskStage
-from app.models.phase2 import KnowledgeDocument, KnowledgeChunk
+from app.models.phase2 import KnowledgeDocument, KnowledgeChunk, PipelineOutbox
 from app.tasks.indexer import (
     _is_document_cancellable,
     _run_chunking,
@@ -20,6 +20,7 @@ from app.tasks.indexer import (
     index_document,
     parse_document,
 )
+from app.tasks.outbox import STAGE_TASK_CHUNK, STAGE_TASK_EMBED, STAGE_TASK_INDEX
 from app.integrations.storage.paths import PARSED_ARTIFACT_SUFFIX
 from app.tasks.extractor import get_parser_version
 
@@ -60,9 +61,10 @@ class FakeSession:
         self.doc = doc
         self.existing_chunks = existing_chunks
         self.unembedded = unembedded
+        self.added: list = []
         session = AsyncMock()
         session.get = AsyncMock(return_value=doc)
-        session.add = MagicMock()
+        session.add = MagicMock(side_effect=self._record_add)
         session.delete = AsyncMock()
         session.flush = AsyncMock()
         session.commit = AsyncMock()
@@ -79,6 +81,18 @@ class FakeSession:
         session.__aexit__ = AsyncMock(return_value=False)
         self.session = session
         self.mock_result = mock_result
+
+    def _record_add(self, obj) -> None:
+        self.added.append(obj)
+
+    @property
+    def outbox_entries(self) -> list:
+        """Записи PipelineOutbox, добавленные стадией в этой же транзакции."""
+        return [obj for obj in self.added if isinstance(obj, PipelineOutbox)]
+
+    @property
+    def added_chunks(self) -> list:
+        return [obj for obj in self.added if isinstance(obj, KnowledgeChunk)]
 
 
 def make_chunk(content: str) -> MagicMock:
@@ -97,7 +111,6 @@ def _noop_tenant_slot(*args, **kwargs):
 
 
 class TestParsingTask:
-    @patch("app.tasks.indexer.chunk_document")
     @patch("app.tasks.indexer.get_extractor")
     @patch("app.tasks.indexer.get_storage_client")
     @patch("app.tasks.indexer.SessionLocal")
@@ -106,7 +119,6 @@ class TestParsingTask:
         mock_session_local,
         mock_get_storage,
         mock_get_extractor,
-        mock_chunk_task,
         document_id,
         customer_id,
     ):
@@ -132,13 +144,16 @@ class TestParsingTask:
         # PARSING + PARSED
         assert fake.session.commit.await_count == 2
         mock_extractor.extract.assert_called_once_with(b"raw file bytes")
-        mock_chunk_task.delay.assert_called_once_with(
-            document_id=document_id,
-            customer_id=customer_id,
-            parent_task_id="task-123",
-        )
+        # Следующая стадия записана в outbox в той же транзакции, что и статус.
+        assert len(fake.outbox_entries) == 1
+        entry = fake.outbox_entries[0]
+        assert entry.task_name == STAGE_TASK_CHUNK
+        assert entry.payload == {
+            "document_id": document_id,
+            "customer_id": customer_id,
+            "parent_task_id": "task-123",
+        }
 
-    @patch("app.tasks.indexer.chunk_document")
     @patch("app.tasks.indexer.get_extractor")
     @patch("app.tasks.indexer.get_storage_client")
     @patch("app.tasks.indexer.SessionLocal")
@@ -147,7 +162,6 @@ class TestParsingTask:
         mock_session_local,
         mock_get_storage,
         mock_get_extractor,
-        mock_chunk_task,
         document_id,
         customer_id,
     ):
@@ -160,9 +174,8 @@ class TestParsingTask:
         assert doc.status == DocumentStatus.PARSED
         mock_get_storage.assert_not_called()
         mock_get_extractor.assert_not_called()
-        mock_chunk_task.delay.assert_not_called()
+        assert fake.outbox_entries == []
 
-    @patch("app.tasks.indexer.chunk_document")
     @patch("app.tasks.indexer.get_extractor")
     @patch("app.tasks.indexer.get_storage_client")
     @patch("app.tasks.indexer.SessionLocal")
@@ -171,7 +184,6 @@ class TestParsingTask:
         mock_session_local,
         mock_get_storage,
         mock_get_extractor,
-        mock_chunk_task,
         document_id,
         customer_id,
     ):
@@ -187,10 +199,9 @@ class TestParsingTask:
             asyncio.run(_run_parsing(document_id, customer_id, task_id="task-123"))
 
         assert doc.status == DocumentStatus.PARSING
-        mock_chunk_task.delay.assert_not_called()
+        assert fake.outbox_entries == []
 
     @patch("app.tasks.indexer._is_document_cancellable", new_callable=AsyncMock)
-    @patch("app.tasks.indexer.chunk_document")
     @patch("app.tasks.indexer.get_extractor")
     @patch("app.tasks.indexer.get_storage_client")
     @patch("app.tasks.indexer.SessionLocal")
@@ -199,7 +210,6 @@ class TestParsingTask:
         mock_session_local,
         mock_get_storage,
         mock_get_extractor,
-        mock_chunk_task,
         mock_is_cancellable,
         document_id,
         customer_id,
@@ -212,11 +222,10 @@ class TestParsingTask:
         asyncio.run(_run_parsing(document_id, customer_id, task_id="task-123"))
 
         mock_get_storage.assert_not_called()
-        mock_chunk_task.delay.assert_not_called()
+        assert fake.outbox_entries == []
 
 
 class TestChunkingTask:
-    @patch("app.tasks.indexer.embed_document")
     @patch("app.tasks.indexer.chunk_text")
     @patch("app.tasks.indexer.get_storage_client")
     @patch("app.tasks.indexer.SessionLocal")
@@ -225,7 +234,6 @@ class TestChunkingTask:
         mock_session_local,
         mock_get_storage,
         mock_chunk_text,
-        mock_embed_task,
         document_id,
         customer_id,
     ):
@@ -250,18 +258,21 @@ class TestChunkingTask:
         mock_storage.put_bytes.assert_not_called()
         fake.session.delete.assert_called_once_with(old_chunk)
 
-        added = [call.args[0] for call in fake.session.add.call_args_list]
+        added = fake.added_chunks
         assert [c.chunk_index for c in added] == [0, 1]
         assert all(c.embedding is None for c in added)
 
-        mock_embed_task.delay.assert_called_once_with(
-            document_id=document_id,
-            customer_id=customer_id,
-            parent_task_id="parent-1",
-        )
+        # Следующая стадия записана в outbox в той же транзакции, что и статус.
+        assert len(fake.outbox_entries) == 1
+        entry = fake.outbox_entries[0]
+        assert entry.task_name == STAGE_TASK_EMBED
+        assert entry.payload == {
+            "document_id": document_id,
+            "customer_id": customer_id,
+            "parent_task_id": "parent-1",
+        }
 
     @pytest.mark.parametrize("stored_version", [None, "stale-parser-hash"])
-    @patch("app.tasks.indexer.embed_document")
     @patch("app.tasks.indexer.chunk_text")
     @patch("app.tasks.indexer.get_extractor")
     @patch("app.tasks.indexer.get_storage_client")
@@ -272,7 +283,6 @@ class TestChunkingTask:
         mock_get_storage,
         mock_get_extractor,
         mock_chunk_text,
-        mock_embed_task,
         stored_version,
         document_id,
         customer_id,
@@ -308,13 +318,9 @@ class TestChunkingTask:
         assert doc.parser_version == get_parser_version()
         assert mock_chunk_text.call_args.kwargs["text"] == "fresh extracted text"
         assert doc.status == DocumentStatus.CHUNKED
-        mock_embed_task.delay.assert_called_once_with(
-            document_id=document_id,
-            customer_id=customer_id,
-            parent_task_id="parent-1",
-        )
+        assert len(fake.outbox_entries) == 1
+        assert fake.outbox_entries[0].task_name == STAGE_TASK_EMBED
 
-    @patch("app.tasks.indexer.embed_document")
     @patch("app.tasks.indexer.chunk_text")
     @patch("app.tasks.indexer.get_storage_client")
     @patch("app.tasks.indexer.SessionLocal")
@@ -323,7 +329,6 @@ class TestChunkingTask:
         mock_session_local,
         mock_get_storage,
         mock_chunk_text,
-        mock_embed_task,
         document_id,
         customer_id,
     ):
@@ -334,9 +339,8 @@ class TestChunkingTask:
         asyncio.run(_run_chunking(document_id, customer_id, parent_task_id="parent-1"))
 
         mock_get_storage.assert_not_called()
-        mock_embed_task.delay.assert_not_called()
+        assert fake.outbox_entries == []
 
-    @patch("app.tasks.indexer.embed_document")
     @patch("app.tasks.indexer.chunk_text")
     @patch("app.tasks.indexer.get_storage_client")
     @patch("app.tasks.indexer.SessionLocal")
@@ -345,7 +349,6 @@ class TestChunkingTask:
         mock_session_local,
         mock_get_storage,
         mock_chunk_text,
-        mock_embed_task,
         document_id,
         customer_id,
     ):
@@ -361,10 +364,9 @@ class TestChunkingTask:
             )
 
         assert doc.status == DocumentStatus.CHUNKING
-        mock_embed_task.delay.assert_not_called()
+        assert fake.outbox_entries == []
 
     @patch("app.tasks.indexer._is_document_cancellable", new_callable=AsyncMock)
-    @patch("app.tasks.indexer.embed_document")
     @patch("app.tasks.indexer.chunk_text")
     @patch("app.tasks.indexer.get_storage_client")
     @patch("app.tasks.indexer.SessionLocal")
@@ -373,7 +375,6 @@ class TestChunkingTask:
         mock_session_local,
         mock_get_storage,
         mock_chunk_text,
-        mock_embed_task,
         mock_is_cancellable,
         document_id,
         customer_id,
@@ -386,7 +387,7 @@ class TestChunkingTask:
         asyncio.run(_run_chunking(document_id, customer_id, parent_task_id="parent-1"))
 
         fake.session.delete.assert_not_called()
-        mock_embed_task.delay.assert_not_called()
+        assert fake.outbox_entries == []
 
 
 class TestEmbeddingTask:
@@ -395,23 +396,22 @@ class TestEmbeddingTask:
         fake.mock_result.scalars.return_value.all.return_value = chunks
         # уже встроенные чанки: без этого session.scalar вернёт MagicMock
         fake.session.scalar = AsyncMock(return_value=0)
-        return fake.session
+        return fake
 
-    @patch("app.tasks.indexer.index_document")
     @patch("app.tasks.indexer.create_embedding_adapter")
     @patch("app.tasks.indexer.SessionLocal")
     def test_embed_success_embeds_chunks_and_triggers_index(
         self,
         mock_session_local,
         mock_create_adapter,
-        mock_index_task,
         document_id,
         customer_id,
     ):
         doc = make_doc(document_id, customer_id, DocumentStatus.CHUNKED)
         doc.chunk_count = 2
         chunks = [make_chunk("chunk1"), make_chunk("chunk2")]
-        session = self._build_session(doc, chunks)
+        fake = self._build_session(doc, chunks)
+        session = fake.session
         mock_session_local.return_value = session
 
         vectors = [[0.1] * 1536, [0.2] * 1536]
@@ -427,20 +427,22 @@ class TestEmbeddingTask:
         assert doc.progress == 75
         # EMBEDDING + batch + EMBEDDED
         assert session.commit.await_count == 3
-        mock_index_task.delay.assert_called_once_with(
-            document_id=document_id,
-            customer_id=customer_id,
-            parent_task_id="parent-1",
-        )
+        # Следующая стадия записана в outbox в той же транзакции, что и статус.
+        assert len(fake.outbox_entries) == 1
+        entry = fake.outbox_entries[0]
+        assert entry.task_name == STAGE_TASK_INDEX
+        assert entry.payload == {
+            "document_id": document_id,
+            "customer_id": customer_id,
+            "parent_task_id": "parent-1",
+        }
 
-    @patch("app.tasks.indexer.index_document")
     @patch("app.tasks.indexer.SessionLocal")
     @patch("app.tasks.indexer.create_embedding_adapter")
     def test_run_embedding_passes_background_request_budget(
         self,
         mock_create_adapter,
         mock_session_local,
-        mock_index_task,
         document_id,
         customer_id,
     ):
@@ -449,8 +451,8 @@ class TestEmbeddingTask:
 
         doc = make_doc(document_id, customer_id, DocumentStatus.CHUNKED)
         chunks = [make_chunk("chunk1")]
-        session = self._build_session(doc, chunks)
-        mock_session_local.return_value = session
+        fake = self._build_session(doc, chunks)
+        mock_session_local.return_value = fake.session
 
         mock_adapter = MagicMock()
         mock_adapter.embed = AsyncMock(return_value=[[0.1] * 1536])
@@ -489,61 +491,56 @@ class TestEmbeddingTask:
             assert res_one == [0.1, 0.2]
             assert mock_embed.call_args.kwargs.get("budget") is budget
 
-    @patch("app.tasks.indexer.index_document")
     @patch("app.tasks.indexer.SessionLocal")
     def test_embed_no_chunks_left_triggers_index_directly(
         self,
         mock_session_local,
-        mock_index_task,
         document_id,
         customer_id,
     ):
         doc = make_doc(document_id, customer_id, DocumentStatus.CHUNKED)
         doc.chunk_count = 0
-        session = self._build_session(doc, [])
-        mock_session_local.return_value = session
+        fake = self._build_session(doc, [])
+        mock_session_local.return_value = fake.session
 
         asyncio.run(_run_embedding(document_id, customer_id, parent_task_id="parent-1"))
 
         assert doc.progress == 75
         assert doc.embedded_chunk_count == 0
-        mock_index_task.delay.assert_called_once()
+        assert len(fake.outbox_entries) == 1
+        assert fake.outbox_entries[0].task_name == STAGE_TASK_INDEX
 
-    @patch("app.tasks.indexer.index_document")
     @patch("app.tasks.indexer.create_embedding_adapter")
     @patch("app.tasks.indexer.SessionLocal")
     def test_embed_skipped_when_document_not_in_expected_status(
         self,
         mock_session_local,
         mock_create_adapter,
-        mock_index_task,
         document_id,
         customer_id,
     ):
         doc = make_doc(document_id, customer_id, DocumentStatus.PARSED)
-        session = self._build_session(doc, [])
-        mock_session_local.return_value = session
+        fake = self._build_session(doc, [])
+        mock_session_local.return_value = fake.session
 
         asyncio.run(_run_embedding(document_id, customer_id, parent_task_id="parent-1"))
 
         mock_create_adapter.assert_not_called()
-        mock_index_task.delay.assert_not_called()
+        assert fake.outbox_entries == []
 
-    @patch("app.tasks.indexer.index_document")
     @patch("app.tasks.indexer.create_embedding_adapter")
     @patch("app.tasks.indexer.SessionLocal")
     def test_embed_failure_sets_failed_with_embedding_error(
         self,
         mock_session_local,
         mock_create_adapter,
-        mock_index_task,
         document_id,
         customer_id,
     ):
         doc = make_doc(document_id, customer_id, DocumentStatus.CHUNKED)
         chunks = [make_chunk("chunk1")]
-        session = self._build_session(doc, chunks)
-        mock_session_local.return_value = session
+        fake = self._build_session(doc, chunks)
+        mock_session_local.return_value = fake.session
 
         mock_adapter = MagicMock()
         mock_adapter.embed = AsyncMock(side_effect=RuntimeError("provider timeout"))
@@ -555,7 +552,7 @@ class TestEmbeddingTask:
             )
 
         assert doc.status == DocumentStatus.EMBEDDING
-        mock_index_task.delay.assert_not_called()
+        assert fake.outbox_entries == []
 
     @patch("app.tasks.indexer._is_document_cancellable", new_callable=AsyncMock)
     @patch("app.tasks.indexer.create_embedding_adapter")
@@ -570,8 +567,8 @@ class TestEmbeddingTask:
     ):
         doc = make_doc(document_id, customer_id, DocumentStatus.CHUNKED)
         chunks = [make_chunk("chunk1")]
-        session = self._build_session(doc, chunks)
-        mock_session_local.return_value = session
+        fake = self._build_session(doc, chunks)
+        mock_session_local.return_value = fake.session
         mock_is_cancellable.return_value = True
 
         mock_adapter = MagicMock()
@@ -583,22 +580,20 @@ class TestEmbeddingTask:
         mock_adapter.embed.assert_not_awaited()
         assert all(c.embedding is None for c in chunks)
 
-    @patch("app.tasks.indexer.index_document")
     @patch("app.tasks.indexer.create_embedding_adapter")
     @patch("app.tasks.indexer.SessionLocal")
     def test_embed_batches_commits_incrementally(
         self,
         mock_session_local,
         mock_create_adapter,
-        mock_index_task,
         document_id,
         customer_id,
     ):
         doc = make_doc(document_id, customer_id, DocumentStatus.CHUNKED)
         doc.chunk_count = 50
         chunks = [make_chunk(f"chunk{i}") for i in range(50)]
-        session = self._build_session(doc, chunks)
-        mock_session_local.return_value = session
+        fake = self._build_session(doc, chunks)
+        mock_session_local.return_value = fake.session
 
         call_texts = []
 
@@ -623,12 +618,9 @@ class TestEmbeddingTask:
         assert doc.embedded_chunk_count == 50
         assert doc.progress == 75
         # EMBEDDING + 3 батча + EMBEDDED
-        assert session.commit.await_count == 5
-        mock_index_task.delay.assert_called_once_with(
-            document_id=document_id,
-            customer_id=customer_id,
-            parent_task_id="parent-1",
-        )
+        assert fake.session.commit.await_count == 5
+        assert len(fake.outbox_entries) == 1
+        assert fake.outbox_entries[0].task_name == STAGE_TASK_INDEX
 
 
 class TestIndexingTask:
@@ -701,6 +693,126 @@ class TestIndexingTask:
 
         assert doc.status != DocumentStatus.READY
         fake.session.commit.assert_not_called()
+
+
+class TestStageOutboxHandoff:
+    """Переход между стадиями обязан быть crash-safe.
+
+    Статус документа и запись outbox фиксируются одной транзакцией, а публикация
+    выполняется уже после commit'а. Если publish не прошёл, запись outbox
+    переживает и её доставляет dispatcher — следующая стадия не теряется.
+    """
+
+    @patch("app.tasks.indexer.dispatch_entries", new_callable=AsyncMock)
+    @patch("app.tasks.indexer.enqueue_stage", new_callable=AsyncMock)
+    @patch("app.tasks.indexer.get_extractor")
+    @patch("app.tasks.indexer.get_storage_client")
+    @patch("app.tasks.indexer.SessionLocal")
+    def test_parse_commits_new_status_together_with_outbox_entry(
+        self,
+        mock_session_local,
+        mock_get_storage,
+        mock_get_extractor,
+        mock_enqueue,
+        mock_dispatch,
+        document_id,
+        customer_id,
+    ):
+        events: list = []
+        doc = make_doc(document_id, customer_id, DocumentStatus.UPLOADED)
+        fake = FakeSession(doc)
+        fake.session.commit = AsyncMock(side_effect=lambda: events.append("commit"))
+        mock_session_local.return_value = fake.session
+
+        entry_id = uuid4()
+
+        async def _enqueue(*_args, **kwargs):
+            events.append(("enqueue", kwargs["task_name"], doc.status))
+            return entry_id
+
+        async def _dispatch(_session, entry_ids):
+            events.append(("dispatch", list(entry_ids), doc.status))
+
+        mock_enqueue.side_effect = _enqueue
+        mock_dispatch.side_effect = _dispatch
+
+        mock_storage = MagicMock()
+        mock_storage.get_bytes.return_value = b"raw"
+        mock_get_storage.return_value = mock_storage
+        mock_extractor = MagicMock()
+        mock_extractor.extract.return_value = "text"
+        mock_get_extractor.return_value = mock_extractor
+
+        asyncio.run(_run_parsing(document_id, customer_id, task_id="task-123"))
+
+        # PARSING -> commit, затем новый статус пишется в outbox ДО commit'а
+        # (одна транзакция), и только потом выполняется публикация.
+        assert events[0] == "commit"
+        assert events[1] == ("enqueue", STAGE_TASK_CHUNK, DocumentStatus.PARSED)
+        assert events[2] == "commit"
+        assert events[3] == ("dispatch", [entry_id], DocumentStatus.PARSED)
+
+    @patch("app.tasks.outbox.celery_app")
+    @patch("app.tasks.indexer.enqueue_stage", new_callable=AsyncMock)
+    @patch("app.tasks.indexer.get_extractor")
+    @patch("app.tasks.indexer.get_storage_client")
+    @patch("app.tasks.indexer.SessionLocal")
+    def test_parse_succeeds_and_keeps_outbox_entry_when_broker_unavailable(
+        self,
+        mock_session_local,
+        mock_get_storage,
+        mock_get_extractor,
+        mock_enqueue,
+        mock_celery,
+        document_id,
+        customer_id,
+    ):
+        """Падение брокера не роняет стадию и не теряет следующую задачу.
+
+        Раньше стадия падала после commit'а, а её ретрай видел уже завершённый
+        статус и просто завершался — документ навсегда оставался в 'parsed'.
+        """
+        mock_celery.send_task.side_effect = ConnectionError("broker down")
+
+        doc = make_doc(document_id, customer_id, DocumentStatus.UPLOADED)
+        fake = FakeSession(doc)
+        mock_session_local.return_value = fake.session
+
+        entry = MagicMock(spec=PipelineOutbox)
+        entry.id = uuid4()
+        entry.customer_id = UUID(customer_id)
+        entry.document_id = UUID(document_id)
+        entry.task_name = STAGE_TASK_CHUNK
+        entry.payload = {
+            "document_id": document_id,
+            "customer_id": customer_id,
+            "parent_task_id": "task-123",
+        }
+        entry.attempts = 0
+        entry.last_error = None
+        fake.mock_result.scalars.return_value.all.return_value = [entry]
+
+        mock_enqueue.return_value = entry.id
+
+        mock_storage = MagicMock()
+        mock_storage.get_bytes.return_value = b"raw"
+        mock_get_storage.return_value = mock_storage
+        mock_extractor = MagicMock()
+        mock_extractor.extract.return_value = "text"
+        mock_get_extractor.return_value = mock_extractor
+
+        asyncio.run(_run_parsing(document_id, customer_id, task_id="task-123"))
+
+        # Стадия завершена, публикация attempted, но запись outbox сохранена.
+        assert doc.status == DocumentStatus.PARSED
+        mock_celery.send_task.assert_called_once_with(
+            STAGE_TASK_CHUNK, kwargs=entry.payload
+        )
+        assert entry.attempts == 1
+        assert "broker down" in entry.last_error
+        fake.session.delete.assert_not_called()
+        # PARSING + PARSED (+ commit неуспешной попытки публикации)
+        assert fake.session.commit.await_count == 3
 
 
 class TestCeleryTaskWrappers:
@@ -974,7 +1086,6 @@ class TestChildTaskRowConsistency:
     """
 
     @patch("app.tasks.indexer.TaskTracker")
-    @patch("app.tasks.indexer.embed_document")
     @patch("app.tasks.indexer.chunk_text")
     @patch("app.tasks.indexer.get_storage_client")
     @patch("app.tasks.indexer.SessionLocal")
@@ -983,7 +1094,6 @@ class TestChildTaskRowConsistency:
         mock_session_local,
         mock_get_storage,
         mock_chunk_text,
-        mock_embed_task,
         mock_tracker_cls,
         document_id,
         customer_id,
