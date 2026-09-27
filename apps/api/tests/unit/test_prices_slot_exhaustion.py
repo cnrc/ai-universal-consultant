@@ -2,7 +2,7 @@
 
 Покрывают, что при исчерпании повторных попыток получить tenant-слот
 BackgroundTask переводится в failed (код tenant_slot_unavailable) вместо
-зависания в pending. Без Postgres/Redis — мокаются AsyncSessionLocal,
+зависания в pending. Без Postgres/Redis — мокаются SessionLocal,
 TaskTracker и tenant_slot.
 """
 
@@ -26,7 +26,7 @@ async def test_helper_marks_background_task_failed():
     session.__aenter__ = AsyncMock(return_value=session)
     session.__aexit__ = AsyncMock(return_value=False)
 
-    with patch("app.tasks.prices.AsyncSessionLocal", return_value=session), patch(
+    with patch("app.tasks.prices.SessionLocal", return_value=session), patch(
         "app.tasks.prices.TaskTracker"
     ) as tracker_cls:
         tracker = MagicMock()
