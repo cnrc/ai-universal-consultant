@@ -42,10 +42,10 @@ curl http://localhost:${BACKEND_PORT}/health
 docker-compose exec redis redis-cli -a ${REDIS_PASSWORD} ping
 ```
 
-## Проверка MinIO
+## Проверка хранилища
 
 ```bash
-curl http://localhost:${MINIO_API_PORT}/minio/health/live
+curl --fail http://localhost:9000/health
 ```
 
 ## Проверка Celery workers
@@ -85,7 +85,7 @@ docker-compose exec celery-worker-light celery -A app.tasks.celery_app inspect p
 | Статические ресурсы `/widget` | извлечь `src`/`href` с `/_next/` из HTML и запросить каждый |
 | Авторизация admin через Nginx | `curl -X POST http://localhost:${NGINX_PORT}/api/v1/auth/login -d 'username=...&password=...'` |
 | Загрузка/скачивание файлов через Nginx | `curl -F file=@test.pdf .../api/v1/knowledge/documents` и `GET .../{id}/download` |
-| Нет внутренних адресов в ответах | `grep -E 'minio:9000|backend:8000' <ответы>` — пусто |
+| Нет внутренних адресов в ответах | `grep -E 'rustfs:9000|backend:8000' <ответы>` — пусто |
 
 > `NGINX_PORT` берётся из `.env` (по умолчанию 10000).
 > Для login нужен пользователь: при чистом окружении создайте админа

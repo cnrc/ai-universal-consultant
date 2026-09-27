@@ -159,7 +159,7 @@
 | `id` | UUID | Да | ID документа | - |
 | `customer_id` | UUID | Да | Привязка к заказчику | FK `customer_account.id` |
 | `file_name` | VARCHAR(255) | Да | Имя исходного файла | - |
-| `file_path` | TEXT | Да | Путь в MinIO | - |
+| `file_path` | TEXT | Да | Путь в S3-хранилище | - |
 | `source_url` | TEXT | Нет | URL источника (для web-документов) | - |
 | `status` | VARCHAR(50) | Да | Статус индексации (pending, processing, ready, error) | - |
 | `created_at` | TIMESTAMPTZ | Да | Дата добавления | - |

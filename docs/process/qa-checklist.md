@@ -68,8 +68,8 @@
 | 4 | Обновление страниц `/widget` и `/settings/widget` без 404 | повторный `curl -sf .../widget` и `.../settings/widget` | ✅ | 2026-08-07 / 0.1.0 |
 | 5 | JS/CSS/изображения из `/widget` загружаются | запрос `/_next/...` ресурсов из HTML | ✅ | 2026-08-07 / 0.1.0 |
 | 6 | Авторизация admin через Nginx | `POST /api/v1/auth/login` → `access_token` | ✅ | 2026-08-07 / 0.1.0 |
-| 7 | Загрузка и скачивание файлов без прямого доступа к MinIO | `POST /knowledge/documents` → 201; `GET /{id}/download` → 200 | ✅ | 2026-08-07 / 0.1.0 |
-| 8 | Нет `minio:9000` и `backend:8000` в ответах API и frontend | `grep` ответов | ✅ | 2026-08-07 / 0.1.0 |
+| 7 | Загрузка и скачивание файлов без прямого доступа к S3-хранилищу | `POST /knowledge/documents` → 201; `GET /{id}/download` → 200 | ✅ | 2026-08-07 / 0.1.0 |
+| 8 | Нет `rustfs:9000` и `backend:8000` в ответах API и frontend | `grep` ответов | ✅ | 2026-08-07 / 0.1.0 |
 
 Прогон: `./scripts/smoke-infra.sh` (и `act -j infra-smoke`) — 33 ✓ / 0 ✗,
 0-й exit code подтверждает все критерии.

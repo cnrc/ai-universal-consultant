@@ -1,6 +1,6 @@
-# Структура object storage (MinIO / S3)
+# Структура object storage (RustFS / S3)
 
-API хранит файлы тенантов в S3-совместимом хранилище (MinIO), все операции загрузки и чтения проходят через `app/integrations/storage/`.
+API хранит файлы тенантов в S3-совместимом хранилище (RustFS), все операции загрузки и чтения проходят через `app/integrations/storage/`.
 Реализация: **boto3** и протокол `StorageClient`, смена провайдера выполняется только через конфигурацию.
 
 ## Схема bucket (MVP)
@@ -52,7 +52,7 @@ customers/{customer_id}/exports/{file_name}
 | `knowledge` | `.pdf`, `.docx`, `.txt`, `.xlsx` | Исходники документов базы знаний для RAG-индексации |
 | `exports` | `.csv`, `.json`, `.xlsx` | Сгенерированные отчёты и выгрузки данных |
 
-Бинарное содержимое в MinIO, метаданные и статус обработки в PostgreSQL.
+Бинарное содержимое в S3-хранилище, метаданные и статус обработки в PostgreSQL.
 
 ## Конфигурация
 
@@ -61,27 +61,30 @@ customers/{customer_id}/exports/{file_name}
 | Переменная | Описание | Значение для разработки |
 |------------|----------|------------------|
 | `STORAGE_ENDPOINT` | URL S3 API | `http://localhost:9000` |
-| `STORAGE_ACCESS_KEY` | Access key | `minioadmin` |
-| `STORAGE_SECRET_KEY` | Secret key | `minioadmin` |
+| `STORAGE_ACCESS_KEY` | Access key | `rustfsadmin` |
+| `STORAGE_SECRET_KEY` | Secret key | `rustfsadmin` |
 | `STORAGE_BUCKET` | Имя bucket | `ai-platform` |
 | `STORAGE_REGION` | Регион для boto3 | `us-east-1` |
 | `STORAGE_USE_SSL` | Использовать HTTPS | `false` |
-| `STORAGE_FORCE_PATH_STYLE` | Path-style addressing (MinIO) | `true` |
+| `STORAGE_FORCE_PATH_STYLE` | Path-style addressing | `true` |
+
+В `.env` значения `STORAGE_ACCESS_KEY` и `STORAGE_SECRET_KEY` берутся из переменных сервиса
+`RUSTFS_ACCESS_KEY` и `RUSTFS_SECRET_KEY`, поэтому менять их нужно согласованно.
 
 Загрузка настроек: `from app.core.config import settings`.
 
 ## Локальная разработка
 
-### Запуск MinIO
+### Запуск хранилища
 
 Из корня репозитория:
 
 ```bash
-docker compose up -d minio
+docker compose up -d rustfs
 ```
 
 - API: `http://localhost:9000`
-- Консоль: `http://localhost:9001` (логин: `minioadmin`, пароль: `minioadmin`)
+- Консоль: `http://localhost:9001` (логин и пароль — `RUSTFS_ACCESS_KEY` / `RUSTFS_SECRET_KEY` из `.env`)
 
 ### Запуск тестов
 
@@ -89,11 +92,11 @@ docker compose up -d minio
 cd apps/api
 pip install -r requirements.txt
 
-# Юнит-тесты (MinIO не нужен)
+# Юнит-тесты (хранилище не нужно)
 pytest tests/integrations/storage/test_paths.py -v
 
 # Интеграционные: загрузка + чтение
 pytest -m integration tests/integrations/storage/test_storage_integration.py -v
 ```
 
-Интеграционные тесты автоматически пропускаются, если MinIO недоступен.
+Интеграционные тесты автоматически пропускаются, если хранилище недоступно.
