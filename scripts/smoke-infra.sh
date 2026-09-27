@@ -9,11 +9,11 @@
 #   4. Обновление страниц /widget и /settings/widget без 404
 #   5. Статические ресурсы (/widget/_next/...) загружаются
 #   6. Авторизация admin через Nginx (login + токен)
-#   7. Загрузка и скачивание файлов без прямого доступа к MinIO
-#   8. В ответах API и frontend нет внутренних адресов (minio:9000, backend:8000)
+#   7. Загрузка и скачивание файлов без прямого доступа к S3-хранилищу
+#   8. В ответах API и frontend нет внутренних адресов (rustfs:9000, backend:8000)
 #
 # Требования: docker compose v2, curl. Стек должен быть поднят
-# (скрипт сам выполнит `docker compose up -d postgresql redis backend admin widget minio nginx`).
+# (скрипт сам выполнит `docker compose up -d postgresql redis backend admin widget rustfs nginx`).
 # celery-worker в smoke не участвует (критерии его не используют) и исключён,
 # чтобы не создавать лишнюю нагрузку на CI-раннер.
 #
@@ -177,7 +177,7 @@ echo "[1] Конфигурация compose и nginx"
 check "docker compose config валиден" dc config --quiet
 
 echo "  → Запуск стека (docker compose up -d)..."
-if ! dc up -d postgresql redis backend admin widget minio nginx >/dev/null 2>&1; then
+if ! dc up -d postgresql redis backend admin widget rustfs nginx >/dev/null 2>&1; then
     fail "docker compose up -d"
 else
     ok "docker compose up -d"
@@ -334,16 +334,16 @@ else
     fail "POST /api/v1/auth/login через Nginx (нет токена)"
 fi
 
-# --- 7. Загрузка и скачивание файлов (без прямого доступа к MinIO) ----------
+# --- 7. Загрузка и скачивание файлов (без прямого доступа к S3-хранилищу) ----
 
 echo ""
 echo "[7] Загрузка и скачивание файлов через Nginx"
 
 if wait_for 120 \
-    sh -c 'docker compose ps | grep "minio" | grep -q "(healthy)"'; then
-    ok "контейнер minio в статусе healthy"
+    sh -c 'docker compose ps | grep "rustfs" | grep -q "(healthy)"'; then
+    ok "контейнер rustfs в статусе healthy"
 else
-    fail "контейнер minio не healthy"
+    fail "контейнер rustfs не healthy"
 fi
 
 UPLOAD_FILE="${WORKDIR}/smoke-test-$(date +%s).pdf"
@@ -398,7 +398,7 @@ fi
 # --- 8. Анти-утечка внутренних адресов ---------------------------------------
 
 echo ""
-echo "[8] В ответах нет внутренних адресов (minio:9000, backend:8000)"
+echo "[8] В ответах нет внутренних адресов (rustfs:9000, backend:8000)"
 
 RESPONSES="${WORKDIR}/responses.txt"
 : > "$RESPONSES"
@@ -410,11 +410,11 @@ printf '%s\n' "$LOGIN_JSON" >> "$RESPONSES"
 printf '%s\n' "$UPLOAD_JSON" >> "$RESPONSES"
 printf '%s\n' "$DOWNLOAD_HEADERS" >> "$RESPONSES"
 
-if grep -qiE 'minio:[0-9]+|backend:[0-9]+' "$RESPONSES"; then
+if grep -qiE 'rustfs:[0-9]+|backend:[0-9]+' "$RESPONSES"; then
     fail "обнаружены внутренние host:port в ответах:"
-    grep -oiE 'minio:[0-9]+|backend:[0-9]+' "$RESPONSES" | sort -u | sed 's/^/      /'
+    grep -oiE 'rustfs:[0-9]+|backend:[0-9]+' "$RESPONSES" | sort -u | sed 's/^/      /'
 else
-    ok "нет minio:* / backend:* в ответах API и frontend"
+    ok "нет rustfs:* / backend:* в ответах API и frontend"
 fi
 
 if grep -qE ':9000|:8000' "$RESPONSES"; then

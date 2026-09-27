@@ -183,7 +183,7 @@ jobs:
         run: cp .env.example .env
 
       - name: Build and start full stack
-        run: docker compose up -d --build postgresql redis backend admin widget minio nginx
+        run: docker compose up -d --build postgresql redis backend admin widget rustfs nginx
 
       - name: Run infra smoke test
         run: |
@@ -193,12 +193,12 @@ jobs:
             docker compose ps -a
             echo "::endgroup::"
             echo "::group::container states (exit/oom/restarts)"
-            for svc in nginx backend admin widget minio postgresql redis; do
+            for svc in nginx backend admin widget rustfs postgresql redis; do
               echo "--- ${svc} ---"
               docker inspect -f 'status={{.State.Status}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}} restarts={{.RestartCount}}' "$svc" || true
             done
             echo "::endgroup::"
-            for svc in nginx backend admin widget minio postgresql redis; do
+            for svc in nginx backend admin widget rustfs postgresql redis; do
               case "$svc" in
                 widget|admin)
                   echo "::group::docker compose logs ${svc}"
