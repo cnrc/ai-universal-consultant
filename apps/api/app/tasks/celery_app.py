@@ -1,13 +1,35 @@
 import asyncio
+import logging
 
 from celery import Celery
 from celery.signals import worker_process_init, worker_process_shutdown
+from sqlalchemy.pool import NullPool
 
 from app.core.config import settings
+
+logger = logging.getLogger(__name__)
 
 app = Celery("app_worker")
 
 app.config_from_object(settings.celery_config)
+
+
+@worker_process_init.connect
+def _check_db_pool(**kwargs):
+    """Предупредить, если в воркере оставлен пул соединений.
+
+    Каждая задача выполняется в своём event loop, который закрывается по
+    завершении, поэтому соединение из пула нельзя переиспользовать в следующей
+    задаче — asyncpg привязывает его к исходному loop.
+    """
+    from app.db.engine import engine
+
+    if not isinstance(engine.pool, NullPool):
+        logger.warning(
+            "DB_USE_POOL не выключен в Celery-воркере: соединения переживают "
+            "event loop и задачи будут падать с 'attached to a different loop'. "
+            "Установите DB_USE_POOL=false для celery-сервисов."
+        )
 
 
 @worker_process_init.connect

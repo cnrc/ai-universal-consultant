@@ -7,18 +7,14 @@ import logging
 from uuid import UUID
 
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from app.core.config import settings
 from app.core.enums import TaskErrorCode, TaskStage, TaskType
+from app.db.session import SessionLocal
 from app.models.orders import NotificationLog
 from app.tasks.celery_app import app as celery_app
 from app.tasks.tracker import TaskTracker
 
 logger = logging.getLogger(__name__)
-
-engine = create_async_engine(settings.DATABASE_URL, echo=False)
-AsyncSessionLocal = async_sessionmaker(engine, expire_on_commit=False)
 
 
 @celery_app.task(name="send_escalation_notification", bind=True, max_retries=3)
@@ -30,7 +26,7 @@ def send_escalation_notification(self, escalation_id: str, customer_id: str) -> 
     """
 
     async def _process() -> dict:
-        async with AsyncSessionLocal() as session:
+        async with SessionLocal() as session:
             tracker = TaskTracker(
                 session,
                 self.request.id,
@@ -109,7 +105,7 @@ def send_escalation_notification(self, escalation_id: str, customer_id: str) -> 
 async def _mark_notification_terminal_failure(
     task_id: str, customer_id: str, resource_id: str, task_type: TaskType
 ) -> None:
-    async with AsyncSessionLocal() as session:
+    async with SessionLocal() as session:
         tracker = TaskTracker(
             session,
             task_id,
@@ -133,7 +129,7 @@ def send_order_notification(self, order_id: str, customer_id: str) -> dict:
     """
 
     async def _process() -> dict:
-        async with AsyncSessionLocal() as session:
+        async with SessionLocal() as session:
             tracker = TaskTracker(
                 session,
                 self.request.id,

@@ -15,10 +15,11 @@ from uuid import UUID
 import openpyxl  # type: ignore[import-untyped]
 import requests  # type: ignore[import-untyped]
 from celery import Task
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.enums import TaskErrorCode, TaskStage, TaskType
+from app.db.session import SessionLocal
 from app.repositories.pricing import (
     ProductRepository,
     ServiceRepository,
@@ -31,16 +32,12 @@ from app.tasks.tracker import TaskTracker
 logger = logging.getLogger(__name__)
 
 
-engine = create_async_engine(settings.DATABASE_URL, echo=False)
-AsyncSessionLocal = async_sessionmaker(engine, expire_on_commit=False)
-
-
 class DatabaseTask(Task):
     _db: Optional[AsyncSession] = None
 
     async def get_db(self) -> AsyncSession:
         if self._db is None:
-            self._db = AsyncSessionLocal()
+            self._db = SessionLocal()
         return self._db
 
     async def close_db(self):
@@ -240,7 +237,7 @@ async def _mark_price_import_terminal_failure(
     resource_id: str,
 ) -> None:
     cust_uuid = UUID(customer_id)
-    async with AsyncSessionLocal() as session:
+    async with SessionLocal() as session:
         tracker = TaskTracker(
             session=session,
             task_id=task_id,

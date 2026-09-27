@@ -108,6 +108,15 @@ class Settings(BaseSettings):
         description="URL тестовой БД для интеграционных тестов",
     )
 
+    DB_USE_POOL: bool = Field(
+        default=True,
+        description=(
+            "Пул соединений AsyncEngine. В Celery-воркерах должен быть выключен "
+            "(false): каждая задача выполняется в собственном event loop, который "
+            "закрывается по завершении, а соединение asyncpg привязано к своему loop."
+        ),
+    )
+
     # Redis
 
     REDIS_URL: str = Field(
