@@ -62,7 +62,7 @@ def upgrade() -> None:
         sa.Column("parsed_artifact_path", sa.Text(), nullable=True),
     )
 
-    # --- 2. Сначала меняем server_default, чтобы новые INSERT-ы были валидны ---
+    # --- 2. Меняем server_default, чтобы новые INSERT-ы были валидны ---
     op.alter_column(
         "knowledge_document",
         "status",
@@ -71,7 +71,12 @@ def upgrade() -> None:
         existing_nullable=False,
     )
 
-    # --- 3. Маппинг старых статусов на новые ---
+    # --- 3. Снять старый CHECK constraint ДО UPDATE ---
+    op.drop_constraint(
+        "ck_knowledge_document_status", "knowledge_document", type_="check"
+    )
+
+    # --- 4. Маппинг старых статусов на новые (теперь constraint не мешает) ---
     op.execute(
         "UPDATE knowledge_document SET status = 'uploaded' WHERE status = 'pending'"
     )
@@ -83,10 +88,7 @@ def upgrade() -> None:
     )
     # 'failed' остаётся как есть
 
-    # --- 4. Замена CHECK constraint ---
-    op.drop_constraint(
-        "ck_knowledge_document_status", "knowledge_document", type_="check"
-    )
+    # --- 5. Создать новые CHECK constraints ---
     op.create_check_constraint(
         "ck_knowledge_document_status",
         "knowledge_document",
