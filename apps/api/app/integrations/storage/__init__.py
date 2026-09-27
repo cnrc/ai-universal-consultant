@@ -1,4 +1,4 @@
-"""Интеграция с object storage (S3-совместимое / MinIO)."""
+"""Интеграция с object storage (S3-совместимое хранилище)."""
 
 from app.integrations.storage.exceptions import (
     InvalidObjectKeyError,

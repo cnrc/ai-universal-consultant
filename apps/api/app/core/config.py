@@ -287,20 +287,20 @@ class Settings(BaseSettings):
         default="HS256", description="Алгоритм шифрования JWT токенов"
     )
 
-    # Объектное хранилище (MinIO / S3-совместимое)
+    # Объектное хранилище (S3-совместимое)
 
     STORAGE_ENDPOINT: str = Field(
         default="http://localhost:9000",
-        description="URL S3-совместимого API (MinIO)",
+        description="URL S3-совместимого API хранилища",
     )
 
     STORAGE_ACCESS_KEY: str = Field(
-        default="minioadmin",
+        default="rustfsadmin",
         description="Access key для object storage",
     )
 
     STORAGE_SECRET_KEY: str = Field(
-        default="minioadmin",
+        default="rustfsadmin",
         description="Secret key для object storage",
     )
 
@@ -321,7 +321,7 @@ class Settings(BaseSettings):
 
     STORAGE_FORCE_PATH_STYLE: bool = Field(
         default=True,
-        description="Path-style addressing (обязательно для MinIO)",
+        description="Path-style addressing (обязательно для S3-совместимых хранилищ)",
     )
 
     KNOWLEDGE_MAX_FILE_SIZE: int = Field(

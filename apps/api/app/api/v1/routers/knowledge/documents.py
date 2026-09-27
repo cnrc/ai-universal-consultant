@@ -138,7 +138,7 @@ async def get_document(
 @router.delete(
     "/{id}",
     summary="Удалить документ базы знаний",
-    description="Удаляет файл из MinIO и запись из БД.",
+    description="Удаляет файл из S3-хранилища и запись из БД.",
     status_code=status.HTTP_204_NO_CONTENT,
 )
 async def delete_document(

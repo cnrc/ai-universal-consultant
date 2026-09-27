@@ -1,4 +1,4 @@
-"""S3-совместимый клиент на boto3 (MinIO, AWS S3)."""
+"""S3-совместимый клиент на boto3."""
 
 from __future__ import annotations
 
@@ -135,7 +135,7 @@ class Boto3S3StorageClient:
             return True
         except ClientError as exc:
             error_code = exc.response.get("Error", {}).get("Code", "")
-            # Bucket может отсутствовать — MinIO доступен, создадим в ensure_bucket
+            # Bucket может отсутствовать — хранилище доступно, создадим в ensure_bucket
             if error_code in ("404", "NoSuchBucket", "NotFound"):
                 return True
             return False
