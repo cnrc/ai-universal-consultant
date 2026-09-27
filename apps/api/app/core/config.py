@@ -186,6 +186,7 @@ class Settings(BaseSettings):
             "app.tasks.retry",
             "app.tasks.cleanup",
             "app.tasks.reconcile",
+            "app.tasks.outbox",
         ],
         description="Список модулей с задачами Celery для автоимпорта",
     )
@@ -614,6 +615,10 @@ class Settings(BaseSettings):
                     "task": "tasks.reconcile_stale_background_tasks",
                     "schedule": 300,
                 },
+                "dispatch_pipeline_outbox": {
+                    "task": "tasks.dispatch_pipeline_outbox",
+                    "schedule": 10,
+                },
             },
             "task_routes": {
                 "tasks.parse_document": {"queue": "documents"},
@@ -625,6 +630,7 @@ class Settings(BaseSettings):
                 "send_order_notification": {"queue": "notifications"},
                 "tasks.health_check": {"queue": "default"},
                 "tasks.cleanup_telegram_processed_updates": {"queue": "default"},
+                "tasks.dispatch_pipeline_outbox": {"queue": "default"},
             },
         }
 

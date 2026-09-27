@@ -13,13 +13,15 @@ from app.integrations.storage.exceptions import ObjectNotFoundError, StorageErro
 from app.integrations.storage.paths import StorageCategory, build_object_key
 from app.models.phase2 import KnowledgeDocument
 from app.models.tasks import BackgroundTask
-from app.tasks.indexer import (
-    chunk_document,
-    embed_document,
-    index_document,
-    parse_document,
+from app.tasks.outbox import (
+    STAGE_TASK_CHUNK,
+    STAGE_TASK_EMBED,
+    STAGE_TASK_INDEX,
+    STAGE_TASK_PARSE,
+    clear_pending_outbox,
+    dispatch_entries,
+    enqueue_stage,
 )
-from app.tasks.tracker import record_task_enqueued
 
 logger = logging.getLogger(__name__)
 
@@ -39,12 +41,14 @@ _CODE_TO_STATUS = {
     DocumentErrorCode.INDEX_ERROR: DocumentStatus.EMBEDDED,
 }
 
+# Статус документа -> имя Celery-задачи следующей стадии. Имена, а не объекты
+# задач: запись создаётся в outbox, а публикует её dispatcher (app/tasks/outbox.py).
 _PIPELINE_STAGE_TASK = {
-    DocumentStatus.UPLOADED: parse_document,
-    DocumentStatus.PARSED: chunk_document,
-    DocumentStatus.CHUNKED: embed_document,
-    DocumentStatus.EMBEDDING: index_document,
-    DocumentStatus.EMBEDDED: index_document,
+    DocumentStatus.UPLOADED: STAGE_TASK_PARSE,
+    DocumentStatus.PARSED: STAGE_TASK_CHUNK,
+    DocumentStatus.CHUNKED: STAGE_TASK_EMBED,
+    DocumentStatus.EMBEDDING: STAGE_TASK_EMBED,
+    DocumentStatus.EMBEDDED: STAGE_TASK_INDEX,
 }
 
 
@@ -151,6 +155,7 @@ class KnowledgeService:
         self.db.add(doc)
 
         try:
+            outbox_entry_id = await self._enqueue_pipeline_stage(doc)
             await self.db.commit()
             await self.db.refresh(doc)
         except Exception as db_exc:
@@ -173,29 +178,24 @@ class KnowledgeService:
                 detail="Internal error registering document.",
             )
 
-        try:
-            await self._trigger_pipeline(doc)
-        except Exception:
-            logger.exception(
-                "Failed to enqueue document pipeline. "
-                "Document %s saved with status 'uploaded', "
-                "pipeline not started.",
-                doc.id,
-            )
+        # Публикуем сразу; если брокер недоступен, запись outbox дождётся
+        # ближайшего тика beat и документ не зависнет в статусе uploaded.
+        await dispatch_entries(self.db, [outbox_entry_id])
 
         return doc
 
-    async def _trigger_pipeline(self, doc: KnowledgeDocument) -> None:
+    async def _enqueue_pipeline_stage(self, doc: KnowledgeDocument) -> UUID:
+        """Записать в outbox следующую стадию пайплайна (без commit).
 
-        task = _PIPELINE_STAGE_TASK[DocumentStatus(doc.status)].delay(
-            document_id=str(doc.id),
-            customer_id=str(doc.customer_id),
-        )
-        await record_task_enqueued(
-            task_id=task.id,
-            type=TaskType.DOCUMENT_INDEXING,
+        Вызывающий обязан закоммитить это в одной транзакции со сменой статуса
+        документа — только так гарантируется доставка следующей задачи.
+        """
+        return await enqueue_stage(
+            self.db,
+            document_id=doc.id,
             customer_id=doc.customer_id,
-            resource_id=str(doc.id),
+            task_name=_PIPELINE_STAGE_TASK[DocumentStatus(doc.status)],
+            payload={"document_id": str(doc.id), "customer_id": str(doc.customer_id)},
         )
 
     async def get_documents(self, customer_id: UUID) -> Sequence[KnowledgeDocument]:
@@ -309,6 +309,11 @@ class KnowledgeService:
         doc.error_message = None
 
         try:
+            # Неотправленная запись (например, документ признан failed
+            # reconcile'ом до того, как dispatcher его опубликовал) больше не
+            # актуальна — пайплайн перезапускается с предыдущей стадии.
+            await clear_pending_outbox(self.db, document_id=doc.id)
+            outbox_entry_id = await self._enqueue_pipeline_stage(doc)
             await self.db.commit()
             await self.db.refresh(doc)
         except Exception as db_exc:
@@ -323,14 +328,8 @@ class KnowledgeService:
                 detail="Internal error resetting document for retry.",
             )
 
-        try:
-            await self._trigger_pipeline(doc)
-        except Exception:
-            logger.exception(
-                "Failed to enqueue document pipeline on retry. "
-                "Document %s reset to 'uploaded', pipeline not started.",
-                doc.id,
-            )
+        # Публикуем сразу; при недоступном брокере запись дождётся beat-тика.
+        await dispatch_entries(self.db, [outbox_entry_id])
 
         return doc
 

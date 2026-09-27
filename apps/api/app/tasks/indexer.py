@@ -24,8 +24,15 @@ from app.models.phase2 import KnowledgeDocument, KnowledgeChunk
 from app.tasks.chunker import chunk_text
 from app.tasks.embeddings import create_embedding_adapter
 from app.tasks.extractor import get_extractor, get_parser_version
+from app.tasks.outbox import (
+    STAGE_TASK_CHUNK,
+    STAGE_TASK_EMBED,
+    STAGE_TASK_INDEX,
+    dispatch_entries,
+    enqueue_stage,
+)
 from app.tasks.tenant_limit import TenantSlotUnavailableError, tenant_slot
-from app.tasks.tracker import TaskTracker, record_task_enqueued
+from app.tasks.tracker import TaskTracker
 
 logger = logging.getLogger(__name__)
 
@@ -147,9 +154,9 @@ async def _complete_child_task_row(
 ) -> None:
     """Финализировать собственную child-строку BackgroundTask после успешного stage.
 
-    Child-строка (создана parent'ом через record_task_enqueued со статусом
-    pending) соответствует собственному Celery id stage-задачи. Без явной
-    финализации она навсегда оставалась бы pending, ломая мониторинг и
+    Child-строка (создана dispatcher'ом outbox через record_task_enqueued со
+    статусом pending) соответствует собственному Celery id stage-задачи. Без
+    явной финализации она навсегда оставалась бы pending, ломая мониторинг и
     делая cancellation непредсказуемым. Уже терминальные строки
     (failed/cancelled) не перезаписываются.
     """
@@ -275,19 +282,24 @@ async def _run_parsing(document_id: str, customer_id: str, task_id: str) -> None
             doc.status = DocumentStatus.PARSED
             doc.progress = 25
             await tracker.progress(percent=25, stage=TaskStage.PARSE)
+
+            # Статус и обязательство запустить следующую стадию фиксируются
+            # одной транзакцией: окно «commit прошёл, publish упал» не существует.
+            entry_id = await enqueue_stage(
+                session,
+                document_id=doc_uuid,
+                customer_id=cust_uuid,
+                task_name=STAGE_TASK_CHUNK,
+                payload={
+                    "document_id": document_id,
+                    "customer_id": customer_id,
+                    "parent_task_id": task_id,
+                },
+            )
             await session.commit()
 
-            child = chunk_document.delay(
-                document_id=document_id,
-                customer_id=customer_id,
-                parent_task_id=task_id,
-            )
-            await record_task_enqueued(
-                task_id=child.id,
-                type=TaskType.DOCUMENT_INDEXING,
-                customer_id=cust_uuid,
-                resource_id=document_id,
-            )
+            # Fast path: публикуем сразу, не дожидаясь тика beat.
+            await dispatch_entries(session, [entry_id])
         except Exception:
             raise
 
@@ -441,19 +453,24 @@ async def _run_chunking(
             doc.status = DocumentStatus.CHUNKED
             doc.progress = 50
             await tracker.progress(percent=50, stage=TaskStage.CHUNK)
+
+            # Статус и обязательство запустить следующую стадию фиксируются
+            # одной транзакцией: окно «commit прошёл, publish упал» не существует.
+            entry_id = await enqueue_stage(
+                session,
+                document_id=doc_uuid,
+                customer_id=cust_uuid,
+                task_name=STAGE_TASK_EMBED,
+                payload={
+                    "document_id": document_id,
+                    "customer_id": customer_id,
+                    "parent_task_id": parent_task_id,
+                },
+            )
             await session.commit()
 
-            child = embed_document.delay(
-                document_id=document_id,
-                customer_id=customer_id,
-                parent_task_id=parent_task_id,
-            )
-            await record_task_enqueued(
-                task_id=child.id,
-                type=TaskType.DOCUMENT_INDEXING,
-                customer_id=cust_uuid,
-                resource_id=document_id,
-            )
+            # Fast path: публикуем сразу, не дожидаясь тика beat.
+            await dispatch_entries(session, [entry_id])
 
         except Exception:
             raise
@@ -570,20 +587,22 @@ async def _run_embedding(
                 doc.embedded_chunk_count = doc.chunk_count
                 doc.progress = 75
                 await tracker.progress(percent=75, stage=TaskStage.EMBED)
+
+                entry_id = await enqueue_stage(
+                    session,
+                    document_id=doc_uuid,
+                    customer_id=cust_uuid,
+                    task_name=STAGE_TASK_INDEX,
+                    payload={
+                        "document_id": document_id,
+                        "customer_id": customer_id,
+                        "parent_task_id": parent_task_id,
+                    },
+                )
                 await session.commit()
 
-                child = index_document.delay(
-                    document_id=document_id,
-                    customer_id=customer_id,
-                    parent_task_id=parent_task_id,
-                )
-                await record_task_enqueued(
-                    task_id=child.id,
-                    type=TaskType.DOCUMENT_INDEXING,
-                    customer_id=cust_uuid,
-                    resource_id=document_id,
-                )
-
+                # Fast path: публикуем сразу, не дожидаясь тика beat.
+                await dispatch_entries(session, [entry_id])
                 return
 
             adapter = create_embedding_adapter()
@@ -627,19 +646,24 @@ async def _run_embedding(
             doc.status = DocumentStatus.EMBEDDED
             doc.progress = 75
             await tracker.progress(percent=75, stage=TaskStage.EMBED)
+
+            # Статус и обязательство запустить следующую стадию фиксируются
+            # одной транзакцией: окно «commit прошёл, publish упал» не существует.
+            entry_id = await enqueue_stage(
+                session,
+                document_id=doc_uuid,
+                customer_id=cust_uuid,
+                task_name=STAGE_TASK_INDEX,
+                payload={
+                    "document_id": document_id,
+                    "customer_id": customer_id,
+                    "parent_task_id": parent_task_id,
+                },
+            )
             await session.commit()
 
-            child = index_document.delay(
-                document_id=document_id,
-                customer_id=customer_id,
-                parent_task_id=parent_task_id,
-            )
-            await record_task_enqueued(
-                task_id=child.id,
-                type=TaskType.DOCUMENT_INDEXING,
-                customer_id=cust_uuid,
-                resource_id=document_id,
-            )
+            # Fast path: публикуем сразу, не дожидаясь тика beat.
+            await dispatch_entries(session, [entry_id])
 
         except Exception:
             raise

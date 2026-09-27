@@ -392,3 +392,41 @@ class KnowledgeChunk(BaseModel):
         back_populates="chunks",
         foreign_keys="[KnowledgeChunk.customer_id, KnowledgeChunk.document_id]",
     )
+
+
+class PipelineOutbox(BaseModel):
+    """Transactional outbox пайплайна индексации: гарантированный запуск следующей стадии.
+
+    Строка создаётся в той же транзакции, что и смена ``status`` документа.
+    Поэтому факт «стадия завершена» и обязательство «следующая задача должна быть
+    опубликована» фиксируются атомарно, и окна «commit прошёл, publish упал» не
+    существует. Dispatcher публикует задачу и удаляет строку; при недоступном
+    брокере строка остаётся и будет доставлена следующим тиком beat.
+
+    Доставка at-least-once: падение между ``send_task`` и commit приводит к
+    повторной публикации, что безопасно — каждая стадия идемпотентна
+    (guard по статусу документа в ``app/tasks/indexer.py``).
+    """
+
+    __tablename__ = "pipeline_outbox"
+
+    customer_id: Mapped[UUID] = mapped_column(nullable=False, index=True)
+    document_id: Mapped[UUID] = mapped_column(nullable=False, index=True)
+
+    task_name: Mapped[str] = mapped_column(String(100), nullable=False)
+    payload: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    dedup_key: Mapped[str] = mapped_column(String(200), nullable=False)
+    attempts: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default=text("0")
+    )
+    last_error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["customer_id", "document_id"],
+            ["knowledge_document.customer_id", "knowledge_document.id"],
+            name="fk_pipeline_outbox_customer_document",
+            ondelete="CASCADE",
+        ),
+        UniqueConstraint("dedup_key", name="uq_pipeline_outbox_dedup_key"),
+    )
