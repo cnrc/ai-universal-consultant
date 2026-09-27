@@ -138,7 +138,7 @@ services:
     entrypoint: []
     command: |
       sh -c '
-        celery -A app.tasks.celery_app worker \
+        DB_USE_POOL=false celery -A app.tasks.celery_app worker \
         -Q documents,embeddings,imports \
         -c 2 --prefetch-multiplier 1 --max-tasks-per-child 50 -O fair --loglevel=info
       '
@@ -151,7 +151,7 @@ services:
     entrypoint: []
     command: |
       sh -c '
-        celery -A app.tasks.celery_app worker \
+        DB_USE_POOL=false celery -A app.tasks.celery_app worker \
           -Q default,notifications \
           -c 8 --prefetch-multiplier 4 --max-tasks-per-child 500 --loglevel=info
       '
@@ -162,7 +162,8 @@ services:
     <<: *api-base
     container_name: celery-beat
     entrypoint: []
-    command: celery -A app.tasks.celery_app beat --loglevel=info --schedule /tmp/celerybeat-schedule
+    command: |
+      sh -c 'DB_USE_POOL=false celery -A app.tasks.celery_app beat --loglevel=info --schedule /tmp/celerybeat-schedule'
     depends_on:
       - redis 
       - postgresql
