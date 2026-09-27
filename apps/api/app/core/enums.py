@@ -1,7 +1,7 @@
 from enum import StrEnum
 
 
-class ProcessingStatus(StrEnum):
+class TaskStatus(StrEnum):
     PENDING = "pending"
     PROCESSING = "processing"
     COMPLETED = "completed"
@@ -23,6 +23,7 @@ class TaskStage(StrEnum):
     EXTRACT = "extract"
     CHUNK = "chunk"
     EMBED = "embed"
+    INDEX = "index"
     SENDING = "sending"
 
 
@@ -42,19 +43,44 @@ class TaskErrorCode(StrEnum):
     TENANT_SLOT_UNAVAILABLE = "tenant_slot_unavailable"
 
 
-def to_processing_status(celery_state: str) -> ProcessingStatus:
-    return CELERY_STATE_TO_PROCESSING_STATUS.get(celery_state, ProcessingStatus.PENDING)
+class DocumentStatus(StrEnum):
+    UPLOADED = "uploaded"
+    PARSING = "parsing"
+    PARSED = "parsed"
+    CHUNKING = "chunking"
+    CHUNKED = "chunked"
+    EMBEDDING = "embedding"
+    EMBEDDED = "embedded"
+    INDEXING = "indexing"
+    READY = "ready"
+    FAILED = "failed"
 
 
-PROCESSING_STATUS_VALUES = tuple(ProcessingStatus.__members__.values())
+class DocumentErrorCode(StrEnum):
+    DOWNLOAD_FAILED = "download_failed"
+    PARSE_ERROR = "parse_error"
+    CHUNK_ERROR = "chunk_error"
+    EMBEDDING_FAILED = "embedding_failed"
+    INDEX_ERROR = "index_error"
+    UNSUPPORTED_FORMAT = "unsupported_format"
+    FILE_TOO_LARGE = "file_too_large"
+    DOCUMENT_NOT_FOUND = "document_not_found"
+    UNEXPECTED_ERROR = "unexpected_error"
 
-CELERY_STATE_TO_PROCESSING_STATUS: dict[str, "ProcessingStatus"] = {
-    "PENDING": ProcessingStatus.PENDING,
-    "RECEIVED": ProcessingStatus.PENDING,
-    "STARTED": ProcessingStatus.PROCESSING,
-    "PROGRESS": ProcessingStatus.PROCESSING,
-    "RETRY": ProcessingStatus.PENDING,
-    "SUCCESS": ProcessingStatus.COMPLETED,
-    "FAILURE": ProcessingStatus.FAILED,
-    "REVOKED": ProcessingStatus.FAILED,
+
+def to_task_status(celery_state: str) -> TaskStatus:
+    return CELERY_STATE_TO_TASK_STATUS.get(celery_state, TaskStatus.PENDING)
+
+
+TASK_STATUS_VALUES = tuple(TaskStatus.__members__.values())
+
+CELERY_STATE_TO_TASK_STATUS: dict[str, "TaskStatus"] = {
+    "PENDING": TaskStatus.PENDING,
+    "RECEIVED": TaskStatus.PENDING,
+    "STARTED": TaskStatus.PROCESSING,
+    "PROGRESS": TaskStatus.PROCESSING,
+    "RETRY": TaskStatus.PENDING,
+    "SUCCESS": TaskStatus.COMPLETED,
+    "FAILURE": TaskStatus.FAILED,
+    "REVOKED": TaskStatus.FAILED,
 }

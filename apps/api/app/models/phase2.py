@@ -250,13 +250,78 @@ class KnowledgeDocument(BaseModel):
     __tablename__ = "knowledge_document"
 
     customer_id: Mapped[UUID] = mapped_column(
-        ForeignKey("customer_account.id"), nullable=False, index=True
+        ForeignKey("customer_account.id"),
+        nullable=False,
+        index=True,
     )
-    file_name: Mapped[str] = mapped_column(String(255), nullable=False)
-    file_path: Mapped[str] = mapped_column(Text, nullable=False)
-    source_url: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    file_name: Mapped[str] = mapped_column(
+        String(255),
+        nullable=False,
+    )
+    file_path: Mapped[str] = mapped_column(
+        Text,
+        nullable=False,
+    )
+    source_url: Mapped[Optional[str]] = mapped_column(
+        Text,
+        nullable=True,
+    )
+
     status: Mapped[str] = mapped_column(
-        String(50), nullable=False, default="pending", server_default=text("'pending'")
+        String(50),
+        nullable=False,
+        default="uploaded",
+        server_default=text("'uploaded'"),
+    )
+    progress: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=0,
+        server_default=text("0"),
+    )
+
+    chunk_count: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=0,
+        server_default=text("0"),
+    )
+    embedded_chunk_count: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=0,
+        server_default=text("0"),
+    )
+
+    started_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    finished_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    parsed_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+
+    error_code: Mapped[Optional[str]] = mapped_column(
+        String(50),
+        nullable=True,
+    )
+    error_message: Mapped[Optional[str]] = mapped_column(
+        Text,
+        nullable=True,
+    )
+
+    parsed_artifact_path: Mapped[Optional[str]] = mapped_column(
+        Text,
+        nullable=True,
+    )
+    parser_version: Mapped[str | None] = mapped_column(
+        String(64),
+        nullable=True,
     )
 
     __table_args__ = (
@@ -270,8 +335,12 @@ class KnowledgeDocument(BaseModel):
             "customer_id", "id", name="uk_knowledge_document_customer_identity"
         ),
         CheckConstraint(
-            "status IN ('pending', 'processing', 'completed', 'failed')",
+            "status IN ('uploaded', 'parsing', 'parsed', 'chunking', 'chunked', 'embedding', 'embedded', 'indexing', 'ready', 'failed')",
             name="ck_knowledge_document_status",
+        ),
+        CheckConstraint(
+            "progress BETWEEN 0 AND 100",
+            name="ck_knowledge_document_progress",
         ),
     )
 
@@ -322,4 +391,42 @@ class KnowledgeChunk(BaseModel):
     document: Mapped["KnowledgeDocument"] = relationship(
         back_populates="chunks",
         foreign_keys="[KnowledgeChunk.customer_id, KnowledgeChunk.document_id]",
+    )
+
+
+class PipelineOutbox(BaseModel):
+    """Transactional outbox пайплайна индексации: гарантированный запуск следующей стадии.
+
+    Строка создаётся в той же транзакции, что и смена ``status`` документа.
+    Поэтому факт «стадия завершена» и обязательство «следующая задача должна быть
+    опубликована» фиксируются атомарно, и окна «commit прошёл, publish упал» не
+    существует. Dispatcher публикует задачу и удаляет строку; при недоступном
+    брокере строка остаётся и будет доставлена следующим тиком beat.
+
+    Доставка at-least-once: падение между ``send_task`` и commit приводит к
+    повторной публикации, что безопасно — каждая стадия идемпотентна
+    (guard по статусу документа в ``app/tasks/indexer.py``).
+    """
+
+    __tablename__ = "pipeline_outbox"
+
+    customer_id: Mapped[UUID] = mapped_column(nullable=False, index=True)
+    document_id: Mapped[UUID] = mapped_column(nullable=False, index=True)
+
+    task_name: Mapped[str] = mapped_column(String(100), nullable=False)
+    payload: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    dedup_key: Mapped[str] = mapped_column(String(200), nullable=False)
+    attempts: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default=text("0")
+    )
+    last_error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["customer_id", "document_id"],
+            ["knowledge_document.customer_id", "knowledge_document.id"],
+            name="fk_pipeline_outbox_customer_document",
+            ondelete="CASCADE",
+        ),
+        UniqueConstraint("dedup_key", name="uq_pipeline_outbox_dedup_key"),
     )

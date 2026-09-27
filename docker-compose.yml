@@ -93,18 +93,21 @@ services:
     networks:
       - services-network
 
-  minio:
-    image: minio/minio:latest
-    container_name: ai_platform_minio
+  rustfs:
+    image: rustfs/rustfs:1.0.0
+    container_name: ai_platform_rustfs
     restart: unless-stopped
-    command: server /data --console-address ":9001"
+    command: /data
     environment:
-      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
-      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+      RUSTFS_ACCESS_KEY: ${RUSTFS_ACCESS_KEY}
+      RUSTFS_SECRET_KEY: ${RUSTFS_SECRET_KEY}
+      RUSTFS_ADDRESS: ":9000"
+      RUSTFS_CONSOLE_ADDRESS: ":9001"
+      RUSTFS_CONSOLE_ENABLE: "true"
     volumes:
-      - minio_data:/data
+      - rustfs_data:/data
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      test: ["CMD", "curl", "-f", "http://localhost:9000/health"]
       interval: 30s
       timeout: 20s
       retries: 3
@@ -120,7 +123,7 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
-      minio:
+      rustfs:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
@@ -135,7 +138,7 @@ services:
     entrypoint: []
     command: |
       sh -c '
-        celery -A app.tasks.celery_app worker \
+        DB_USE_POOL=false celery -A app.tasks.celery_app worker \
         -Q documents,embeddings,imports \
         -c 2 --prefetch-multiplier 1 --max-tasks-per-child 50 -O fair --loglevel=info
       '
@@ -148,7 +151,7 @@ services:
     entrypoint: []
     command: |
       sh -c '
-        celery -A app.tasks.celery_app worker \
+        DB_USE_POOL=false celery -A app.tasks.celery_app worker \
           -Q default,notifications \
           -c 8 --prefetch-multiplier 4 --max-tasks-per-child 500 --loglevel=info
       '
@@ -159,7 +162,8 @@ services:
     <<: *api-base
     container_name: celery-beat
     entrypoint: []
-    command: celery -A app.tasks.celery_app beat --loglevel=info
+    command: |
+      sh -c 'DB_USE_POOL=false celery -A app.tasks.celery_app beat --loglevel=info --schedule /tmp/celerybeat-schedule'
     depends_on:
       - redis 
       - postgresql
@@ -234,7 +238,7 @@ services:
 volumes:
   postgres_data:
   redis_data:
-  minio_data:
+  rustfs_data:
 
 networks:
   services-network:

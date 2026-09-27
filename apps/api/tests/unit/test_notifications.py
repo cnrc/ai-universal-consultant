@@ -29,9 +29,9 @@ async def test_helper_marks_background_task_failed():
     session.__aenter__ = AsyncMock(return_value=session)
     session.__aexit__ = AsyncMock(return_value=False)
 
-    with patch(
-        "app.tasks.notifications.AsyncSessionLocal", return_value=session
-    ), patch("app.tasks.notifications.TaskTracker") as tracker_cls:
+    with patch("app.tasks.notifications.SessionLocal", return_value=session), patch(
+        "app.tasks.notifications.TaskTracker"
+    ) as tracker_cls:
         tracker = MagicMock()
         tracker.ensure_created = AsyncMock()
         tracker.fail = AsyncMock()
@@ -62,9 +62,9 @@ def test_send_order_notification_happy_path_marks_completed():
     session.__aenter__ = AsyncMock(return_value=session)
     session.__aexit__ = AsyncMock(return_value=False)
 
-    with patch(
-        "app.tasks.notifications.AsyncSessionLocal", return_value=session
-    ), patch("app.tasks.notifications.TaskTracker") as tracker_cls:
+    with patch("app.tasks.notifications.SessionLocal", return_value=session), patch(
+        "app.tasks.notifications.TaskTracker"
+    ) as tracker_cls:
         tracker = MagicMock()
         tracker.ensure_created = AsyncMock()
         tracker.start = AsyncMock()

@@ -1,7 +1,11 @@
+import hashlib
 import io
 import logging
 import os
 from abc import ABC, abstractmethod
+from importlib.metadata import PackageNotFoundError
+from importlib.metadata import version as dist_version
+from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
@@ -52,3 +56,24 @@ def get_extractor(file_name: str) -> TextExtractor:
     if cls is None:
         raise ValueError(f"Неподдерживаемый формат файла: {ext}")
     return cls()
+
+
+_PARSE_DEPENDENCIES = ("pypdf", "python-docx")
+
+
+def get_parser_version() -> str:
+    """SHA-256 хеш реализации парсера: исходник этого модуля + версии
+    parse-зависимостей (pypdf, python-docx).
+
+    Сохраняется в `KnowledgeDocument.parser_version` вместе с parsed
+    artifact; артефакт переиспользуется в chunking только пока хеш
+    совпадает с текущим (issue #72).
+    """
+    hasher = hashlib.sha256()
+    hasher.update(Path(__file__).resolve().read_bytes())
+    for dist in _PARSE_DEPENDENCIES:
+        try:
+            hasher.update(f"{dist}=={dist_version(dist)}".encode())
+        except PackageNotFoundError:
+            hasher.update(f"{dist}==uninstalled".encode())
+    return hasher.hexdigest()

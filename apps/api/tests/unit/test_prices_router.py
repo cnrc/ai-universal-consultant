@@ -15,7 +15,7 @@ import pytest
 from fastapi import HTTPException
 
 from app.api.v1.routers.prices import get_import_status
-from app.core.enums import PROCESSING_STATUS_VALUES, ProcessingStatus, TaskStage
+from app.core.enums import TASK_STATUS_VALUES, TaskStatus, TaskStage
 
 CUSTOMER = uuid4()
 
@@ -71,7 +71,7 @@ class TestGetImportStatusLegacyCeleryOnly:
         fake = _make_fake_result("SUCCESS", ready=True, result={"total": 1})
         with patch("app.api.v1.routers.prices.AsyncResult", return_value=fake):
             resp = await get_import_status("task-1")
-        assert resp.status == ProcessingStatus.COMPLETED
+        assert resp.status == TaskStatus.COMPLETED
         assert resp.result == {"total": 1}
         assert resp.progress == 0
         assert resp.error is None
@@ -83,7 +83,7 @@ class TestGetImportStatusLegacyCeleryOnly:
         )
         with patch("app.api.v1.routers.prices.AsyncResult", return_value=fake):
             resp = await get_import_status("task-2")
-        assert resp.status == ProcessingStatus.FAILED
+        assert resp.status == TaskStatus.FAILED
         assert resp.error == "boom"
 
     async def test_pending_maps_to_pending_without_result(self, repo):
@@ -91,7 +91,7 @@ class TestGetImportStatusLegacyCeleryOnly:
         fake = _make_fake_result("PENDING", ready=False, failed=False)
         with patch("app.api.v1.routers.prices.AsyncResult", return_value=fake):
             resp = await get_import_status("task-3")
-        assert resp.status == ProcessingStatus.PENDING
+        assert resp.status == TaskStatus.PENDING
         assert resp.result is None
         assert resp.error is None
 
@@ -100,14 +100,14 @@ class TestGetImportStatusLegacyCeleryOnly:
         fake = _make_fake_result("STARTED", ready=False)
         with patch("app.api.v1.routers.prices.AsyncResult", return_value=fake):
             resp = await get_import_status("task-4")
-        assert resp.status == ProcessingStatus.PROCESSING
+        assert resp.status == TaskStatus.PROCESSING
 
     async def test_unknown_state_falls_back_to_pending(self, repo):
         repo.get.return_value = None
         fake = _make_fake_result("SOME_WEIRD_STATE", ready=False)
         with patch("app.api.v1.routers.prices.AsyncResult", return_value=fake):
             resp = await get_import_status("task-5")
-        assert resp.status == ProcessingStatus.PENDING
+        assert resp.status == TaskStatus.PENDING
 
     @pytest.mark.parametrize(
         "celery_state",
@@ -128,7 +128,7 @@ class TestGetImportStatusLegacyCeleryOnly:
         fake = _make_fake_result(celery_state, ready=True)
         with patch("app.api.v1.routers.prices.AsyncResult", return_value=fake):
             resp = await get_import_status("task-x")
-        assert resp.status in PROCESSING_STATUS_VALUES
+        assert resp.status in TASK_STATUS_VALUES
         assert str(resp.status) != celery_state
 
 
@@ -145,7 +145,7 @@ class TestGetImportStatusFromDb:
             resp = await get_import_status(
                 "task-db", customer_id=CUSTOMER, db=MagicMock()
             )
-        assert resp.status == ProcessingStatus.COMPLETED
+        assert resp.status == TaskStatus.COMPLETED
         assert resp.progress == 80
         assert resp.stage == TaskStage.IMPORT_ROWS
         assert resp.error_code == "missing_field"
@@ -161,7 +161,7 @@ class TestGetImportStatusFromDb:
             resp = await get_import_status(
                 "task-db", customer_id=CUSTOMER, db=MagicMock()
             )
-        assert resp.status == ProcessingStatus.FAILED
+        assert resp.status == TaskStatus.FAILED
         assert resp.error == "DB boom"
 
     async def test_tenant_mismatch_returns_404(self, repo):

@@ -8,13 +8,50 @@ from fastapi.concurrency import run_in_threadpool
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.enums import TaskType
+from app.core.enums import DocumentErrorCode, DocumentStatus, TaskType
 from app.integrations.storage.exceptions import ObjectNotFoundError, StorageError
 from app.integrations.storage.paths import StorageCategory, build_object_key
 from app.models.phase2 import KnowledgeDocument
-from app.tasks.tracker import record_task_enqueued
+from app.models.tasks import BackgroundTask
+from app.tasks.outbox import (
+    STAGE_TASK_CHUNK,
+    STAGE_TASK_EMBED,
+    STAGE_TASK_INDEX,
+    STAGE_TASK_PARSE,
+    clear_pending_outbox,
+    dispatch_entries,
+    enqueue_stage,
+)
 
 logger = logging.getLogger(__name__)
+
+IN_FLIGHT_STATUSES = {
+    DocumentStatus.UPLOADED,
+    DocumentStatus.PARSING,
+    DocumentStatus.PARSED,
+    DocumentStatus.CHUNKING,
+    DocumentStatus.CHUNKED,
+    DocumentStatus.EMBEDDING,
+    DocumentStatus.EMBEDDED,
+    DocumentStatus.INDEXING,
+}
+
+_CODE_TO_STATUS = {
+    DocumentErrorCode.PARSE_ERROR: DocumentStatus.UPLOADED,
+    DocumentErrorCode.CHUNK_ERROR: DocumentStatus.PARSED,
+    DocumentErrorCode.EMBEDDING_FAILED: DocumentStatus.CHUNKED,
+    DocumentErrorCode.INDEX_ERROR: DocumentStatus.EMBEDDED,
+}
+
+# Статус документа -> имя Celery-задачи следующей стадии. Имена, а не объекты
+# задач: запись создаётся в outbox, а публикует её dispatcher (app/tasks/outbox.py).
+_PIPELINE_STAGE_TASK = {
+    DocumentStatus.UPLOADED: STAGE_TASK_PARSE,
+    DocumentStatus.PARSED: STAGE_TASK_CHUNK,
+    DocumentStatus.CHUNKED: STAGE_TASK_EMBED,
+    DocumentStatus.EMBEDDING: STAGE_TASK_EMBED,
+    DocumentStatus.EMBEDDED: STAGE_TASK_INDEX,
+}
 
 
 class KnowledgeService:
@@ -41,27 +78,39 @@ class KnowledgeService:
         if ext not in self.allowed_extensions:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Недопустимый формат файла. Разрешены: {', '.join(self.allowed_extensions)}",
+                detail=(
+                    "Недопустимый формат файла. "
+                    f"Допустимые форматы: {', '.join(sorted(self.allowed_extensions))}."
+                ),
             )
 
         file_data = bytearray()
         while chunk := await file.read(1024 * 1024):
             file_data.extend(chunk)
             if len(file_data) > self.max_file_size:
+                size_label = (
+                    f"{self.max_file_size // (1024 * 1024)} MB"
+                    if self.max_file_size >= 1024 * 1024
+                    else (
+                        f"{self.max_file_size // 1024} KB"
+                        if self.max_file_size >= 1024
+                        else f"{self.max_file_size} B"
+                    )
+                )
                 raise HTTPException(
                     status_code=status.HTTP_413_CONTENT_TOO_LARGE,
-                    detail="Файл слишком большой. Максимальный размер: 10 МБ.",
+                    detail=f"Файл слишком большой. Максимальный размер: {size_label}.",
                 )
 
         if ext == ".pdf" and not file_data.startswith(b"%PDF"):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Файл поврежден или расширение .pdf не соответствует реальному содержимому.",
+                detail="Файл повреждён или расширение .pdf не соответствует реальному содержимому файла.",
             )
         elif ext == ".docx" and not file_data.startswith(b"PK\x03\x04"):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Файл поврежден или расширение .docx не соответствует реальному содержимому.",
+                detail="Файл повреждён или расширение .docx не соответствует реальному содержимому файла.",
             )
 
         dup_stmt = select(KnowledgeDocument).where(
@@ -72,7 +121,7 @@ class KnowledgeService:
         if dup_res.scalar_one_or_none():
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Файл с таким именем уже загружен в вашу базу знаний.",
+                detail="Файл с таким именем уже существует в базе знаний.",
             )
 
         document_id = uuid4()
@@ -92,7 +141,7 @@ class KnowledgeService:
         except StorageError as exc:
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=f"Ошибка физического сохранения в MinIO: {exc}",
+                detail=f"S3 save error: {exc}",
             )
 
         doc = KnowledgeDocument(
@@ -100,17 +149,22 @@ class KnowledgeService:
             customer_id=customer_id,
             file_name=filename,
             file_path=object_key,
-            status="pending",
+            status=DocumentStatus.UPLOADED,
+            progress=0,
+            chunk_count=0,
+            embedded_chunk_count=0,
         )
         self.db.add(doc)
 
         try:
+            outbox_entry_id = await self._enqueue_pipeline_stage(doc)
             await self.db.commit()
             await self.db.refresh(doc)
         except Exception as db_exc:
             await self.db.rollback()
             logger.error(
-                f"БД упала при сохранении метаданных документа. Запускаем compensating cleanup для S3: {db_exc}"
+                "DB commit failed for document metadata. Running S3 compensating cleanup: %s",
+                db_exc,
             )
             try:
                 await run_in_threadpool(
@@ -118,39 +172,32 @@ class KnowledgeService:
                 )
             except StorageError as s3_exc:
                 logger.critical(
-                    f"Критическая ошибка: не удалось удалить orphan-файл {object_key} из S3: {s3_exc}"
+                    "Failed to delete orphan S3 object %s: %s", object_key, s3_exc
                 )
 
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail="Внутренняя ошибка сервера при регистрации документа.",
+                detail="Internal error registering document.",
             )
 
-        try:
-            await self._trigger_indexing(doc)
-        except Exception:
-            logger.exception(
-                "Не удалось отправить задачу индексации в Celery. "
-                "Документ %s сохранён со статусом 'pending', "
-                "индексация не запущена.",
-                doc.id,
-            )
+        # Публикуем сразу; если брокер недоступен, запись outbox дождётся
+        # ближайшего тика beat и документ не зависнет в статусе uploaded.
+        await dispatch_entries(self.db, [outbox_entry_id])
 
         return doc
 
-    async def _trigger_indexing(self, doc: KnowledgeDocument) -> None:
-        from app.tasks.indexer import index_knowledge_document
+    async def _enqueue_pipeline_stage(self, doc: KnowledgeDocument) -> UUID:
+        """Записать в outbox следующую стадию пайплайна (без commit).
 
-        task = await run_in_threadpool(
-            index_knowledge_document.delay,
-            document_id=str(doc.id),
-            customer_id=str(doc.customer_id),
-        )
-        await record_task_enqueued(
-            task.id,
-            TaskType.DOCUMENT_INDEXING,
-            doc.customer_id,
-            resource_id=str(doc.id),
+        Вызывающий обязан закоммитить это в одной транзакции со сменой статуса
+        документа — только так гарантируется доставка следующей задачи.
+        """
+        return await enqueue_stage(
+            self.db,
+            document_id=doc.id,
+            customer_id=doc.customer_id,
+            task_name=_PIPELINE_STAGE_TASK[DocumentStatus(doc.status)],
+            payload={"document_id": str(doc.id), "customer_id": str(doc.customer_id)},
         )
 
     async def get_documents(self, customer_id: UUID) -> Sequence[KnowledgeDocument]:
@@ -203,18 +250,132 @@ class KnowledgeService:
     async def delete_document(self, customer_id: UUID, document_id: UUID) -> None:
         doc = await self.get_document_by_id(customer_id, document_id)
 
+        if doc.status in IN_FLIGHT_STATUSES:
+            await self._cancel_inflight_tasks(doc)
+
+        if doc.parsed_artifact_path:
+            try:
+                await run_in_threadpool(
+                    self.storage_client.delete_object, key=doc.parsed_artifact_path
+                )
+            except StorageError as exc:
+                logger.error(
+                    "Failed to delete parsed artifact %s for document %s: %s",
+                    doc.parsed_artifact_path,
+                    document_id,
+                    exc,
+                )
+
         try:
             await run_in_threadpool(
                 self.storage_client.delete_object, key=doc.file_path
             )
         except StorageError as exc:
             logger.error(
-                f"Не удалось удалить объект из S3 для документа {document_id}: {exc}"
+                f"Failed to delete S3 object for document {document_id}: {exc}"
             )
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail="Не удалось удалить физический файл из хранилища. Запись в БД сохранена.",
+                detail="Failed to delete physical file. DB record preserved.",
             )
 
         await self.db.delete(doc)
         await self.db.commit()
+
+    async def retry_document(
+        self, customer_id: UUID, document_id: UUID
+    ) -> KnowledgeDocument:
+        """Перезапуск пайплайна обработки для документа в статусе failed."""
+        doc = await self.get_document_by_id(customer_id, document_id)
+
+        if doc.status != DocumentStatus.FAILED:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Document is in '{doc.status}' status. Only 'failed' documents can be retried.",
+            )
+
+        doc.status = (
+            _CODE_TO_STATUS[DocumentErrorCode(doc.error_code)]
+            if doc.error_code is not None
+            else DocumentStatus.UPLOADED
+        )
+
+        if doc.error_code in (
+            DocumentErrorCode.PARSE_ERROR,
+            DocumentErrorCode.CHUNK_ERROR,
+        ):
+            doc.chunk_count = 0
+            doc.embedded_chunk_count = 0
+
+        doc.error_code = None
+        doc.error_message = None
+        # Документ снова в работе: предыдущая попытка завершена, её finished_at
+        # больше не относится к текущему прогону. started_at не сбрасывается —
+        # отсчёт ведётся с начала первой попытки.
+        doc.finished_at = None
+
+        try:
+            # Неотправленная запись (например, документ признан failed
+            # reconcile'ом до того, как dispatcher его опубликовал) больше не
+            # актуальна — пайплайн перезапускается с предыдущей стадии.
+            await clear_pending_outbox(self.db, document_id=doc.id)
+            outbox_entry_id = await self._enqueue_pipeline_stage(doc)
+            await self.db.commit()
+            await self.db.refresh(doc)
+        except Exception as db_exc:
+            await self.db.rollback()
+            logger.error(
+                "DB commit failed during retry reset for document %s: %s",
+                document_id,
+                db_exc,
+            )
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="Internal error resetting document for retry.",
+            )
+
+        # Публикуем сразу; при недоступном брокере запись дождётся beat-тика.
+        await dispatch_entries(self.db, [outbox_entry_id])
+
+        return doc
+
+    async def _cancel_inflight_tasks(self, doc: KnowledgeDocument) -> None:
+        """Revoke Celery tasks and mark BackgroundTask records as cancelled."""
+        stmt = select(BackgroundTask).where(
+            BackgroundTask.customer_id == doc.customer_id,
+            BackgroundTask.resource_id == str(doc.id),
+            BackgroundTask.type == TaskType.DOCUMENT_INDEXING.value,
+            BackgroundTask.status.in_(["pending", "processing"]),
+        )
+        result = await self.db.execute(stmt)
+        tasks = result.scalars().all()
+
+        if not tasks:
+            return
+
+        try:
+            from celery import current_app as celery_app
+
+            for task in tasks:
+                celery_app.control.revoke(task.id, terminate=True)
+                task.status = "cancelled"
+                task.finished_at = task.started_at  # preserve timing
+        except Exception:
+            logger.warning(
+                "Failed to revoke Celery tasks for document %s", doc.id, exc_info=True
+            )
+        try:
+            from app.tasks.tenant_limit import force_release_tenant_slot
+
+            for task in tasks:
+                await force_release_tenant_slot(
+                    customer_id=str(doc.customer_id), owner_id=task.id
+                )
+        except Exception:
+            logger.warning(
+                "Failed to release tenant slot for document %s",
+                doc.id,
+                exc_info=True,
+            )
+
+        await self.db.flush()

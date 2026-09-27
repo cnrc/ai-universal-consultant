@@ -45,12 +45,61 @@ docker compose exec celery-worker-light celery -A app.tasks.celery_app inspect p
 python -m celery -A app.tasks.celery_app worker --loglevel=info -P solo
 ```
 
+### Celery beat (Docker Compose)
+Beat нужен для периодических задач, в том числе для диспетчера outbox (см. следующий раздел):
+```bash
+docker compose up -d celery-beat
+```
+
+Без запущенного beat пайплайн обработки документов всё равно работает: после commit
+задача публикуется синхронно. Но если публикация не удалась, документ останется
+в промежуточном статусе до появления outbox-диспетчера.
+
+## Transactional outbox (доставка задач пайплайна)
+Пайплайн обработки документов (`parse → chunk → embed → index`) переводится между
+стадиями через таблицу `pipeline_outbox`, а не прямым вызовом `.delay()`.
+
+Принцип работы одного перехода:
+1. В той же транзакции, что и смена `KnowledgeDocument.status`, в outbox добавляется
+   строка с `task_name`, `payload` и `dedup_key = "<document_id>:<task_name>"`.
+2. После `commit` вызывается `dispatch_entries(...)` — это fast path, который публикует
+   задачу в брокер немедленно.
+3. `celery-beat` каждые 10 секунд запускает `tasks.dispatch_pipeline_outbox`
+   (очередь `default`), который подхватывает всё, что не удалось опубликовать в fast path.
+4. Строка удаляется из outbox только после успешной публикации. При ошибке инкрементируются
+   `attempts` и пишется `last_error`.
+
+Зачем это нужно: прямой `.delay()` после `commit` оставляет окно, в котором статус документа
+уже изменён, а задача не опубликована — документ навсегда зависает в статусе
+`UPLOADED`, `PARSED`, `CHUNKED` или `EMBEDDED`. Outbox закрывает это окно.
+
+Гарантия доставки — at-least-once: при сбое после публикации, но до удаления строки,
+задача может быть опубликована повторно. Это безопасно, потому что каждая stage-задача
+сначала проверяет текущий статус документа и завершается no-op, если статус уже изменился.
+
+Проверить состояние outbox:
+```sql
+SELECT task_name, attempts, last_error, created_at
+FROM pipeline_outbox
+ORDER BY created_at
+LIMIT 50;
+```
+
+Очистить застрявшие записи (документы с `attempts > 0` будут подхвачены заново):
+```sql
+DELETE FROM pipeline_outbox WHERE attempts > 0;
+```
+
 ## Создание новой задачи (Task)
 - Создайте файл для задач в папке `app/tasks/` (например, `indexer.py`).
 
 - Напишите задачу, используя декоратор `@shared_task`
 
 - Зарегистрируйте файл в `app/tasks/celery_app.py`, добавив путь к нему в список include.
+
+- Если задача ставит в очередь другую задачу после изменения статуса в БД,
+  используйте `enqueue_stage(...)` из `app/tasks/outbox.py` вместо прямого `.delay()`
+  (см. раздел «Transactional outbox»).
 
 ## Когда использовать Celery vs Service Flow
 ### Celery (Background Task)

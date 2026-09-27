@@ -3,6 +3,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from app.core.enums import DocumentStatus
 from app.integrations.embeddings.hash import embed_text as _hash_embed
 from app.models.phase2 import KnowledgeDocument, KnowledgeChunk
 from app.repositories.base import BaseRepository
@@ -27,7 +28,7 @@ async def _create_doc(session, customer_id: uuid.UUID, file_name: str) -> uuid.U
         customer_id=customer_id,
         file_name=file_name,
         file_path=f"/tmp/{file_name}",
-        status="completed",
+        status=DocumentStatus.READY.value,
     )
     session.add(doc)
     await session.flush()
@@ -51,6 +52,58 @@ async def _create_chunk(
         embedding=embedding,
     )
     session.add(chunk)
+
+
+async def _index_document(
+    session_factory,
+    document_id: uuid.UUID,
+    customer_id: uuid.UUID,
+    content: str,
+) -> None:
+    """Прогоняет документ через весь пайплайн индексации (parse -> chunk -> embed -> index)."""
+    import app.tasks.indexer as indexer_module
+
+    mock_storage = MagicMock()
+    mock_storage.get_bytes.return_value = content.encode("utf-8")
+    mock_storage.put_bytes.return_value = None
+
+    extractor = MagicMock()
+    extractor.extract.return_value = content
+
+    adapter = MagicMock()
+
+    async def fake_embed(texts, budget=None):
+        return [_hash_embed(t) for t in texts]
+
+    adapter.embed = fake_embed
+
+    with patch.object(
+        indexer_module, "get_storage_client", return_value=mock_storage
+    ), patch.object(
+        indexer_module, "get_extractor", return_value=extractor
+    ), patch.object(
+        indexer_module, "create_embedding_adapter", return_value=adapter
+    ), patch.object(
+        indexer_module, "SessionLocal", session_factory
+    ), patch.object(
+        indexer_module.chunk_document, "delay", return_value=MagicMock(id="child-chunk")
+    ), patch.object(
+        indexer_module.embed_document, "delay", return_value=MagicMock(id="child-embed")
+    ), patch.object(
+        indexer_module.index_document, "delay", return_value=MagicMock(id="child-index")
+    ):
+        await indexer_module._run_parsing(
+            str(document_id), str(customer_id), task_id="test-task-parse"
+        )
+        await indexer_module._run_chunking(
+            str(document_id), str(customer_id), parent_task_id="test-task-chunk"
+        )
+        await indexer_module._run_embedding(
+            str(document_id), str(customer_id), parent_task_id="test-task-embed"
+        )
+        await indexer_module._run_indexing(
+            str(document_id), str(customer_id), task_id="test-task-index"
+        )
 
 
 class TestRagSearch:
@@ -142,7 +195,7 @@ class TestIndexingAndSearchFlow:
                 customer_id=cid,
                 file_name="test.txt",
                 file_path="test.txt",
-                status="pending",
+                status=DocumentStatus.UPLOADED.value,
             )
             session.add(doc)
             await session.flush()
@@ -150,33 +203,16 @@ class TestIndexingAndSearchFlow:
             doc_id = doc.id
             await session.commit()
 
-        mock_storage = MagicMock()
         content = (
             "Искусственные нейронные сети это математические модели, "
             "вдохновлённые биологическими нейронными сетями."
         )
-        mock_storage.get_bytes.return_value = content.encode("utf-8")
-
-        import app.tasks.indexer as indexer_module
-
-        with patch.object(
-            indexer_module, "get_storage_client", return_value=mock_storage
-        ):
-            with patch.object(indexer_module, "SessionLocal", session_factory):
-                with patch.object(
-                    indexer_module.embed_document_chunk, "delay", return_value=None
-                ):
-                    await indexer_module._run_indexing(
-                        str(doc_id), str(cid), task_id="test-task-id"
-                    )
-                    await indexer_module._run_embedding(
-                        str(doc_id), str(cid), "test-task-id"
-                    )
+        await _index_document(session_factory, doc_id, cid, content)
 
         async with session_factory() as session:
             doc = await session.get(KnowledgeDocument, doc_id)
             assert doc is not None
-            assert doc.status == "completed"
+            assert doc.status == DocumentStatus.READY.value
 
         async with session_factory() as session:
             svc = RagService(session, cid)
@@ -196,7 +232,7 @@ class TestIndexingAndSearchFlow:
                 customer_id=tenant_a,
                 file_name="a.txt",
                 file_path="a.txt",
-                status="pending",
+                status=DocumentStatus.UPLOADED.value,
             )
             session.add(doc_a)
             await session.flush()
@@ -207,7 +243,7 @@ class TestIndexingAndSearchFlow:
                 customer_id=tenant_b,
                 file_name="b.txt",
                 file_path="b.txt",
-                status="pending",
+                status=DocumentStatus.UPLOADED.value,
             )
             session.add(doc_b)
             await session.flush()
@@ -215,30 +251,9 @@ class TestIndexingAndSearchFlow:
             doc_b_id = doc_b.id
             await session.commit()
 
-        mock_storage = MagicMock()
-        mock_storage.get_bytes.return_value = b"Confidential data for tenant"
-
-        import app.tasks.indexer as indexer_module
-
-        with patch.object(
-            indexer_module, "get_storage_client", return_value=mock_storage
-        ):
-            with patch.object(indexer_module, "SessionLocal", session_factory):
-                with patch.object(
-                    indexer_module.embed_document_chunk, "delay", return_value=None
-                ):
-                    await indexer_module._run_indexing(
-                        str(doc_a_id), str(tenant_a), task_id="test-task-a"
-                    )
-                    await indexer_module._run_indexing(
-                        str(doc_b_id), str(tenant_b), task_id="test-task-b"
-                    )
-                    await indexer_module._run_embedding(
-                        str(doc_a_id), str(tenant_a), "test-task-a"
-                    )
-                    await indexer_module._run_embedding(
-                        str(doc_b_id), str(tenant_b), "test-task-b"
-                    )
+        content = "Confidential data for tenant"
+        await _index_document(session_factory, doc_a_id, tenant_a, content)
+        await _index_document(session_factory, doc_b_id, tenant_b, content)
 
         async with session_factory() as session:
             svc_a = RagService(session, tenant_a)

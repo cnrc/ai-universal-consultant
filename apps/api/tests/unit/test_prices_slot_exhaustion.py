@@ -2,12 +2,12 @@
 
 Покрывают, что при исчерпании повторных попыток получить tenant-слот
 BackgroundTask переводится в failed (код tenant_slot_unavailable) вместо
-зависания в pending. Без Postgres/Redis — мокаются AsyncSessionLocal,
+зависания в pending. Без Postgres/Redis — мокаются SessionLocal,
 TaskTracker и tenant_slot.
 """
 
 from contextlib import asynccontextmanager
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import ANY, AsyncMock, MagicMock, patch
 from uuid import UUID, uuid4
 
 import pytest
@@ -26,7 +26,7 @@ async def test_helper_marks_background_task_failed():
     session.__aenter__ = AsyncMock(return_value=session)
     session.__aexit__ = AsyncMock(return_value=False)
 
-    with patch("app.tasks.prices.AsyncSessionLocal", return_value=session), patch(
+    with patch("app.tasks.prices.SessionLocal", return_value=session), patch(
         "app.tasks.prices.TaskTracker"
     ) as tracker_cls:
         tracker = MagicMock()
@@ -37,13 +37,17 @@ async def test_helper_marks_background_task_failed():
         await _mark_price_import_terminal_failure("tid", CUSTOMER_ID, FILE_URL)
 
     tracker_cls.assert_called_once_with(
-        session, "tid", TaskType.PRICE_IMPORT, UUID(CUSTOMER_ID), resource_id=FILE_URL
+        session=session,
+        task_id="tid",
+        type=TaskType.PRICE_IMPORT,
+        customer_id=UUID(CUSTOMER_ID),
+        resource_id=FILE_URL,
     )
     tracker.ensure_created.assert_awaited_once()
     tracker.fail.assert_awaited_once_with(
-        TaskErrorCode.TENANT_SLOT_UNAVAILABLE,
-        "Превышено число попыток получить слот организации; импорт отменён",
-        TaskStage.DOWNLOAD,
+        code=TaskErrorCode.TENANT_SLOT_UNAVAILABLE,
+        message="Превышено число попыток получить слот организации; импорт отменён",
+        stage=TaskStage.DOWNLOAD,
     )
     session.commit.assert_awaited_once()
 
@@ -65,7 +69,7 @@ def test_task_marks_failed_on_slot_retry_exhaustion(mock_tenant_slot, mock_mark)
     with pytest.raises(MaxRetriesExceededError):
         import_pricelist(CUSTOMER_ID, FILE_URL)
 
-    mock_tenant_slot.assert_called_once_with(
-        CUSTOMER_ID, mock_tenant_slot.call_args[0][1]
+    mock_tenant_slot.assert_called_once_with(customer_id=CUSTOMER_ID, task=ANY)
+    mock_mark.assert_awaited_once_with(
+        task_id=None, customer_id=CUSTOMER_ID, resource_id=FILE_URL
     )
-    mock_mark.assert_awaited_once_with(None, CUSTOMER_ID, FILE_URL)

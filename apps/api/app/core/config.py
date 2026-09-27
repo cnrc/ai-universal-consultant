@@ -108,6 +108,15 @@ class Settings(BaseSettings):
         description="URL тестовой БД для интеграционных тестов",
     )
 
+    DB_USE_POOL: bool = Field(
+        default=True,
+        description=(
+            "Пул соединений AsyncEngine. В Celery-воркерах должен быть выключен "
+            "(false): каждая задача выполняется в собственном event loop, который "
+            "закрывается по завершении, а соединение asyncpg привязано к своему loop."
+        ),
+    )
+
     # Redis
 
     REDIS_URL: str = Field(
@@ -186,6 +195,7 @@ class Settings(BaseSettings):
             "app.tasks.retry",
             "app.tasks.cleanup",
             "app.tasks.reconcile",
+            "app.tasks.outbox",
         ],
         description="Список модулей с задачами Celery для автоимпорта",
     )
@@ -286,20 +296,20 @@ class Settings(BaseSettings):
         default="HS256", description="Алгоритм шифрования JWT токенов"
     )
 
-    # Объектное хранилище (MinIO / S3-совместимое)
+    # Объектное хранилище (S3-совместимое)
 
     STORAGE_ENDPOINT: str = Field(
         default="http://localhost:9000",
-        description="URL S3-совместимого API (MinIO)",
+        description="URL S3-совместимого API хранилища",
     )
 
     STORAGE_ACCESS_KEY: str = Field(
-        default="minioadmin",
+        default="rustfsadmin",
         description="Access key для object storage",
     )
 
     STORAGE_SECRET_KEY: str = Field(
-        default="minioadmin",
+        default="rustfsadmin",
         description="Secret key для object storage",
     )
 
@@ -320,7 +330,7 @@ class Settings(BaseSettings):
 
     STORAGE_FORCE_PATH_STYLE: bool = Field(
         default=True,
-        description="Path-style addressing (обязательно для MinIO)",
+        description="Path-style addressing (обязательно для S3-совместимых хранилищ)",
     )
 
     KNOWLEDGE_MAX_FILE_SIZE: int = Field(
@@ -400,6 +410,11 @@ class Settings(BaseSettings):
     EMBEDDING_MAX_CONCURRENCY: int = Field(
         default=5,
         description="Максимум одновременных запросов к embedding API",
+    )
+
+    EMBEDDING_BATCH_SIZE: int = Field(
+        default=20,
+        description="Максимальный размер батча у эмбеддинга",
     )
 
     @field_validator("EMBEDDING_PROVIDER", mode="after")
@@ -609,21 +624,22 @@ class Settings(BaseSettings):
                     "task": "tasks.reconcile_stale_background_tasks",
                     "schedule": 300,
                 },
+                "dispatch_pipeline_outbox": {
+                    "task": "tasks.dispatch_pipeline_outbox",
+                    "schedule": 10,
+                },
             },
             "task_routes": {
-                "tasks.index_knowledge_document": {
-                    "queue": "documents",
-                },
-                "tasks.embed_document_chunk": {
-                    "queue": "embeddings",
-                },
-                "app.tasks.prices.import_pricelist": {
-                    "queue": "imports",
-                },
+                "tasks.parse_document": {"queue": "documents"},
+                "tasks.chunk_document": {"queue": "documents"},
+                "tasks.embed_document": {"queue": "embeddings"},
+                "tasks.index_document": {"queue": "documents"},
+                "app.tasks.prices.import_pricelist": {"queue": "imports"},
                 "send_escalation_notification": {"queue": "notifications"},
                 "send_order_notification": {"queue": "notifications"},
                 "tasks.health_check": {"queue": "default"},
                 "tasks.cleanup_telegram_processed_updates": {"queue": "default"},
+                "tasks.dispatch_pipeline_outbox": {"queue": "default"},
             },
         }
 

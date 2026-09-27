@@ -1,4 +1,4 @@
-"""S3-совместимый клиент на boto3 (MinIO, AWS S3)."""
+"""S3-совместимый клиент на boto3."""
 
 from __future__ import annotations
 
@@ -55,7 +55,14 @@ class Boto3S3StorageClient:
             error_code = exc.response.get("Error", {}).get("Code", "")
             if error_code not in ("404", "NoSuchBucket", "NotFound"):
                 raise StorageError(f"Не удалось проверить bucket: {exc}") from exc
-            self._client.create_bucket(Bucket=self._bucket)
+            try:
+                self._client.create_bucket(Bucket=self._bucket)
+            except (ClientError, BotoCoreError) as create_exc:
+                raise StorageError(
+                    f"Не удалось создать bucket {self._bucket!r}: {create_exc}"
+                ) from create_exc
+        except BotoCoreError as exc:
+            raise StorageError(f"Не удалось проверить bucket: {exc}") from exc
 
     def put_bytes(
         self,
@@ -73,7 +80,7 @@ class Boto3S3StorageClient:
             params["ContentType"] = content_type
         try:
             self._client.put_object(**params)
-        except ClientError as exc:
+        except (ClientError, BotoCoreError) as exc:
             raise StorageError(f"Не удалось загрузить объект {key!r}: {exc}") from exc
 
     def get_bytes(self, key: str) -> bytes:
@@ -85,6 +92,8 @@ class Boto3S3StorageClient:
             error_code = exc.response.get("Error", {}).get("Code", "")
             if error_code in ("NoSuchKey", "404"):
                 raise ObjectNotFoundError(f"Объект не найден: {key!r}") from exc
+            raise StorageError(f"Не удалось скачать объект {key!r}: {exc}") from exc
+        except BotoCoreError as exc:
             raise StorageError(f"Не удалось скачать объект {key!r}: {exc}") from exc
 
     def head_object(self, key: str) -> dict[str, Any]:
@@ -100,11 +109,15 @@ class Boto3S3StorageClient:
             raise StorageError(
                 f"Не удалось получить метаданные объекта {key!r}: {exc}"
             ) from exc
+        except BotoCoreError as exc:
+            raise StorageError(
+                f"Не удалось получить метаданные объекта {key!r}: {exc}"
+            ) from exc
 
     def delete_object(self, key: str) -> None:
         try:
             self._client.delete_object(Bucket=self._bucket, Key=key)
-        except ClientError as exc:
+        except (ClientError, BotoCoreError) as exc:
             raise StorageError(f"Не удалось удалить объект {key!r}: {exc}") from exc
 
     def delete_prefix(self, prefix: str) -> int:
@@ -122,7 +135,7 @@ class Boto3S3StorageClient:
                     Delete={"Objects": objects},
                 )
                 deleted += len(objects)
-        except ClientError as exc:
+        except (ClientError, BotoCoreError) as exc:
             raise StorageError(
                 f"Не удалось удалить объекты с префиксом {prefix!r}: {exc}"
             ) from exc
@@ -135,7 +148,7 @@ class Boto3S3StorageClient:
             return True
         except ClientError as exc:
             error_code = exc.response.get("Error", {}).get("Code", "")
-            # Bucket может отсутствовать — MinIO доступен, создадим в ensure_bucket
+            # Bucket может отсутствовать — хранилище доступно, создадим в ensure_bucket
             if error_code in ("404", "NoSuchBucket", "NotFound"):
                 return True
             return False

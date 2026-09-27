@@ -1,8 +1,8 @@
 """
-Интеграционные тесты загрузки и чтения файлов в MinIO.
+Интеграционные тесты загрузки и чтения файлов в S3-хранилище.
 
-Требуется запущенный MinIO:
-  docker compose up -d minio
+Требуется запущенное S3-хранилище:
+  docker compose up -d rustfs
 
 Запуск:
   cd apps/api && pytest -m integration tests/integrations/storage/test_storage_integration.py
@@ -24,11 +24,11 @@ TEST_PAYLOAD = b"storage-mvp-test"
 
 @pytest.fixture
 def storage_client() -> Boto3S3StorageClient:
-    """Клиент хранилища; пропускает тест, если MinIO недоступен."""
+    """Клиент хранилища; пропускает тест, если хранилище недоступно."""
     client = create_storage_client()
     assert isinstance(client, Boto3S3StorageClient)
     if not client.ping():
-        pytest.skip("MinIO недоступен; запустите: docker compose up -d minio")
+        pytest.skip("S3-хранилище недоступно; запустите: docker compose up -d rustfs")
     return client
 
 

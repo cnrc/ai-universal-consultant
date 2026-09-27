@@ -10,6 +10,8 @@ _CUSTOMERS_PREFIX = "customers"
 # Запрещённые последовательности в имени файла
 _INVALID_FILE_NAME_CHARS = ("/", "\\", "..")
 
+PARSED_ARTIFACT_SUFFIX = ".parsed.txt"
+
 
 class StorageCategory(str, Enum):
     """Категории файлов внутри префикса тенанта."""

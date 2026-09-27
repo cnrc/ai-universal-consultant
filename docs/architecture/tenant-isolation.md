@@ -74,7 +74,7 @@ FOREIGN KEY (customer_id, dialog_id) REFERENCES dialog(customer_id, id)
 **Жизненный цикл документа:**
 
 1. Администратор загружает файл через API — `customer_id` берётся из JWT.
-2. Backend сохраняет файл в MinIO по пути `/{bucket}/{customer_id}/documents/{uuid}.ext` и создаёт запись в `knowledge_document`.
+2. Backend сохраняет файл в S3-хранилище по пути `/{bucket}/{customer_id}/documents/{uuid}.ext` и создаёт запись в `knowledge_document`.
 3. Celery-воркер нарезает текст на чанки и записывает их в `knowledge_chunk` с тем же `customer_id`.
 4. При удалении — воркер чистит чанки через `WHERE customer_id = :cid AND document_id = :did`.
 
@@ -90,9 +90,9 @@ UK `(customer_id, file_name)` и `(customer_id, file_path)` предотвращ
 
 ### 3.3. Пути к файлам (File Paths)
 
-**Затрагиваемые хранилища:** MinIO
+**Затрагиваемые хранилища:** S3-совместимое объектное хранилище
 
-Object Key в MinIO включает `customer_id` как сегмент пути:
+Object Key в S3-хранилище включает `customer_id` как сегмент пути:
 
 ```
 /{bucket_name}/{customer_id}/documents/{document_uuid}.{ext}
@@ -104,7 +104,7 @@ Object Key в MinIO включает `customer_id` как сегмент пут�
 - Любой запрос на скачивание проходит через API-backend:
   1. Проверяет JWT, извлекает `customer_id`.
   2. Ищет запись: `WHERE id = :doc_id AND customer_id = :cid` — если не найдена, возвращает 404.
-  3. Генерирует Presigned URL с TTL 15 минут на конкретный объект.
+  3. Скачивает объект из хранилища по сохранённому `file_path` и отдаёт байты клиенту (`GET /knowledge/documents/{id}/download`).
 
 При деактивации тенанта все объекты по префиксу `/{bucket}/{customer_id}/` удаляются через S3 Batch Delete.
 
