@@ -50,6 +50,7 @@ def _make_doc(status: str):
     doc.status = status
     doc.error_code = None
     doc.error_message = None
+    doc.finished_at = None
     doc.customer_id = uuid4()
     return doc
 
@@ -101,6 +102,7 @@ async def test_stale_document_indexing_marked_failed_and_doc_updated():
     assert doc.status == DocumentStatus.FAILED.value
     assert doc.error_code == DocumentErrorCode.EMBEDDING_FAILED.value
     assert doc.error_message == "Task staled"
+    assert isinstance(doc.finished_at, datetime)
     session.commit.assert_awaited_once()
 
 
@@ -244,6 +246,7 @@ async def test_matching_stage_fails_document(doc_status, stage, expected_code):
     assert doc.status == DocumentStatus.FAILED.value
     assert doc.error_code == expected_code
     assert doc.error_message == "Task staled"
+    assert isinstance(doc.finished_at, datetime)
 
 
 @pytest.mark.parametrize(
@@ -282,6 +285,7 @@ async def test_stale_task_does_not_touch_document_that_left_the_stage(doc_status
     assert doc.status == doc_status
     assert doc.error_code is None
     assert doc.error_message is None
+    assert doc.finished_at is None
     repo.mark_failed.assert_awaited_once_with(
         task_id="t1",
         error_code=TaskErrorCode.TASK_STUCK.value,
@@ -314,6 +318,7 @@ async def test_stale_task_without_matching_stage_leaves_document(doc_status, sta
     assert doc.status == doc_status
     assert doc.error_code is None
     assert doc.error_message is None
+    assert doc.finished_at is None
     repo.mark_failed.assert_awaited_once()
 
 

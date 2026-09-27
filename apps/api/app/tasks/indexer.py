@@ -36,16 +36,6 @@ from app.tasks.tracker import TaskTracker
 
 logger = logging.getLogger(__name__)
 
-PROCESSING_STATUSES = {
-    DocumentStatus.PARSING,
-    DocumentStatus.PARSED,
-    DocumentStatus.CHUNKING,
-    DocumentStatus.CHUNKED,
-    DocumentStatus.EMBEDDING,
-    DocumentStatus.EMBEDDED,
-    DocumentStatus.INDEXING,
-}
-
 _STAGE_TO_CODE = {
     TaskStage.PARSE: DocumentErrorCode.PARSE_ERROR,
     TaskStage.CHUNK: DocumentErrorCode.CHUNK_ERROR,
@@ -79,9 +69,10 @@ async def _mark_parent_terminal_failure(
     async with SessionLocal() as session:
         doc = await session.get(KnowledgeDocument, UUID(document_id))
         if doc is not None and doc.customer_id == cust_uuid:
-            doc.status = "failed"
+            doc.status = DocumentStatus.FAILED.value
             doc.error_code = _STAGE_TO_CODE[stage]
             doc.error_message = message
+            doc.finished_at = datetime.now(timezone.utc)
         tracker = TaskTracker(
             session=session,
             task_id=task_id,

@@ -1,5 +1,6 @@
 import asyncio
 from contextlib import asynccontextmanager
+from datetime import datetime
 from unittest.mock import ANY, AsyncMock, MagicMock, patch
 from uuid import UUID, uuid4
 
@@ -11,6 +12,7 @@ from app.core.enums import DocumentStatus, TaskStage
 from app.models.phase2 import KnowledgeDocument, KnowledgeChunk, PipelineOutbox
 from app.tasks.indexer import (
     _is_document_cancellable,
+    _mark_parent_terminal_failure,
     _run_chunking,
     _run_embedding,
     _run_indexing,
@@ -48,6 +50,7 @@ def make_doc(doc_id: str, cust_id: str, status: str) -> MagicMock:
     doc.embedded_chunk_count = 0
     doc.progress = 0
     doc.started_at = None
+    doc.finished_at = None
     return doc
 
 
@@ -961,6 +964,66 @@ class TestIsDocumentCancellable:
         )
 
         assert result is False
+
+
+class TestMarkParentTerminalFailure:
+    """Терминальный сбой обязан закрывать пару started_at/finished_at.
+
+    finished_at писался только на успехе (_run_indexing), поэтому документ в
+    failed отдавал started_at с пустым finished_at и длительность прогона
+    посчитать было нельзя.
+    """
+
+    @patch("app.tasks.indexer.SessionLocal")
+    def test_terminal_failure_sets_failed_and_finished_at(
+        self, mock_session_local, document_id, customer_id
+    ):
+        doc = make_doc(document_id, customer_id, DocumentStatus.EMBEDDING.value)
+        doc.error_code = None
+        doc.error_message = None
+        fake = FakeSession(doc)
+        mock_session_local.return_value = fake.session
+
+        asyncio.run(
+            _mark_parent_terminal_failure(
+                task_id="celery-root-1",
+                customer_id=customer_id,
+                document_id=document_id,
+                stage=TaskStage.EMBED,
+                message="Embedding not complete",
+            )
+        )
+
+        assert doc.status == DocumentStatus.FAILED.value
+        assert doc.error_message == "Embedding not complete"
+        assert isinstance(doc.finished_at, datetime)
+        fake.session.commit.assert_awaited_once()
+
+    @patch("app.tasks.indexer.SessionLocal")
+    def test_terminal_failure_keeps_finished_at_untouched_for_other_tenant(
+        self, mock_session_local, document_id, customer_id
+    ):
+        doc = make_doc(document_id, customer_id, DocumentStatus.EMBEDDING.value)
+        doc.customer_id = uuid4()
+        doc.error_code = None
+        doc.error_message = None
+        fake = FakeSession(doc)
+        mock_session_local.return_value = fake.session
+
+        asyncio.run(
+            _mark_parent_terminal_failure(
+                task_id="celery-root-1",
+                customer_id=customer_id,
+                document_id=document_id,
+                stage=TaskStage.EMBED,
+                message="Embedding not complete",
+            )
+        )
+
+        assert doc.status == DocumentStatus.EMBEDDING.value
+        assert doc.finished_at is None
+        assert doc.error_message is None
+        fake.session.commit.assert_awaited_once()
 
 
 class TestRetryExhaustionTerminalFailure:

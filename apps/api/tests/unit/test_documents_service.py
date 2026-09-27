@@ -1,4 +1,5 @@
 import asyncio
+from datetime import datetime, timezone
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
@@ -161,6 +162,9 @@ class TestRetryDocument:
                 assert doc.embedded_chunk_count == 5
             assert doc.error_code is None
             assert doc.error_message is None
+            # Документ снова в работе: finished_at предыдущей попытки не должен
+            # оставаться, started_at (отсчёт с первой попытки) — сохраняется.
+            assert doc.finished_at is None
             service.db.commit.assert_awaited()
 
             entries = outbox_entries(service.db)
@@ -171,6 +175,38 @@ class TestRetryDocument:
                 "customer_id": str(doc.customer_id),
             }
             assert result is doc
+
+    def test_retry_clears_finished_at_but_keeps_started_at(self):
+        """finished_at терминальной попытки не должен пережить перезапуск.
+
+        started_at ставится один раз в _run_parsing и намеренно сохраняется,
+        поэтому пара всегда читается как «от начала первой попытки до конца
+        текущей». Если finished_at не обнулить, документ в активном статусе
+        выглядел бы завершённым.
+        """
+        doc = make_doc(status=DocumentStatus.FAILED)
+        doc.error_code = DocumentErrorCode.EMBEDDING_FAILED
+        started = datetime(2026, 1, 2, 3, 4, 5, tzinfo=timezone.utc)
+        finished = datetime(2026, 1, 2, 3, 9, 5, tzinfo=timezone.utc)
+        doc.started_at = started
+        doc.finished_at = finished
+        service = make_service()
+        service.db.execute = AsyncMock(return_value=_mock_find_document_result(doc))
+        service.db.commit = AsyncMock()
+        service.db.rollback = AsyncMock()
+        service.db.refresh = AsyncMock()
+
+        with patch(
+            "app.services.knowledge.documents._PIPELINE_STAGE_TASK",
+            {DocumentStatus.CHUNKED: STAGE_TASK_EMBED},
+        ):
+            asyncio.run(
+                service.retry_document(customer_id=doc.customer_id, document_id=doc.id)
+            )
+
+        assert doc.status == DocumentStatus.CHUNKED
+        assert doc.finished_at is None
+        assert doc.started_at == started
 
     def test_retry_maps_embedding_status_to_embed_stage(self):
         """Документ, застрявший в 'embedding', обязан продолжить эмбеддинг.
@@ -265,3 +301,58 @@ class TestCancelInflightTasks:
         mock_release.assert_awaited_once_with(
             customer_id=str(doc.customer_id), owner_id="task-1"
         )
+
+    @patch("app.services.knowledge.documents.KnowledgeService._cancel_inflight_tasks")
+    @pytest.mark.parametrize(
+        "status",
+        [
+            DocumentStatus.UPLOADED,
+            DocumentStatus.PARSING,
+            DocumentStatus.PARSED,
+            DocumentStatus.CHUNKING,
+            DocumentStatus.CHUNKED,
+            DocumentStatus.EMBEDDING,
+            DocumentStatus.EMBEDDED,
+            DocumentStatus.INDEXING,
+        ],
+    )
+    def test_delete_cancels_inflight_for_every_non_terminal_status(
+        self, mock_cancel, status
+    ):
+        """Регрессия: uploaded/embedded выпадали из набора и теряли отмену задач.
+
+        В окне embedded->indexing задача индексации уже опубликована, но ещё не
+        стартовала: её BackgroundTask без отмены навсегда остаётся pending, т.к.
+        resource_id не имеет FK на документ, а reconcile смотрит только на
+        processing.
+        """
+        service = make_service()
+        doc = make_doc(status=status)
+        doc.parsed_artifact_path = None
+        service.db.execute = AsyncMock(return_value=_mock_find_document_result(doc))
+        service.db.delete = AsyncMock()
+        service.db.commit = AsyncMock()
+
+        asyncio.run(
+            service.delete_document(customer_id=doc.customer_id, document_id=doc.id)
+        )
+
+        mock_cancel.assert_awaited_once_with(doc)
+        service.db.delete.assert_awaited_once_with(doc)
+
+    @patch("app.services.knowledge.documents.KnowledgeService._cancel_inflight_tasks")
+    @pytest.mark.parametrize("status", [DocumentStatus.READY, DocumentStatus.FAILED])
+    def test_delete_skips_cancellation_for_terminal_status(self, mock_cancel, status):
+        service = make_service()
+        doc = make_doc(status=status)
+        doc.parsed_artifact_path = None
+        service.db.execute = AsyncMock(return_value=_mock_find_document_result(doc))
+        service.db.delete = AsyncMock()
+        service.db.commit = AsyncMock()
+
+        asyncio.run(
+            service.delete_document(customer_id=doc.customer_id, document_id=doc.id)
+        )
+
+        mock_cancel.assert_not_awaited()
+        service.db.delete.assert_awaited_once_with(doc)

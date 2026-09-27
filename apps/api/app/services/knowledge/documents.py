@@ -25,12 +25,14 @@ from app.tasks.outbox import (
 
 logger = logging.getLogger(__name__)
 
-PROCESSING_STATUSES = {
+IN_FLIGHT_STATUSES = {
+    DocumentStatus.UPLOADED,
     DocumentStatus.PARSING,
     DocumentStatus.PARSED,
     DocumentStatus.CHUNKING,
     DocumentStatus.CHUNKED,
     DocumentStatus.EMBEDDING,
+    DocumentStatus.EMBEDDED,
     DocumentStatus.INDEXING,
 }
 
@@ -248,7 +250,7 @@ class KnowledgeService:
     async def delete_document(self, customer_id: UUID, document_id: UUID) -> None:
         doc = await self.get_document_by_id(customer_id, document_id)
 
-        if doc.status in PROCESSING_STATUSES:
+        if doc.status in IN_FLIGHT_STATUSES:
             await self._cancel_inflight_tasks(doc)
 
         if doc.parsed_artifact_path:
@@ -307,6 +309,10 @@ class KnowledgeService:
 
         doc.error_code = None
         doc.error_message = None
+        # Документ снова в работе: предыдущая попытка завершена, её finished_at
+        # больше не относится к текущему прогону. started_at не сбрасывается —
+        # отсчёт ведётся с начала первой попытки.
+        doc.finished_at = None
 
         try:
             # Неотправленная запись (например, документ признан failed

@@ -518,6 +518,57 @@ class TestDocumentDeletion:
         assert response.status_code == status.HTTP_204_NO_CONTENT
         mock_cancel.assert_called_once_with(doc)
 
+    @pytest.mark.parametrize(
+        "doc_status",
+        [
+            DocumentStatus.UPLOADED,
+            DocumentStatus.PARSED,
+            DocumentStatus.CHUNKED,
+            DocumentStatus.EMBEDDED,
+        ],
+    )
+    @patch("sqlalchemy.ext.asyncio.AsyncSession.execute")
+    @patch("sqlalchemy.ext.asyncio.AsyncSession.delete")
+    @patch("app.integrations.storage.s3_client.Boto3S3StorageClient.delete_object")
+    @patch("app.services.knowledge.documents.KnowledgeService._cancel_inflight_tasks")
+    def test_delete_checkpoint_status_cancels_tasks(
+        self,
+        mock_cancel,
+        mock_delete_object,
+        mock_db_delete,
+        mock_execute,
+        client: TestClient,
+        tenant_a_headers: dict,
+        doc_status,
+    ):
+        """Контрольные точки между стадиями тоже обязаны отменять задачи.
+
+        uploaded/parsed/chunked/embedded выпадали из набора in-flight статусов,
+        поэтому delete в этих окнах не вызывал _cancel_inflight_tasks: задача
+        уже опубликована, но ещё не стартовала, её BackgroundTask оставался
+        pending навсегда (resource_id без FK, reconcile смотрит только на
+        processing).
+        """
+        doc = MagicMock(spec=KnowledgeDocument)
+        doc.id = TEST_DOC_ID
+        doc.customer_id = TENANT_A_CUSTOMER_ID
+        doc.status = doc_status
+        doc.file_path = TEST_FILE_PATH
+        doc.parsed_artifact_path = None
+
+        mock_user_res = MagicMock()
+        mock_user_res.scalars.return_value.first.return_value = MOCK_USER_TENANT_A
+        mock_doc_res = MagicMock()
+        mock_doc_res.scalar_one_or_none.return_value = doc
+        mock_execute.side_effect = [mock_user_res, mock_doc_res]
+
+        response = client.delete(
+            f"/api/v1/knowledge/documents/{TEST_DOC_ID}",
+            headers=tenant_a_headers,
+        )
+        assert response.status_code == status.HTTP_204_NO_CONTENT
+        mock_cancel.assert_called_once_with(doc)
+
     @patch("sqlalchemy.ext.asyncio.AsyncSession.execute")
     @patch("sqlalchemy.ext.asyncio.AsyncSession.delete")
     @patch("app.integrations.storage.s3_client.Boto3S3StorageClient.delete_object")

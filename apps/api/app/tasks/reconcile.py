@@ -79,6 +79,7 @@ async def _reconcile() -> int:
                         doc.status = DocumentStatus.FAILED.value
                         doc.error_code = _STAGE_TO_CODE[active_stage]
                         doc.error_message = "Task staled"
+                        doc.finished_at = datetime.now(timezone.utc)
                     else:
                         logger.info(
                             "Stale task %s (stage=%s) skipped: document %s is in "
