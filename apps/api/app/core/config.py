@@ -409,12 +409,57 @@ class Settings(BaseSettings):
 
     EMBEDDING_MAX_CONCURRENCY: int = Field(
         default=5,
+        gt=0,
         description="Максимум одновременных запросов к embedding API",
     )
 
     EMBEDDING_BATCH_SIZE: int = Field(
         default=20,
+        gt=0,
+        le=2048,
         description="Максимальный размер батча у эмбеддинга",
+    )
+
+    EMBEDDING_BATCH_MAX_CHARS: int | None = Field(
+        default=10_000_000,
+        description="Максимальная сумма символов в одном provider-batch (опционально)",
+    )
+
+    EMBEDDING_BATCH_MAX_TOKENS: int | None = Field(
+        default=None,
+        description="Максимальная оценка токенов в одном provider-batch (опционально)",
+    )
+
+    EMBEDDING_CONCURRENCY_PER_WORKER: int | None = Field(
+        default=None,
+        description="Общий лимит одновременных batch-запросов на worker (опционально)",
+    )
+
+    EMBEDDING_RETRY_BACKOFF_BASE: float = Field(
+        default=0.5,
+        gt=0,
+        description="Пауза между retry для эмбеддингов (секунды)",
+    )
+
+    EMBEDDING_DIMENSIONS: int = Field(
+        default=1536,
+        gt=0,
+        description="Размерность вектора эмбеддинга",
+    )
+
+    EMBEDDING_VERSION: str = Field(
+        default="v1",
+        description="Версия embedding-алгоритма/формата",
+    )
+
+    CHUNKING_VERSION: str = Field(
+        default="v1",
+        description="Версия алгоритма чанкинга",
+    )
+
+    EMBEDDING_REQUEST_TIMEOUT_SECONDS: float | None = Field(
+        default=None,
+        description="Общий таймаут запроса на provider-batch (секунды)",
     )
 
     @field_validator("EMBEDDING_PROVIDER", mode="after")
