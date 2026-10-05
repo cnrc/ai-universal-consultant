@@ -18,16 +18,25 @@ class RagRepository(BaseTenantRepository[KnowledgeChunk]):
         distance = KnowledgeChunk.embedding.cosine_distance(query_embedding)
 
         ready_docs = (
-            select(KnowledgeDocument.id)
+            select(
+                KnowledgeDocument.id.label("document_id"),
+                KnowledgeDocument.active_document_version.label("active_version"),
+            )
             .where(KnowledgeDocument.customer_id == self.current_customer_id)
             .where(KnowledgeDocument.status == DocumentStatus.READY.value)
+            .where(KnowledgeDocument.active_document_version.isnot(None))
+            .subquery()
         )
 
         stmt = (
             select(KnowledgeChunk)
+            .join(
+                ready_docs,
+                (KnowledgeChunk.document_id == ready_docs.c.document_id)
+                & (KnowledgeChunk.document_version == ready_docs.c.active_version),
+            )
             .where(KnowledgeChunk.customer_id == self.current_customer_id)
             .where(KnowledgeChunk.embedding.is_not(None))
-            .where(KnowledgeChunk.document_id.in_(ready_docs))
             .order_by(distance)
             .limit(top_k)
         )
