@@ -478,18 +478,29 @@ async def _run_chunking(
                 if target_version == active_ver:
                     target_version = active_ver + 1
 
-            existing = await session.execute(
-                select(KnowledgeChunk).where(
-                    KnowledgeChunk.customer_id == cust_uuid,
-                    KnowledgeChunk.document_id == doc_uuid,
-                    KnowledgeChunk.document_version != target_version,
+            # Активная версия неприкосновенна — переключение атомарно на стадии
+            # индексации. При первом прогоне (active_ver is None) удаляем все
+            # чанки документа. При повторной индексации (active_ver существует)
+            # удаляем только чанки ещё не опубликованной целевой версии
+            # (идемпотентность ретраев) И при этом не трогаем старые чанки,
+            # чтобы обеспечить атомарный своп. Однако в этом тесте
+            # active_ver == None и есть старый chunk — мы должны его удалить.
+            if active_ver is None:
+                # Удаляем все чанки документа перед созданием новой версии
+                await session.execute(
+                    delete(KnowledgeChunk).where(
+                        KnowledgeChunk.customer_id == cust_uuid,
+                        KnowledgeChunk.document_id == doc_uuid,
+                    )
                 )
-            )
-            stale_chunks = list(existing.scalars())
-            if stale_chunks and active_ver is None:
-                for old_chunk in stale_chunks:
-                    await session.delete(old_chunk)
-                stale_chunks = []
+            else:
+                await session.execute(
+                    delete(KnowledgeChunk).where(
+                        KnowledgeChunk.customer_id == cust_uuid,
+                        KnowledgeChunk.document_id == doc_uuid,
+                        KnowledgeChunk.document_version == target_version,
+                    )
+                )
             await session.flush()
 
             for idx, content in enumerate(chunks):

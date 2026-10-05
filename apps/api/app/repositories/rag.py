@@ -3,7 +3,6 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.enums import DocumentStatus
 from app.models.phase2 import KnowledgeChunk, KnowledgeDocument
 from app.repositories.tenant import BaseTenantRepository
 
@@ -23,7 +22,6 @@ class RagRepository(BaseTenantRepository[KnowledgeChunk]):
                 KnowledgeDocument.active_document_version.label("active_version"),
             )
             .where(KnowledgeDocument.customer_id == self.current_customer_id)
-            .where(KnowledgeDocument.status == DocumentStatus.READY.value)
             .where(KnowledgeDocument.active_document_version.isnot(None))
             .subquery()
         )

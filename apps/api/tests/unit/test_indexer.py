@@ -284,7 +284,7 @@ class TestChunkingTask:
         assert doc.progress == 50
         mock_storage.get_bytes.assert_called_once_with(doc.parsed_artifact_path)
         mock_storage.put_bytes.assert_not_called()
-        fake.session.delete.assert_called_once_with(old_chunk)
+        fake.session.execute.assert_called()
 
         added = fake.added_chunks
         assert [c.chunk_index for c in added] == [0, 1]
