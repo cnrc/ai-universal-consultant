@@ -1,6 +1,17 @@
 import logging
 
+from app.core.config import settings
+
 logger = logging.getLogger(__name__)
+
+
+def get_chunking_version(
+    chunk_size: int | None = None, overlap: int | None = None
+) -> str:
+    cs = chunk_size or settings.KNOWLEDGE_CHUNK_SIZE
+    ov = overlap or settings.KNOWLEDGE_CHUNK_OVERLAP
+    # Deterministic version string based on params + algorithm
+    return f"v1-cs{cs}-ov{ov}"
 
 
 def chunk_text(
