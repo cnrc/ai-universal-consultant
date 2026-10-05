@@ -9,7 +9,8 @@ from celery.exceptions import MaxRetriesExceededError, Retry
 
 from app.core.config import settings
 from app.core.enums import DocumentStatus, TaskStage
-from app.models.phase2 import KnowledgeDocument, KnowledgeChunk, PipelineOutbox
+from app.models.phase2 import KnowledgeChunk, KnowledgeDocument, PipelineOutbox
+from app.tasks.chunker import get_chunking_version
 from app.tasks.indexer import (
     _is_document_cancellable,
     _mark_parent_terminal_failure,
@@ -51,6 +52,13 @@ def make_doc(doc_id: str, cust_id: str, status: str) -> MagicMock:
     doc.progress = 0
     doc.started_at = None
     doc.finished_at = None
+    doc.content_hash = None
+    doc.embedding_provider = None
+    doc.embedding_model = None
+    doc.embedding_version = None
+    doc.chunking_version = None
+    doc.document_version = 1
+    doc.active_document_version = None
     return doc
 
 
@@ -103,6 +111,23 @@ def make_chunk(content: str) -> MagicMock:
     chunk.content = content
     chunk.embedding = None
     return chunk
+
+
+def _static_batches(vectors):
+    """Адаптер-заглушка: отдаёт готовые векторы одним батчем."""
+
+    async def _iter(texts, budget=None):
+        yield [(i, vector) for i, vector in enumerate(vectors)]
+
+    return _iter
+
+
+def _build_session(doc, chunks):
+    fake = FakeSession(doc)
+    fake.mock_result.scalars.return_value.all.return_value = chunks
+    # уже встроенные чанки: без этого session.scalar вернёт MagicMock
+    fake.session.scalar = AsyncMock(return_value=0)
+    return fake
 
 
 def _noop_tenant_slot(*args, **kwargs):
@@ -395,11 +420,7 @@ class TestChunkingTask:
 
 class TestEmbeddingTask:
     def _build_session(self, doc, chunks):
-        fake = FakeSession(doc)
-        fake.mock_result.scalars.return_value.all.return_value = chunks
-        # уже встроенные чанки: без этого session.scalar вернёт MagicMock
-        fake.session.scalar = AsyncMock(return_value=0)
-        return fake
+        return _build_session(doc, chunks)
 
     @patch("app.tasks.indexer.create_embedding_adapter")
     @patch("app.tasks.indexer.SessionLocal")
@@ -419,12 +440,11 @@ class TestEmbeddingTask:
 
         vectors = [[0.1] * 1536, [0.2] * 1536]
         mock_adapter = MagicMock()
-        mock_adapter.embed = AsyncMock(return_value=vectors)
+        mock_adapter.iter_embed_batches = _static_batches(vectors)
         mock_create_adapter.return_value = mock_adapter
 
         asyncio.run(_run_embedding(document_id, customer_id, parent_task_id="parent-1"))
 
-        mock_adapter.embed.assert_awaited_once_with(["chunk1", "chunk2"], budget=ANY)
         assert [c.embedding for c in chunks] == vectors
         assert doc.embedded_chunk_count == 2
         assert doc.progress == 75
@@ -458,16 +478,20 @@ class TestEmbeddingTask:
         mock_session_local.return_value = fake.session
 
         mock_adapter = MagicMock()
-        mock_adapter.embed = AsyncMock(return_value=[[0.1] * 1536])
+        captured = {}
+
+        async def fake_iter(texts, budget=None):
+            captured["budget"] = budget
+            yield [(0, [0.1] * 1536)]
+
+        mock_adapter.iter_embed_batches = fake_iter
         mock_create_adapter.return_value = mock_adapter
 
         asyncio.run(
             _run_embedding(document_id, customer_id, parent_task_id="test-parent-id")
         )
 
-        mock_adapter.embed.assert_awaited_once()
-        _, kwargs = mock_adapter.embed.call_args
-        passed_budget = kwargs.get("budget")
+        passed_budget = captured.get("budget")
         assert isinstance(passed_budget, TimeBudget)
         assert passed_budget._budget == settings.BACKGROUND_REQUEST_BUDGET
 
@@ -480,14 +504,18 @@ class TestEmbeddingTask:
         budget = TimeBudget(300.0)
 
         with patch(
+            "app.tasks.embeddings.provider_embed_batch", new_callable=AsyncMock
+        ) as mock_batch, patch(
             "app.tasks.embeddings.embed_text", new_callable=AsyncMock
         ) as mock_embed:
+            mock_batch.side_effect = lambda texts, budget=None: [
+                [0.1, 0.2] for _ in texts
+            ]
             mock_embed.return_value = [0.1, 0.2]
 
             res_list = await adapter.embed(["test1", "test2"], budget=budget)
             assert len(res_list) == 2
-            assert mock_embed.call_count == 2
-            for call in mock_embed.call_args_list:
+            for call in mock_batch.call_args_list:
                 assert call.kwargs.get("budget") is budget
 
             res_one = await adapter.embed_one("test3", budget=budget)
@@ -546,7 +574,12 @@ class TestEmbeddingTask:
         mock_session_local.return_value = fake.session
 
         mock_adapter = MagicMock()
-        mock_adapter.embed = AsyncMock(side_effect=RuntimeError("provider timeout"))
+
+        async def failing_iter(texts, budget=None):
+            raise RuntimeError("provider timeout")
+            yield  # pragma: no cover
+
+        mock_adapter.iter_embed_batches = failing_iter
         mock_create_adapter.return_value = mock_adapter
 
         with pytest.raises(RuntimeError, match="provider timeout"):
@@ -575,12 +608,19 @@ class TestEmbeddingTask:
         mock_is_cancellable.return_value = True
 
         mock_adapter = MagicMock()
-        mock_adapter.embed = AsyncMock()
+        called = {"n": 0}
+
+        async def never_iter(texts, budget=None):
+            called["n"] += 1
+            return
+            yield  # pragma: no cover
+
+        mock_adapter.iter_embed_batches = never_iter
         mock_create_adapter.return_value = mock_adapter
 
         asyncio.run(_run_embedding(document_id, customer_id, parent_task_id="parent-1"))
 
-        mock_adapter.embed.assert_not_awaited()
+        assert called["n"] == 0
         assert all(c.embedding is None for c in chunks)
 
     @patch("app.tasks.indexer.create_embedding_adapter")
@@ -600,12 +640,18 @@ class TestEmbeddingTask:
 
         call_texts = []
 
-        async def fake_embed(texts, budget=None):
-            call_texts.append(list(texts))
-            return [[float(i)] * 1536 for i in range(len(texts))]
+        async def fake_iter(texts, budget=None):
+            from app.tasks.embeddings import split_into_batches
+
+            for provider_batch in split_into_batches(texts):
+                call_texts.append(list(provider_batch))
+                yield [
+                    (texts.index(t), [float(i)] * 1536)
+                    for i, t in enumerate(provider_batch)
+                ]
 
         mock_adapter = MagicMock()
-        mock_adapter.embed = AsyncMock(side_effect=fake_embed)
+        mock_adapter.iter_embed_batches = fake_iter
         mock_create_adapter.return_value = mock_adapter
 
         with patch.object(settings, "EMBEDDING_BATCH_SIZE", 20):
@@ -643,8 +689,9 @@ class TestIndexingTask:
         assert doc.status == DocumentStatus.READY
         assert doc.progress == 100
         assert doc.finished_at is not None
-        # INDEXING + READY
-        assert fake.session.commit.await_count == 2
+        assert doc.active_document_version == doc.document_version
+        # INDEXING + атомарное переключение + очистка прошлых версий
+        assert fake.session.commit.await_count == 3
 
     @patch("app.tasks.indexer.SessionLocal")
     def test_index_rejects_document_with_unembedded_chunks(
@@ -1278,3 +1325,218 @@ class TestChildTaskRowConsistency:
             code=ANY,
             message=ANY,
         )
+
+
+class TestVersionedReindex:
+    """Безопасная повторная индексация и изоляция версий."""
+
+    @patch("app.tasks.indexer.chunk_text")
+    @patch("app.tasks.indexer.get_storage_client")
+    @patch("app.tasks.indexer.SessionLocal")
+    def test_reindex_creates_new_version_and_keeps_active_version(
+        self,
+        mock_session_local,
+        mock_get_storage,
+        mock_chunk_text,
+        document_id,
+        customer_id,
+    ):
+        doc = make_doc(document_id, customer_id, DocumentStatus.PARSED)
+        doc.document_version = 1
+        doc.active_document_version = 1
+        active_chunk = make_chunk("old content")
+        active_chunk.document_version = 1
+        fake = FakeSession(doc, existing_chunks=[active_chunk])
+        mock_session_local.return_value = fake.session
+
+        mock_storage = MagicMock()
+        mock_storage.get_bytes.return_value = b"parsed artifact text"
+        mock_get_storage.return_value = mock_storage
+        mock_chunk_text.return_value = ["new1", "new2"]
+
+        asyncio.run(_run_chunking(document_id, customer_id, parent_task_id="parent-1"))
+
+        assert doc.document_version == 2
+        # Активная версия не переключается до успешной индексации.
+        assert doc.active_document_version == 1
+        assert doc.status == DocumentStatus.CHUNKED
+        added = fake.added_chunks
+        assert [c.chunk_index for c in added] == [0, 1]
+        assert all(c.document_version == 2 for c in added)
+        assert all(c.embedding is None for c in added)
+        fake.session.delete.assert_not_called()
+
+    @patch("app.tasks.indexer.chunk_text")
+    @patch("app.tasks.indexer.get_storage_client")
+    @patch("app.tasks.indexer.SessionLocal")
+    def test_first_index_creates_version_one_and_activates_it(
+        self,
+        mock_session_local,
+        mock_get_storage,
+        mock_chunk_text,
+        document_id,
+        customer_id,
+    ):
+        doc = make_doc(document_id, customer_id, DocumentStatus.PARSED)
+        fake = FakeSession(doc, existing_chunks=[])
+        mock_session_local.return_value = fake.session
+
+        mock_storage = MagicMock()
+        mock_storage.get_bytes.return_value = b"parsed artifact text"
+        mock_get_storage.return_value = mock_storage
+        mock_chunk_text.return_value = ["chunk1"]
+
+        asyncio.run(_run_chunking(document_id, customer_id, parent_task_id="parent-1"))
+
+        assert doc.document_version == 1
+        assert doc.active_document_version is None
+        added = fake.added_chunks
+        assert [c.document_version for c in added] == [1]
+
+    @patch("app.tasks.indexer._is_document_cancellable", new_callable=AsyncMock)
+    @patch("app.tasks.indexer.create_embedding_adapter")
+    @patch("app.tasks.indexer.SessionLocal")
+    def test_failed_embedding_keeps_previous_active_version(
+        self,
+        mock_session_local,
+        mock_create_adapter,
+        mock_is_cancellable,
+        document_id,
+        customer_id,
+    ):
+        doc = make_doc(document_id, customer_id, DocumentStatus.CHUNKED)
+        doc.document_version = 2
+        doc.active_document_version = 1
+        chunks = [make_chunk("c1"), make_chunk("c2")]
+        for c in chunks:
+            c.document_version = 2
+        fake = _build_session(doc, chunks)
+        mock_session_local.return_value = fake.session
+        mock_is_cancellable.return_value = False
+
+        async def failing_iter(texts, budget=None):
+            raise RuntimeError("provider down")
+            yield  # pragma: no cover
+
+        mock_adapter = MagicMock()
+        mock_adapter.iter_embed_batches = failing_iter
+        mock_create_adapter.return_value = mock_adapter
+
+        with pytest.raises(RuntimeError, match="provider down"):
+            asyncio.run(
+                _run_embedding(document_id, customer_id, parent_task_id="parent-1")
+            )
+
+        # Рабочая версия не тронута: ни статус READY, ни переключение версии.
+        assert doc.active_document_version == 1
+        assert doc.status == DocumentStatus.EMBEDDING
+        assert all(c.embedding is None for c in chunks)
+
+    @patch("app.tasks.indexer._is_document_cancellable", new_callable=AsyncMock)
+    @patch("app.tasks.indexer.create_embedding_adapter")
+    @patch("app.tasks.indexer.SessionLocal")
+    def test_partial_batch_failure_keeps_already_committed_embeddings(
+        self,
+        mock_session_local,
+        mock_create_adapter,
+        mock_is_cancellable,
+        document_id,
+        customer_id,
+    ):
+        doc = make_doc(document_id, customer_id, DocumentStatus.CHUNKED)
+        doc.document_version = 1
+        doc.active_document_version = 1
+        chunks = [make_chunk(f"c{i}") for i in range(4)]
+        for c in chunks:
+            c.document_version = 1
+        fake = _build_session(doc, chunks)
+        mock_session_local.return_value = fake.session
+        mock_is_cancellable.return_value = False
+
+        async def flaky_iter(texts, budget=None):
+            yield [(0, [0.1] * 1536), (1, [0.2] * 1536)]
+            raise RuntimeError("batch 2 failed")
+
+        mock_adapter = MagicMock()
+        mock_adapter.iter_embed_batches = flaky_iter
+        mock_create_adapter.return_value = mock_adapter
+
+        with patch.object(settings, "EMBEDDING_BATCH_SIZE", 2):
+            with pytest.raises(RuntimeError, match="batch 2 failed"):
+                asyncio.run(
+                    _run_embedding(document_id, customer_id, parent_task_id="parent-1")
+                )
+
+        # Первый батч сохранён, второй не применён — дублирования нет.
+        assert chunks[0].embedding == [0.1] * 1536
+        assert chunks[1].embedding == [0.2] * 1536
+        assert chunks[2].embedding is None
+        assert chunks[3].embedding is None
+        assert fake.session.commit.await_count == 2
+
+    @patch("app.tasks.indexer._is_document_cancellable", new_callable=AsyncMock)
+    @patch("app.tasks.indexer.create_embedding_adapter")
+    @patch("app.tasks.indexer.SessionLocal")
+    def test_embedding_skipped_when_content_and_versions_match(
+        self,
+        mock_session_local,
+        mock_create_adapter,
+        mock_is_cancellable,
+        document_id,
+        customer_id,
+    ):
+        doc = make_doc(document_id, customer_id, DocumentStatus.CHUNKED)
+        doc.document_version = 1
+        doc.active_document_version = 1
+        doc.content_hash = "abc123"
+        doc.embedding_provider = settings.EMBEDDING_PROVIDER
+        doc.embedding_model = settings.EMBEDDING_MODEL
+        doc.embedding_version = settings.EMBEDDING_VERSION
+        doc.chunking_version = get_chunking_version(
+            settings.KNOWLEDGE_CHUNK_SIZE, settings.KNOWLEDGE_CHUNK_OVERLAP
+        )
+        fake = _build_session(doc, [])
+        mock_session_local.return_value = fake.session
+        mock_is_cancellable.return_value = False
+
+        mock_adapter = MagicMock()
+        mock_create_adapter.return_value = mock_adapter
+
+        asyncio.run(_run_embedding(document_id, customer_id, parent_task_id="parent-1"))
+
+        mock_create_adapter.assert_not_called()
+        assert doc.status == DocumentStatus.EMBEDDED
+        assert len(fake.outbox_entries) == 1
+        assert fake.outbox_entries[0].task_name == STAGE_TASK_INDEX
+
+    @patch("app.tasks.indexer.SessionLocal")
+    def test_index_switches_active_version_to_new(
+        self, mock_session_local, document_id, customer_id
+    ):
+        doc = make_doc(document_id, customer_id, DocumentStatus.EMBEDDED)
+        doc.document_version = 2
+        doc.active_document_version = 1
+        fake = FakeSession(doc, unembedded=0)
+        mock_session_local.return_value = fake.session
+
+        asyncio.run(_run_indexing(document_id, customer_id, task_id="task-1"))
+
+        assert doc.active_document_version == 2
+        assert doc.status == DocumentStatus.READY
+
+    @patch("app.tasks.indexer.SessionLocal")
+    def test_index_fails_when_new_version_has_unembedded_chunks(
+        self, mock_session_local, document_id, customer_id
+    ):
+        doc = make_doc(document_id, customer_id, DocumentStatus.EMBEDDED)
+        doc.document_version = 2
+        doc.active_document_version = 1
+        fake = FakeSession(doc, unembedded=4)
+        mock_session_local.return_value = fake.session
+
+        with pytest.raises(RuntimeError, match="4 chunks without embeddings"):
+            asyncio.run(_run_indexing(document_id, customer_id, task_id="task-1"))
+
+        # Переключение не выполнено — старая версия остаётся активной.
+        assert doc.active_document_version == 1
+        assert doc.status == DocumentStatus.INDEXING
