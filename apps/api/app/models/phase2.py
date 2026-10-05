@@ -323,6 +323,37 @@ class KnowledgeDocument(BaseModel):
         String(64),
         nullable=True,
     )
+    content_hash: Mapped[str | None] = mapped_column(
+        String(64),
+        nullable=True,
+        index=True,
+    )
+    embedding_provider: Mapped[str | None] = mapped_column(
+        String(50),
+        nullable=True,
+    )
+    embedding_model: Mapped[str | None] = mapped_column(
+        String(100),
+        nullable=True,
+    )
+    embedding_version: Mapped[str | None] = mapped_column(
+        String(50),
+        nullable=True,
+    )
+    chunking_version: Mapped[str | None] = mapped_column(
+        String(50),
+        nullable=True,
+    )
+    document_version: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=1,
+        server_default=text("1"),
+    )
+    active_document_version: Mapped[int | None] = mapped_column(
+        Integer,
+        nullable=True,
+    )
 
     __table_args__ = (
         UniqueConstraint(
@@ -364,6 +395,13 @@ class KnowledgeChunk(BaseModel):
     chunk_index: Mapped[int] = mapped_column(Integer, nullable=False)
     content: Mapped[str] = mapped_column(Text, nullable=False)
     embedding: Mapped[Optional[Vector]] = mapped_column(Vector(1536), nullable=True)
+    embedding_version: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    document_version: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=1,
+        server_default=text("1"),
+    )
 
     __table_args__ = (
         ForeignKeyConstraint(
