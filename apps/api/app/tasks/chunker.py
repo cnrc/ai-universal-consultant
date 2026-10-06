@@ -10,7 +10,6 @@ def get_chunking_version(
 ) -> str:
     cs = chunk_size or settings.KNOWLEDGE_CHUNK_SIZE
     ov = overlap or settings.KNOWLEDGE_CHUNK_OVERLAP
-    # Deterministic version string based on params + algorithm
     return f"v1-cs{cs}-ov{ov}"
 
 

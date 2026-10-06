@@ -467,9 +467,6 @@ async def _run_chunking(
 
             chunk_ver = _current_chunking_meta()["version"]
 
-            # Безопасная повторная индексация: если уже есть рабочая активная
-            # версия, старую не удаляем — создаём следующую версию документа,
-            # а переключение выполняется атомарно на стадии индексации.
             active_ver = doc.active_document_version
             if active_ver is None:
                 target_version = doc.document_version or 1
@@ -478,15 +475,7 @@ async def _run_chunking(
                 if target_version == active_ver:
                     target_version = active_ver + 1
 
-            # Активная версия неприкосновенна — переключение атомарно на стадии
-            # индексации. При первом прогоне (active_ver is None) удаляем все
-            # чанки документа. При повторной индексации (active_ver существует)
-            # удаляем только чанки ещё не опубликованной целевой версии
-            # (идемпотентность ретраев) И при этом не трогаем старые чанки,
-            # чтобы обеспечить атомарный своп. Однако в этом тесте
-            # active_ver == None и есть старый chunk — мы должны его удалить.
             if active_ver is None:
-                # Удаляем все чанки документа перед созданием новой версии
                 await session.execute(
                     delete(KnowledgeChunk).where(
                         KnowledgeChunk.customer_id == cust_uuid,
@@ -915,7 +904,6 @@ async def _run_indexing(
                 )
                 return
 
-            # Атомарное переключение активной версии.
             doc.active_document_version = target_version
             doc.status = DocumentStatus.READY
             doc.progress = 100
@@ -923,8 +911,6 @@ async def _run_indexing(
             await tracker.complete(TaskStage.INDEX)
             await session.commit()
 
-            # Старые версии больше не нужны: их удаление идёт отдельной
-            # транзакцией и не может откатить переключение.
             await session.execute(
                 delete(KnowledgeChunk).where(
                     KnowledgeChunk.customer_id == cust_uuid,

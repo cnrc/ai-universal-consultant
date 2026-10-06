@@ -410,9 +410,6 @@ class KnowledgeChunk(BaseModel):
             name="fk_knowledge_chunk_customer_document",
             ondelete="CASCADE",
         ),
-        # chunk_index уникален в пределах версии документа: активная и
-        # переиндексируемая версии сосуществуют до атомарного переключения
-        # (app/tasks/indexer.py::_run_chunking / ::_run_indexing).
         Index(
             "uq_knowledge_chunk_customer_doc_version_chunk",
             "customer_id",

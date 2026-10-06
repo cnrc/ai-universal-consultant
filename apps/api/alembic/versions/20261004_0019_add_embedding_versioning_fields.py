@@ -8,7 +8,6 @@ Create Date: 2026-10-04 00:00:00.000000
 from alembic import op
 import sqlalchemy as sa
 
-# revision identifiers, used by Alembic.
 revision = "0019"
 down_revision = "0018"
 branch_labels = None
@@ -16,7 +15,6 @@ depends_on = None
 
 
 def upgrade() -> None:
-    # knowledge_document
     op.add_column(
         "knowledge_document",
         sa.Column("content_hash", sa.String(length=64), nullable=True),
@@ -61,7 +59,6 @@ def upgrade() -> None:
         unique=False,
     )
 
-    # knowledge_chunk
     op.add_column(
         "knowledge_chunk",
         sa.Column("embedding_version", sa.String(length=50), nullable=True),

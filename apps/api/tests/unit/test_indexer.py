@@ -125,7 +125,6 @@ def _static_batches(vectors):
 def _build_session(doc, chunks):
     fake = FakeSession(doc)
     fake.mock_result.scalars.return_value.all.return_value = chunks
-    # уже встроенные чанки: без этого session.scalar вернёт MagicMock
     fake.session.scalar = AsyncMock(return_value=0)
     return fake
 
@@ -695,7 +694,6 @@ class TestIndexingTask:
         assert doc.progress == 100
         assert doc.finished_at is not None
         assert doc.active_document_version == doc.document_version
-        # INDEXING + атомарное переключение + очистка прошлых версий
         assert fake.session.commit.await_count == 3
 
     @patch("app.tasks.indexer.SessionLocal")
@@ -1362,7 +1360,6 @@ class TestVersionedReindex:
         asyncio.run(_run_chunking(document_id, customer_id, parent_task_id="parent-1"))
 
         assert doc.document_version == 2
-        # Активная версия не переключается до успешной индексации.
         assert doc.active_document_version == 1
         assert doc.status == DocumentStatus.CHUNKED
         added = fake.added_chunks
@@ -1438,7 +1435,6 @@ class TestVersionedReindex:
                 _run_embedding(document_id, customer_id, parent_task_id="parent-1")
             )
 
-        # Рабочая версия не тронута: ни статус READY, ни переключение версии.
         assert doc.active_document_version == 1
         assert doc.status == DocumentStatus.EMBEDDING
         assert all(c.embedding is None for c in chunks)
@@ -1478,7 +1474,6 @@ class TestVersionedReindex:
                     _run_embedding(document_id, customer_id, parent_task_id="parent-1")
                 )
 
-        # Первый батч сохранён, второй не применён — дублирования нет.
         assert chunks[0].embedding == [0.1] * 1536
         assert chunks[1].embedding == [0.2] * 1536
         assert chunks[2].embedding is None
@@ -1548,6 +1543,5 @@ class TestVersionedReindex:
         with pytest.raises(RuntimeError, match="4 chunks without embeddings"):
             asyncio.run(_run_indexing(document_id, customer_id, task_id="task-1"))
 
-        # Переключение не выполнено — старая версия остаётся активной.
         assert doc.active_document_version == 1
         assert doc.status == DocumentStatus.INDEXING

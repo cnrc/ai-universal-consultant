@@ -63,7 +63,6 @@ async def embed_batch(
         for item in items:
             embeddings.append(list(item.get("embedding", [])))
     else:
-        # Пытаемся восстановить по порядку, если API вернул нестандартно
         for i in range(len(texts)):
             if i < len(items):
                 embeddings.append(list(items[i].get("embedding", [])))

@@ -23,19 +23,35 @@ async def _create_tenant(session, name: str = "RAG Test Tenant") -> uuid.UUID:
     return account.id
 
 
-async def _create_doc(session, customer_id: uuid.UUID, file_name: str) -> uuid.UUID:
+async def _create_doc(
+    session,
+    customer_id: uuid.UUID,
+    file_name: str,
+    *,
+    status: DocumentStatus = DocumentStatus.READY,
+    document_version: int = 1,
+    active_document_version: int | None = 1,
+) -> uuid.UUID:
     doc = KnowledgeDocument(
         customer_id=customer_id,
         file_name=file_name,
         file_path=f"/tmp/{file_name}",
-        status=DocumentStatus.READY.value,
-        document_version=1,
-        active_document_version=1,
+        status=status.value,
+        document_version=document_version,
+        active_document_version=active_document_version,
     )
     session.add(doc)
     await session.flush()
     await session.refresh(doc)
     return doc.id
+
+
+async def _reopen_for_reindex(session, document_id: uuid.UUID) -> None:
+    doc = await session.get(KnowledgeDocument, document_id, populate_existing=True)
+    assert doc is not None
+    doc.status = DocumentStatus.UPLOADED.value
+    doc.finished_at = None
+    await session.commit()
 
 
 async def _create_chunk(
@@ -285,7 +301,13 @@ class TestDocumentVersioning:
     async def test_reindex_switches_to_new_version_atomically(self, session_factory):
         async with session_factory() as session:
             cid = await _create_tenant(session, "Versioning Tenant")
-            doc_id = await _create_doc(session, cid, "versioned.txt")
+            doc_id = await _create_doc(
+                session,
+                cid,
+                "versioned.txt",
+                status=DocumentStatus.UPLOADED,
+                active_document_version=None,
+            )
             await session.commit()
 
         old_content = "Старая версия документа про возврат товара за 14 дней."
@@ -295,6 +317,9 @@ class TestDocumentVersioning:
             doc = await session.get(KnowledgeDocument, doc_id)
             assert doc is not None
             assert doc.active_document_version == doc.document_version == 1
+
+        async with session_factory() as session:
+            await _reopen_for_reindex(session, doc_id)
 
         new_content = "Новая версия документа про возврат товара за 30 дней."
         await _index_document(session_factory, doc_id, cid, new_content)
@@ -329,7 +354,13 @@ class TestDocumentVersioning:
     ):
         async with session_factory() as session:
             cid = await _create_tenant(session, "Failed Reindex Tenant")
-            doc_id = await _create_doc(session, cid, "failing_reindex.txt")
+            doc_id = await _create_doc(
+                session,
+                cid,
+                "failing_reindex.txt",
+                status=DocumentStatus.UPLOADED,
+                active_document_version=None,
+            )
             await session.commit()
 
         good_content = "Рабочая версия документа про доставку заказов."
@@ -339,6 +370,9 @@ class TestDocumentVersioning:
             doc = await session.get(KnowledgeDocument, doc_id)
             assert doc is not None
             active_before = doc.active_document_version
+
+        async with session_factory() as session:
+            await _reopen_for_reindex(session, doc_id)
 
         import app.tasks.indexer as indexer_module
 
@@ -352,8 +386,15 @@ class TestDocumentVersioning:
 
         failing_adapter = MagicMock()
 
-        async def failing_iter(texts, budget=None):
-            raise RuntimeError("provider unavailable")
+        def failing_iter(texts, budget=None):
+            class _FailingIterator:
+                def __aiter__(self):
+                    return self
+
+                async def __anext__(self):
+                    raise RuntimeError("provider unavailable")
+
+            return _FailingIterator()
 
         failing_adapter.iter_embed_batches = failing_iter
 
@@ -366,10 +407,13 @@ class TestDocumentVersioning:
         ), patch.object(
             indexer_module, "SessionLocal", session_factory
         ):
+            await indexer_module._run_parsing(
+                str(doc_id), str(cid), task_id="test-task-parse-2"
+            )
             await indexer_module._run_chunking(
                 str(doc_id), str(cid), parent_task_id="test-task-chunk-2"
             )
-            with pytest.raises(RuntimeError):
+            with pytest.raises(RuntimeError, match="provider unavailable"):
                 await indexer_module._run_embedding(
                     str(doc_id), str(cid), parent_task_id="test-task-embed-2"
                 )
