@@ -354,7 +354,6 @@ class TestDocumentVersioning:
 
         async def failing_iter(texts, budget=None):
             raise RuntimeError("provider unavailable")
-            yield  # pragma: no cover
 
         failing_adapter.iter_embed_batches = failing_iter
 

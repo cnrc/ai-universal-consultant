@@ -1,4 +1,3 @@
-import json
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
@@ -56,7 +55,9 @@ class TestOpenAIBatchEmbeddings:
             res = await openai_embeddings.embed_batch(["a", "b", "c"])
 
         assert mock_retry.await_count == 1
-        assert mock_retry.await_args.kwargs["backoff_base"] > 0
+        call = mock_retry.await_args
+        assert call is not None
+        assert call.kwargs["backoff_base"] > 0
         assert res == [[0.1], [], []]
 
     @pytest.mark.asyncio

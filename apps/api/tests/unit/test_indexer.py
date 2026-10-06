@@ -575,9 +575,15 @@ class TestEmbeddingTask:
 
         mock_adapter = MagicMock()
 
-        async def failing_iter(texts, budget=None):
-            raise RuntimeError("provider timeout")
-            yield  # pragma: no cover
+        def failing_iter(texts, budget=None):
+            class G:
+                def __aiter__(self):
+                    return self
+
+                async def __anext__(self):
+                    raise RuntimeError("provider timeout")
+
+            return G()
 
         mock_adapter.iter_embed_batches = failing_iter
         mock_create_adapter.return_value = mock_adapter
@@ -610,10 +616,9 @@ class TestEmbeddingTask:
         mock_adapter = MagicMock()
         called = {"n": 0}
 
-        async def never_iter(texts, budget=None):
+        def never_iter(texts, budget=None):
             called["n"] += 1
             return
-            yield  # pragma: no cover
 
         mock_adapter.iter_embed_batches = never_iter
         mock_create_adapter.return_value = mock_adapter
@@ -1414,9 +1419,15 @@ class TestVersionedReindex:
         mock_session_local.return_value = fake.session
         mock_is_cancellable.return_value = False
 
-        async def failing_iter(texts, budget=None):
-            raise RuntimeError("provider down")
-            yield  # pragma: no cover
+        def failing_iter(texts, budget=None):
+            class G:
+                def __aiter__(self):
+                    return self
+
+                async def __anext__(self):
+                    raise RuntimeError("provider down")
+
+            return G()
 
         mock_adapter = MagicMock()
         mock_adapter.iter_embed_batches = failing_iter

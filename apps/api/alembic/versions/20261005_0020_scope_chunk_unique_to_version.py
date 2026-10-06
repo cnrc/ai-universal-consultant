@@ -4,9 +4,8 @@ Revision ID: 0020
 Revises: 0019
 Create Date: 2026-10-05 00:00:00.000000
 """
-from alembic import op
-import sqlalchemy as sa
 
+from alembic import op
 
 revision = "0020"
 down_revision = "0019"
@@ -30,15 +29,13 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     op.drop_index(NEW_INDEX, table_name="knowledge_chunk")
-    op.execute(
-        """
+    op.execute("""
         DELETE FROM knowledge_chunk a USING knowledge_chunk b
         WHERE a.customer_id = b.customer_id
           AND a.document_id = b.document_id
           AND a.chunk_index = b.chunk_index
           AND a.document_version < b.document_version
-        """
-    )
+        """)
     op.create_index(
         OLD_INDEX,
         "knowledge_chunk",
