@@ -9,6 +9,7 @@ from app.models.phase2 import KnowledgeDocument, KnowledgeChunk
 from app.repositories.base import BaseRepository
 from app.services.knowledge.rag import RagService
 from app.models.phase2 import CustomerAccount
+from app.tasks.outbox import clear_pending_outbox
 
 pytestmark = [
     pytest.mark.integration,
@@ -51,6 +52,7 @@ async def _reopen_for_reindex(session, document_id: uuid.UUID) -> None:
     assert doc is not None
     doc.status = DocumentStatus.UPLOADED.value
     doc.finished_at = None
+    await clear_pending_outbox(session, document_id=document_id)
     await session.commit()
 
 
