@@ -78,16 +78,77 @@ export const promptFormSchema = z.object({
 
 export type PromptFormValues = z.infer<typeof promptFormSchema>;
 
+// ─── Manager (сотрудник организации) ──────────────────────────────────────────
+// Поля: full_name (обязательно), email (обязательно), telegram_username
+// (необязательно, 5-32 символа: латиница/цифры/«_», первый символ — буква;
+// ведущий «@» допускается). Правила совпадают с backend (schemas/manager.py).
+
+const TELEGRAM_USERNAME_RE = /^@?[A-Za-z][A-Za-z0-9_]{4,31}$/;
+
+const telegramUsernameField = z
+  .string()
+  .trim()
+  .refine((v) => v === '' || TELEGRAM_USERNAME_RE.test(v), {
+    message: 'Telegram username: 5–32 символа, латиница, цифры и «_», первый символ — буква',
+  });
+
+export const managerContactSchema = z.object({
+  full_name: z.string().trim().min(1, 'Укажите имя менеджера').max(255),
+  email: z
+    .string()
+    .trim()
+    .min(1, 'Укажите email')
+    .max(255)
+    .pipe(z.email('Введите корректный email')),
+  telegram_username: telegramUsernameField,
+});
+
+export type ManagerContactValues = z.infer<typeof managerContactSchema>;
+
+export const managerEditSchema = z.object({
+  full_name: z.string().trim().min(1, 'Укажите имя менеджера').max(255),
+  telegram_username: telegramUsernameField,
+});
+
+export type ManagerEditValues = z.infer<typeof managerEditSchema>;
+
+/** Пустой username превращаем в undefined, «@» в начале убираем. */
+export function normalizeTelegramUsername(value: string): string | undefined {
+  const normalized = value.trim().replace(/^@/, '');
+  return normalized === '' ? undefined : normalized;
+}
+
 // ─── Organization ─────────────────────────────────────────────────────────────
-// Поля: name, description (необязательно), status ('active' | 'archived').
+// Поля: name, description (необязательно), status ('active' | 'archived'),
+// а также первый Manager организации (имя, email, Telegram — необязательно).
 
 export const organizationFormSchema = z.object({
   name: z.string().min(1, 'Название организации обязательно').max(255),
   description: z.string().max(1000).optional(),
   status: z.enum(['active', 'archived']),
+  first_manager: managerContactSchema,
 });
 
 export type OrganizationFormValues = z.infer<typeof organizationFormSchema>;
+
+// ─── Принятие приглашения ─────────────────────────────────────────────────────
+// Минимум 10 символов — как на backend (PASSWORD_MIN_LENGTH).
+
+export const acceptInviteSchema = z
+  .object({
+    password: z
+      .string()
+      .min(10, 'Пароль должен содержать минимум 10 символов')
+      .max(128, 'Пароль не должен быть длиннее 128 символов')
+      .refine((v) => v.trim() !== '', { message: 'Пароль не может состоять из пробелов' }),
+    confirm: z.string(),
+  })
+  .refine((v) => v.password === v.confirm, {
+    path: ['confirm'],
+    message: 'Пароли не совпадают',
+  });
+
+export type AcceptInviteValues = z.infer<typeof acceptInviteSchema>;
 
 // ─── Product ──────────────────────────────────────────────────────────────────
 // Поля: sku (необязательно), name (обязательно), category (необязательно),
