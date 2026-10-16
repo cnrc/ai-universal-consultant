@@ -8,6 +8,7 @@
 
 import argparse
 import asyncio
+import logging
 import uuid
 from pathlib import Path
 
@@ -52,6 +53,8 @@ async def test_migration_backfills_active_version_for_existing_ready_documents(
 
     try:
         await asyncio.to_thread(_downgrade)
+
+        assert not logging.getLogger("app.tasks.tenant_limit").disabled
 
         async with integration_session_factory() as session:
             customer_id = (
