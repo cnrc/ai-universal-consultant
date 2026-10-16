@@ -8,6 +8,12 @@ Create Date: 2026-10-04 00:00:00.000000
 from alembic import op
 import sqlalchemy as sa
 
+BACKFILL_ACTIVE_DOCUMENT_VERSION_SQL = (
+    "UPDATE knowledge_document "
+    "SET active_document_version = 1 "
+    "WHERE status = 'ready' AND active_document_version IS NULL"
+)
+
 revision = "0019"
 down_revision = "0018"
 branch_labels = None
@@ -52,6 +58,7 @@ def upgrade() -> None:
             nullable=True,
         ),
     )
+    op.execute(BACKFILL_ACTIVE_DOCUMENT_VERSION_SQL)
     op.create_index(
         op.f("ix_knowledge_document_content_hash"),
         "knowledge_document",
