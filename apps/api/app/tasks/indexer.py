@@ -63,7 +63,10 @@ def _current_chunking_meta() -> dict:
 
 
 def _is_vectorization_up_to_date(
-    doc: KnowledgeDocument, embed_meta: dict, chunk_meta: dict
+    doc: KnowledgeDocument,
+    embed_meta: dict,
+    chunk_meta: dict,
+    expected_content_hash: str | None = None,
 ) -> bool:
     """Контент и версии алгоритмов не изменились — векторизацию можно пропустить."""
     if not doc.content_hash:
@@ -71,6 +74,8 @@ def _is_vectorization_up_to_date(
     if not doc.active_document_version:
         return False
     if doc.active_document_version != doc.document_version:
+        return False
+    if expected_content_hash is not None and doc.content_hash != expected_content_hash:
         return False
     matches = (
         doc.embedding_provider == embed_meta["provider"]
@@ -314,7 +319,6 @@ async def _run_parsing(document_id: str, customer_id: str, task_id: str) -> None
 
             doc.parsed_artifact_path = artifact_key
             doc.parser_version = get_parser_version()
-            doc.content_hash = _compute_content_hash(raw_text)
             doc.parsed_at = datetime.now(timezone.utc)
             doc.status = DocumentStatus.PARSED
             doc.progress = 25
@@ -450,12 +454,6 @@ async def _run_chunking(
                     )
                     doc.parser_version = parser_version
 
-            chunks = chunk_text(
-                text=raw_text,
-                chunk_size=settings.KNOWLEDGE_CHUNK_SIZE,
-                overlap=settings.KNOWLEDGE_CHUNK_OVERLAP,
-            )
-
             if await _is_document_cancellable(
                 session, doc_uuid, cust_uuid, (DocumentStatus.CHUNKING,)
             ):
@@ -465,7 +463,43 @@ async def _run_chunking(
                 )
                 return
 
-            chunk_ver = _current_chunking_meta()["version"]
+            embed_meta = _current_embedding_meta()
+            chunk_meta = _current_chunking_meta()
+            new_content_hash = _compute_content_hash(raw_text)
+
+            if _is_vectorization_up_to_date(
+                doc, embed_meta, chunk_meta, expected_content_hash=new_content_hash
+            ):
+                logger.info(
+                    "Chunking skipped: content and algorithm versions unchanged "
+                    "for document %s",
+                    document_id,
+                )
+                doc.status = DocumentStatus.CHUNKED
+                doc.progress = 50
+                await tracker.progress(percent=50, stage=TaskStage.CHUNK)
+                entry_id = await enqueue_stage(
+                    session,
+                    document_id=doc_uuid,
+                    customer_id=cust_uuid,
+                    task_name=STAGE_TASK_EMBED,
+                    payload={
+                        "document_id": document_id,
+                        "customer_id": customer_id,
+                        "parent_task_id": parent_task_id,
+                    },
+                )
+                await session.commit()
+                await dispatch_entries(session, [entry_id])
+                return
+
+            chunks = chunk_text(
+                text=raw_text,
+                chunk_size=settings.KNOWLEDGE_CHUNK_SIZE,
+                overlap=settings.KNOWLEDGE_CHUNK_OVERLAP,
+            )
+
+            chunk_ver = chunk_meta["version"]
 
             active_ver = doc.active_document_version
             if active_ver is None:
@@ -508,6 +542,7 @@ async def _run_chunking(
             doc.document_version = target_version
             doc.chunk_count = len(chunks)
             doc.chunking_version = chunk_ver
+            doc.content_hash = new_content_hash
             doc.status = DocumentStatus.CHUNKED
             doc.progress = 50
             await tracker.progress(percent=50, stage=TaskStage.CHUNK)

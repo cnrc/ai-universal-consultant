@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import weakref
 from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator, Iterable
 
@@ -9,6 +10,30 @@ from app.integrations.embeddings import embed_batch as provider_embed_batch
 from app.integrations.embeddings import embed_text
 
 logger = logging.getLogger(__name__)
+
+_worker_semaphores: weakref.WeakKeyDictionary[
+    asyncio.AbstractEventLoop, asyncio.Semaphore
+] = weakref.WeakKeyDictionary()
+
+
+def _worker_semaphore() -> asyncio.Semaphore:
+    """Общий лимит одновременных запросов к embedding API на worker.
+
+    Один семафор на event loop: все адаптеры в одном loop делят лимит
+    EMBEDDING_CONCURRENCY_PER_WORKER, вместо того чтобы ограничивать себя
+    каждый отдельно. WeakKeyDictionary не удерживает завершённый loop
+    в памяти после окончания задачи.
+    """
+    loop = asyncio.get_running_loop()
+    semaphore = _worker_semaphores.get(loop)
+    if semaphore is None:
+        limit = (
+            settings.EMBEDDING_CONCURRENCY_PER_WORKER
+            or settings.EMBEDDING_MAX_CONCURRENCY
+        )
+        semaphore = asyncio.Semaphore(limit)
+        _worker_semaphores[loop] = semaphore
+    return semaphore
 
 
 def split_into_batches(
@@ -93,8 +118,9 @@ class EmbeddingAdapterImpl(EmbeddingAdapter):
     async def _embed_provider_batch(
         self, batch_texts: list[str], budget: TimeBudget | None
     ) -> list[list[float]]:
-        async with self._semaphore:
-            return await provider_embed_batch(batch_texts, budget=budget)
+        async with _worker_semaphore():
+            async with self._semaphore:
+                return await provider_embed_batch(batch_texts, budget=budget)
 
     async def embed_batch(
         self, texts: list[str], budget: TimeBudget | None = None
@@ -137,8 +163,9 @@ class EmbeddingAdapterImpl(EmbeddingAdapter):
     async def embed_one(
         self, text: str, budget: TimeBudget | None = None
     ) -> list[float]:
-        async with self._semaphore:
-            return await embed_text(text, budget=budget)
+        async with _worker_semaphore():
+            async with self._semaphore:
+                return await embed_text(text, budget=budget)
 
 
 def create_embedding_adapter() -> EmbeddingAdapter:
