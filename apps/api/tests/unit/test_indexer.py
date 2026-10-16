@@ -12,6 +12,7 @@ from app.core.enums import DocumentStatus, TaskStage
 from app.models.phase2 import KnowledgeChunk, KnowledgeDocument, PipelineOutbox
 from app.tasks.chunker import get_chunking_version
 from app.tasks.indexer import (
+    _compute_content_hash,
     _is_document_cancellable,
     _mark_parent_terminal_failure,
     _run_chunking,
@@ -382,6 +383,10 @@ class TestChunkingTask:
         doc = make_doc(document_id, customer_id, DocumentStatus.PARSED)
         fake = FakeSession(doc)
         mock_session_local.return_value = fake.session
+
+        mock_storage = MagicMock()
+        mock_storage.get_bytes.return_value = b"parsed artifact text"
+        mock_get_storage.return_value = mock_storage
 
         mock_chunk_text.side_effect = ValueError("bad chunk params")
 
@@ -1545,3 +1550,88 @@ class TestVersionedReindex:
 
         assert doc.active_document_version == 1
         assert doc.status == DocumentStatus.INDEXING
+
+    @patch("app.tasks.indexer.chunk_text")
+    @patch("app.tasks.indexer.get_storage_client")
+    @patch("app.tasks.indexer.SessionLocal")
+    def test_identical_content_reindex_keeps_version(
+        self,
+        mock_session_local,
+        mock_get_storage,
+        mock_chunk_text,
+        document_id,
+        customer_id,
+    ):
+        doc = make_doc(document_id, customer_id, DocumentStatus.PARSED)
+        doc.document_version = 1
+        doc.active_document_version = 1
+        doc.parsed_artifact_path = doc.file_path + PARSED_ARTIFACT_SUFFIX
+        doc.parser_version = get_parser_version()
+        doc.content_hash = _compute_content_hash("parsed artifact text")
+        doc.embedding_provider = settings.EMBEDDING_PROVIDER
+        doc.embedding_model = settings.EMBEDDING_MODEL
+        doc.embedding_version = settings.EMBEDDING_VERSION
+        doc.chunking_version = get_chunking_version(
+            settings.KNOWLEDGE_CHUNK_SIZE, settings.KNOWLEDGE_CHUNK_OVERLAP
+        )
+        active_chunk = make_chunk("old content")
+        active_chunk.document_version = 1
+        fake = FakeSession(doc, existing_chunks=[active_chunk])
+        mock_session_local.return_value = fake.session
+
+        mock_storage = MagicMock()
+        mock_storage.get_bytes.return_value = b"parsed artifact text"
+        mock_get_storage.return_value = mock_storage
+
+        asyncio.run(_run_chunking(document_id, customer_id, parent_task_id="parent-1"))
+
+        assert doc.document_version == 1
+        assert doc.active_document_version == 1
+        assert doc.status == DocumentStatus.CHUNKED
+        assert doc.progress == 50
+        assert fake.added_chunks == []
+        mock_chunk_text.assert_not_called()
+        assert len(fake.outbox_entries) == 1
+        assert fake.outbox_entries[0].task_name == STAGE_TASK_EMBED
+
+    @patch("app.tasks.indexer.chunk_text")
+    @patch("app.tasks.indexer.get_storage_client")
+    @patch("app.tasks.indexer.SessionLocal")
+    def test_changed_content_reindex_creates_new_version(
+        self,
+        mock_session_local,
+        mock_get_storage,
+        mock_chunk_text,
+        document_id,
+        customer_id,
+    ):
+        doc = make_doc(document_id, customer_id, DocumentStatus.PARSED)
+        doc.document_version = 1
+        doc.active_document_version = 1
+        doc.parsed_artifact_path = doc.file_path + PARSED_ARTIFACT_SUFFIX
+        doc.parser_version = get_parser_version()
+        doc.content_hash = "stale-hash-of-old-content"
+        doc.embedding_provider = settings.EMBEDDING_PROVIDER
+        doc.embedding_model = settings.EMBEDDING_MODEL
+        doc.embedding_version = settings.EMBEDDING_VERSION
+        doc.chunking_version = get_chunking_version(
+            settings.KNOWLEDGE_CHUNK_SIZE, settings.KNOWLEDGE_CHUNK_OVERLAP
+        )
+        active_chunk = make_chunk("old content")
+        active_chunk.document_version = 1
+        fake = FakeSession(doc, existing_chunks=[active_chunk])
+        mock_session_local.return_value = fake.session
+
+        mock_storage = MagicMock()
+        mock_storage.get_bytes.return_value = b"parsed artifact text"
+        mock_get_storage.return_value = mock_storage
+        mock_chunk_text.return_value = ["new1", "new2"]
+
+        asyncio.run(_run_chunking(document_id, customer_id, parent_task_id="parent-1"))
+
+        assert doc.document_version == 2
+        assert doc.active_document_version == 1
+        assert doc.status == DocumentStatus.CHUNKED
+        assert doc.content_hash == _compute_content_hash("parsed artifact text")
+        added = fake.added_chunks
+        assert [c.document_version for c in added] == [2, 2]

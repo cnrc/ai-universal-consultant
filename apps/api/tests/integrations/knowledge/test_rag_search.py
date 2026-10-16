@@ -460,3 +460,61 @@ class TestDocumentVersioning:
             assert "активная версия" in contents
             assert "устаревшая версия" not in contents
             assert all(r.document_version == 2 for r in results)
+
+    async def test_reindex_with_identical_content_keeps_version(self, session_factory):
+        async with session_factory() as session:
+            cid = await _create_tenant(session, "Identical Reindex Tenant")
+            doc_id = await _create_doc(
+                session,
+                cid,
+                "identical.txt",
+                status=DocumentStatus.UPLOADED,
+                active_document_version=None,
+            )
+            await session.commit()
+
+        same_content = "Документ про гарантийный срок 12 месяцев для покупателей."
+        await _index_document(session_factory, doc_id, cid, same_content)
+
+        async with session_factory() as session:
+            doc = await session.get(KnowledgeDocument, doc_id)
+            assert doc is not None
+            assert doc.active_document_version == doc.document_version == 1
+            first_hash = doc.content_hash
+            first_chunk_count = doc.chunk_count
+            assert first_hash is not None
+
+        async with session_factory() as session:
+            await _reopen_for_reindex(session, doc_id)
+
+        await _index_document(session_factory, doc_id, cid, same_content)
+
+        async with session_factory() as session:
+            doc = await session.get(KnowledgeDocument, doc_id)
+            assert doc is not None
+            assert doc.document_version == 1
+            assert doc.active_document_version == 1
+            assert doc.status == DocumentStatus.READY.value
+            assert doc.content_hash == first_hash
+            assert doc.chunk_count == first_chunk_count
+
+        async with session_factory() as session:
+            from sqlalchemy import select
+
+            result = await session.execute(
+                select(KnowledgeChunk).where(
+                    KnowledgeChunk.document_id == doc_id,
+                    KnowledgeChunk.customer_id == cid,
+                )
+            )
+            chunks = result.scalars().all()
+            assert {c.document_version for c in chunks} == {1}
+            assert all(c.embedding is not None for c in chunks)
+
+        async with session_factory() as session:
+            svc = RagService(session, cid)
+            results = await svc.similarity_search(
+                "гарантийный срок 12 месяцев", top_k=5
+            )
+            contents = [r.content for r in results]
+            assert any("12 месяцев" in c for c in contents)

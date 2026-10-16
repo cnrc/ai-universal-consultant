@@ -1,3 +1,4 @@
+import json
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
@@ -110,3 +111,67 @@ class TestOpenAIBatchEmbeddings:
             res = await openai_embeddings.embed_batch(["a", "b"])
 
         assert res == [[0.1], []]
+
+
+class TestOpenAIRealHttpRequest:
+    @pytest.mark.asyncio
+    async def test_embed_batch_sends_real_http_request_with_url_and_auth(self):
+        captured: dict = {}
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            captured["method"] = request.method
+            captured["url"] = str(request.url)
+            captured["authorization"] = request.headers.get("Authorization")
+            captured["body"] = json.loads(request.content)
+            return httpx.Response(200, json={"data": [{"embedding": [0.4, 0.5]}]})
+
+        transport = httpx.MockTransport(handler)
+        real_client = httpx.AsyncClient(transport=transport)
+        try:
+            with patch.object(
+                openai_embeddings.http_clients, "_embedding_client", real_client
+            ), patch.object(
+                openai_embeddings.http_clients, "_started", True
+            ), patch.object(
+                openai_embeddings.settings, "EMBEDDING_API_KEY", "sk-test-123"
+            ), patch.object(
+                openai_embeddings.settings,
+                "EMBEDDING_API_URL",
+                "https://openai.example/v1",
+            ):
+                res = await openai_embeddings.embed_batch(["hello world"])
+        finally:
+            await real_client.aclose()
+
+        assert res == [[0.4, 0.5]]
+        assert captured["method"] == "POST"
+        assert captured["url"] == "https://openai.example/v1/embeddings"
+        assert captured["authorization"] == "Bearer sk-test-123"
+        assert captured["body"]["input"] == ["hello world"]
+
+    @pytest.mark.asyncio
+    async def test_embed_batch_uses_default_url_without_override(self):
+        captured: dict = {}
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            captured["url"] = str(request.url)
+            return httpx.Response(200, json={"data": [{"embedding": [0.1]}]})
+
+        transport = httpx.MockTransport(handler)
+        real_client = httpx.AsyncClient(transport=transport)
+        try:
+            with patch.object(
+                openai_embeddings.http_clients, "_embedding_client", real_client
+            ), patch.object(
+                openai_embeddings.http_clients, "_started", True
+            ), patch.object(
+                openai_embeddings.settings, "EMBEDDING_API_KEY", None
+            ), patch.object(
+                openai_embeddings.settings, "EMBEDDING_API_URL", None
+            ):
+                res = await openai_embeddings.embed_batch(["t"])
+        finally:
+            await real_client.aclose()
+
+        assert res == [[0.1]]
+        assert captured["url"] == "https://api.openai.com/v1/embeddings"

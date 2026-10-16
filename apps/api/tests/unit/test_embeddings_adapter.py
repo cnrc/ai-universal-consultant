@@ -139,6 +139,34 @@ class TestEmbeddingAdapter:
             with pytest.raises(RuntimeError, match="provider down"):
                 await adapter.embed_batch(["a", "b"])
 
+    @pytest.mark.asyncio
+    async def test_worker_limit_shared_between_adapters(self):
+        with patch(
+            "app.tasks.embeddings.settings.EMBEDDING_CONCURRENCY_PER_WORKER", 2
+        ), patch("app.tasks.embeddings.settings.EMBEDDING_MAX_CONCURRENCY", 10), patch(
+            "app.tasks.embeddings.settings.EMBEDDING_BATCH_SIZE", 1
+        ):
+            adapter_a = EmbeddingAdapterImpl()
+            adapter_b = EmbeddingAdapterImpl()
+            state = {"current": 0, "max": 0}
+
+            async def fake_batch(texts, budget=None):
+                state["current"] += 1
+                state["max"] = max(state["max"], state["current"])
+                await asyncio.sleep(0.01)
+                state["current"] -= 1
+                return [[0.1] for _ in texts]
+
+            with patch(
+                "app.tasks.embeddings.provider_embed_batch", side_effect=fake_batch
+            ):
+                await asyncio.gather(
+                    adapter_a.embed_batch([f"a{i}" for i in range(6)]),
+                    adapter_b.embed_batch([f"b{i}" for i in range(6)]),
+                )
+
+        assert state["max"] <= 2
+
 
 class TestSplitIntoBatches:
     def test_splits_by_batch_size(self):
