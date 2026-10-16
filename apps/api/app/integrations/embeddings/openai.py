@@ -11,10 +11,30 @@ from app.core.timing import timed
 
 logger = get_logger(__name__)
 
+OPENAI_BASE_URL = "https://api.openai.com/v1"
+
+
+def _build_url() -> str:
+    base = (settings.EMBEDDING_API_URL or OPENAI_BASE_URL).rstrip("/")
+    return base + "/embeddings"
+
+
+def _build_headers() -> dict[str, str]:
+    headers = {"Content-Type": "application/json"}
+    api_key = settings.EMBEDDING_API_KEY
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+    return headers
+
 
 async def _single_batch_call(payload: dict, timeout: httpx.Timeout) -> dict:
     client = http_clients.embedding_client
-    response = await client.post("/v1/embeddings", json=payload, timeout=timeout)
+    response = await client.post(
+        _build_url(),
+        headers=_build_headers(),
+        json=payload,
+        timeout=timeout,
+    )
     response.raise_for_status()
     data: dict = response.json()
     return data
