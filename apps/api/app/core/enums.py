@@ -84,3 +84,33 @@ CELERY_STATE_TO_TASK_STATUS: dict[str, "TaskStatus"] = {
     "FAILURE": TaskStatus.FAILED,
     "REVOKED": TaskStatus.FAILED,
 }
+
+
+class UserStatus(StrEnum):
+    """Состояние учётной записи сотрудника организации (таблица user).
+
+    invited  — приглашение выдано, пароль ещё не установлен, войти нельзя;
+    active   — пароль установлен, доступ разрешён;
+    disabled — доступ отключён администратором, JWT не выдаётся и не
+               принимается.
+    """
+
+    INVITED = "invited"
+    ACTIVE = "active"
+    DISABLED = "disabled"
+
+
+class TelegramLinkStatus(StrEnum):
+    """Состояние привязки Telegram-контакта менеджера.
+
+    Сама привязка (подтверждение через бота) вне текущей задачи — здесь
+    зафиксировано только состояние, на которое обопрётся будущий linking.
+
+    unlinked — Telegram-контакт не указан;
+    pending  — указан username, подтверждение через бота ещё не выполнено;
+    linked   — подтверждено, известен telegram_user_id.
+    """
+
+    UNLINKED = "unlinked"
+    PENDING = "pending"
+    LINKED = "linked"
