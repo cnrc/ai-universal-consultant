@@ -25,6 +25,7 @@ from sqlalchemy.dialects.postgresql import BYTEA, JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from pgvector.sqlalchemy import Vector
 
+from app.core.enums import TelegramLinkStatus, UserStatus
 from app.db.base import BaseModel, BaseModelNoUpdate
 
 
@@ -41,8 +42,12 @@ class CustomerAccount(BaseModelNoUpdate):
 
     __table_args__ = (UniqueConstraint("name", name="uq_customer_account_name"),)
 
+    # Сотрудники принадлежат организации: при её удалении удаляются и они
+    # (иначе ORM пытался бы обнулить NOT NULL customer_id). Их приглашения
+    # уходят каскадом на уровне БД (fk_user_invite_customer_user).
     users: Mapped[list["User"]] = relationship(
         back_populates="customer_account",
+        cascade="all, delete-orphan",
     )
     agents: Mapped[list["Agent"]] = relationship(
         back_populates="customer_account",
@@ -73,19 +78,119 @@ class User(BaseModel):
         ForeignKey("customer_account.id"), nullable=False, index=True
     )
     email: Mapped[str] = mapped_column(String(255), nullable=False)
-    password_hash: Mapped[str] = mapped_column(Text, nullable=False)
+    # NULL, пока приглашённый сотрудник не принял приглашение и не задал
+    # пароль. Постоянный сгенерированный пароль не выдаётся никогда.
+    password_hash: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    full_name: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     role: Mapped[str] = mapped_column(String(50), nullable=False)
+    status: Mapped[str] = mapped_column(
+        String(20),
+        nullable=False,
+        default=UserStatus.ACTIVE.value,
+        server_default=text("'active'"),
+    )
     last_login: Mapped[Optional[datetime]] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
     telegram_user_id: Mapped[Optional[int]] = mapped_column(
         BigInteger, nullable=True, index=True
     )
+    # Подготовка к Telegram linking: контакт, состояние привязки и момент
+    # подтверждения. Сама привязка через бота реализуется отдельной задачей.
+    telegram_username: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    telegram_link_status: Mapped[str] = mapped_column(
+        String(20),
+        nullable=False,
+        default=TelegramLinkStatus.UNLINKED.value,
+        server_default=text("'unlinked'"),
+    )
+    telegram_linked_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
 
-    __table_args__ = (UniqueConstraint("email", name="uq_user_email"),)
+    __table_args__ = (
+        UniqueConstraint("email", name="uq_user_email"),
+        # Нужен как цель составного FK (customer_id, user_id) из user_invite:
+        # приглашение физически не может ссылаться на пользователя другого
+        # tenant (см. docs/architecture/tenant-isolation.md).
+        UniqueConstraint("customer_id", "id", name="uq_user_customer_id_id"),
+        CheckConstraint(
+            "status IN ('invited', 'active', 'disabled')",
+            name="ck_user_status",
+        ),
+        CheckConstraint(
+            "telegram_link_status IN ('unlinked', 'pending', 'linked')",
+            name="ck_user_telegram_link_status",
+        ),
+        # Активный пользователь без пароля невозможен.
+        CheckConstraint(
+            "status <> 'active' OR password_hash IS NOT NULL",
+            name="ck_user_active_has_password",
+        ),
+    )
 
     customer_account: Mapped["CustomerAccount"] = relationship(
         back_populates="users",
+    )
+
+    @property
+    def can_authenticate(self) -> bool:
+        """Можно ли выдавать этому пользователю JWT и принимать его токены.
+
+        Единственная точка решения для login и get_current_user.
+        Значение None возможно только у несохранённого в БД объекта
+        (колонка NOT NULL, так что из БД оно не приходит); для него
+        действует значение по умолчанию — active. Любой другой статус,
+        кроме active, — отказ (fail-closed).
+        """
+        return self.status is None or self.status == UserStatus.ACTIVE
+
+
+class UserInvite(BaseModel):
+    """Одноразовое приглашение сотрудника: срок жизни и установка пароля.
+
+    Открытый токен нигде не хранится — только SHA-256 хэш (token_hash).
+    Приглашение считается живым, пока не использовано (used_at), не
+    отозвано (revoked_at) и не истёк expires_at. У пользователя может быть
+    не более одного живого приглашения (частичный уникальный индекс).
+    """
+
+    __tablename__ = "user_invite"
+
+    customer_id: Mapped[UUID] = mapped_column(nullable=False)
+    user_id: Mapped[UUID] = mapped_column(nullable=False)
+    token_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+    used_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    revoked_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    # Кто выдал приглашение. Обычный FK (без customer_id): admin платформы
+    # может работать с чужим tenant через X-Tenant-ID, поэтому его user
+    # принадлежит другому customer_id.
+    created_by_user_id: Mapped[Optional[UUID]] = mapped_column(
+        ForeignKey("user.id", ondelete="SET NULL"), nullable=True
+    )
+
+    __table_args__ = (
+        UniqueConstraint("token_hash", name="uq_user_invite_token_hash"),
+        ForeignKeyConstraint(
+            ["customer_id", "user_id"],
+            ["user.customer_id", "user.id"],
+            name="fk_user_invite_customer_user",
+            ondelete="CASCADE",
+        ),
+        Index("ix_user_invite_customer_user", "customer_id", "user_id"),
+        Index(
+            "uq_user_invite_one_live_per_user",
+            "user_id",
+            unique=True,
+            postgresql_where=text("used_at IS NULL AND revoked_at IS NULL"),
+        ),
     )
 
 
