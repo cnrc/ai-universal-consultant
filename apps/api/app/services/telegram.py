@@ -3,6 +3,7 @@ from sqlalchemy import select
 from uuid import UUID
 
 from app.core.crypto import decrypt_value
+from app.core.enums import UserStatus
 from app.core.logging import get_logger
 from app.integrations.telegram.client import TelegramClient
 from app.models.telegram import TelegramBotConfig
@@ -116,6 +117,9 @@ class TelegramService:
                 User.telegram_user_id == telegram_user_id,  # 👈 from_id
                 User.customer_id == customer_id,
                 User.role.in_(["manager", "admin"]),
+                # Отключённый сотрудник не должен управлять эскалациями
+                # через бота, даже если его Telegram уже привязан.
+                User.status == UserStatus.ACTIVE.value,
             )
         )
         manager = result.scalar_one_or_none()
