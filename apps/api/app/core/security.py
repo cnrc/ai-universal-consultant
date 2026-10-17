@@ -8,6 +8,7 @@
 from typing import Optional
 from datetime import datetime, timedelta, timezone
 
+import hashlib
 import jwt
 import secrets
 from argon2 import PasswordHasher
@@ -75,3 +76,22 @@ def verify_widget_api_key(plain_api_key: str, hashed_api_key: str) -> bool:
         return False
     except Exception:
         return False
+
+
+def generate_invite_token() -> str:
+    """Генерирует одноразовый invite-токен (256 бит энтропии).
+
+    Открытое значение существует только в момент выдачи приглашения —
+    в БД сохраняется исключительно его хэш (см. hash_invite_token).
+    """
+    return secrets.token_urlsafe(32)
+
+
+def hash_invite_token(token: str) -> str:
+    """Возвращает SHA-256 (hex) от invite-токена для хранения и поиска в БД.
+
+    Здесь достаточно быстрого хэша, а не Argon2: токен — случайные 256 бит,
+    подбор по хэшу невозможен, а быстрый детерминированный хэш позволяет
+    искать приглашение индексом, не перебирая записи.
+    """
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
