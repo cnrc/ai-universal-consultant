@@ -8,6 +8,8 @@ from fastapi import APIRouter
 from app.api.v1.routers import health
 from app.api.v1.routers.auth import login
 from app.api.v1.routers.auth import me
+from app.api.v1.routers.auth import invite
+from app.api.v1.routers import managers
 from app.api.v1.routers import customer_account
 from app.api.v1.routers import agent
 from app.api.v1.routers import prompt_template
@@ -31,6 +33,7 @@ api_router.include_router(health.router)
 
 api_router.include_router(login.router, prefix="/auth")
 api_router.include_router(me.router, prefix="/auth")
+api_router.include_router(invite.router, prefix="/auth")
 api_router.include_router(documents.router)
 api_router.include_router(search.router)
 
@@ -39,6 +42,7 @@ api_router.include_router(services.router)
 api_router.include_router(prices.router)
 
 api_router.include_router(customer_account.router)
+api_router.include_router(managers.router)
 api_router.include_router(agent.router)
 api_router.include_router(prompt_template.router)
 api_router.include_router(llm_provider_config.router)
