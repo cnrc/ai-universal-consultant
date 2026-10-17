@@ -10,11 +10,17 @@ from app.api.dependencies import (
     get_effective_customer_id,
 )
 from app.schemas.customer_account import (
-    CustomerAccountCreate,
+    CustomerAccountCreateWithManager,
     CustomerAccountUpdate,
     CustomerAccountResponse,
+    CustomerAccountWithManagerResponse,
 )
-from app.services.customer_account import CustomerAccountService
+from app.schemas.manager import InviteResponse, ManagerResponse
+from app.services.customer_account import (
+    CustomerAccountService,
+    OrganizationNameTakenError,
+)
+from app.services.managers import EmailAlreadyRegisteredError
 from app.models.phase2 import User
 
 router = APIRouter(
@@ -62,19 +68,38 @@ async def list_customers(
 
 @router.post(
     "/",
-    summary="Создать организацию",
-    description="Только для admin. Создаёт новую организацию-тенанта.",
-    response_model=CustomerAccountResponse,
+    summary="Создать организацию вместе с первым Manager",
+    description=(
+        "Только для admin. В одной транзакции создаёт организацию-тенанта "
+        "и её первого Manager (статус invited). Постоянный пароль не "
+        "выдаётся: в ответе приходит одноразовая ссылка-приглашение с "
+        "ограниченным сроком, по ней Manager сам задаёт пароль. Ссылка "
+        "показывается только в этом ответе. При любой ошибке "
+        "(в т.ч. занятый email) организация не создаётся."
+    ),
+    response_model=CustomerAccountWithManagerResponse,
     status_code=status.HTTP_201_CREATED,
 )
 async def create_customer(
-    data: CustomerAccountCreate,
+    data: CustomerAccountCreateWithManager,
     db: AsyncSession = Depends(get_db),
-    _: User = Depends(require_admin),
-) -> CustomerAccountResponse:
+    admin: User = Depends(require_admin),
+) -> CustomerAccountWithManagerResponse:
     service = CustomerAccountService(db)
-    account = await service.create(data)
-    return CustomerAccountResponse.model_validate(account)
+    try:
+        account, manager, issued = await service.create_with_first_manager(
+            data, actor=admin
+        )
+    except OrganizationNameTakenError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
+    except EmailAlreadyRegisteredError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
+
+    return CustomerAccountWithManagerResponse(
+        **CustomerAccountResponse.model_validate(account).model_dump(),
+        first_manager=ManagerResponse.model_validate(manager),
+        invite=InviteResponse(invite_url=issued.url, expires_at=issued.expires_at),
+    )
 
 
 @router.get(
