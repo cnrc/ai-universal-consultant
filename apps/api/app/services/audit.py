@@ -45,7 +45,6 @@ class AuditAction(StrEnum):
     MANAGER_PROFILE_UPDATED = "manager.profile_updated"
     MANAGER_DISABLED = "manager.disabled"
     MANAGER_ENABLED = "manager.enabled"
-    MANAGER_ROLE_CHANGED = "manager.role_changed"
 
 
 @dataclass(frozen=True)

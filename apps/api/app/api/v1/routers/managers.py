@@ -2,8 +2,13 @@
 
 Все операции выполняются в рамках effective tenant (для admin — выбранной
 через X-Tenant-ID организации, для остальных — своей) и требуют capability
-users.manage; смена роли — дополнительно roles.manage. Пользователь другой
-организации для этих эндпоинтов не существует: ответ 404.
+users.manage. Пользователь другой организации для этих эндпоинтов не
+существует: ответ 404.
+
+Смены роли здесь нет и не предвидится: роль admin в системе даёт доступ ко
+ВСЕМ организациям (см. app.api.dependencies.require_admin и
+get_effective_customer_id), а не только к текущей, поэтому выдавать её
+через self-service управление одной организацией нельзя в принципе.
 """
 
 from uuid import UUID
@@ -23,7 +28,6 @@ from app.schemas.manager import (
     ManagerInviteRequest,
     ManagerInviteResponse,
     ManagerResponse,
-    ManagerRoleUpdateRequest,
     ManagerUpdateRequest,
 )
 from app.services.managers import (
@@ -186,31 +190,6 @@ async def enable_manager(
 ) -> ManagerResponse:
     try:
         user = await ManagerService(db, customer_id, actor).enable(manager_id)
-    except ManagerError as exc:
-        raise _http_error(exc)
-    return ManagerResponse.model_validate(user)
-
-
-@router.patch(
-    "/{manager_id}/role",
-    summary="Изменить роль сотрудника",
-    description="Требует capability roles.manage (помимо users.manage). "
-    "Свою роль менять нельзя.",
-    response_model=ManagerResponse,
-    status_code=status.HTTP_200_OK,
-)
-async def change_manager_role(
-    manager_id: UUID,
-    data: ManagerRoleUpdateRequest,
-    db: AsyncSession = Depends(get_db),
-    customer_id: UUID = Depends(get_effective_customer_id),
-    actor: User = Depends(require_capability(Capability.USERS_MANAGE)),
-    _: User = Depends(require_capability(Capability.ROLES_MANAGE)),
-) -> ManagerResponse:
-    try:
-        user = await ManagerService(db, customer_id, actor).change_role(
-            manager_id, data.role
-        )
     except ManagerError as exc:
         raise _http_error(exc)
     return ManagerResponse.model_validate(user)

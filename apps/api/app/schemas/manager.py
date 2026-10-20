@@ -2,12 +2,10 @@
 
 import re
 from datetime import datetime
-from typing import Literal, Optional
+from typing import Optional
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
-
-from app.core.capabilities import ADMIN_ROLE, MANAGER_ROLE
 
 # Правила Telegram: 5-32 символа, латиница/цифры/подчёркивание, первый символ
 # — буква. Ведущий "@" допускается при вводе, но не хранится.
@@ -93,12 +91,6 @@ class ManagerUpdateRequest(BaseModel):
     @classmethod
     def _validate_telegram_username(cls, value: Optional[str]) -> Optional[str]:
         return normalize_telegram_username(value)
-
-
-class ManagerRoleUpdateRequest(BaseModel):
-    role: Literal["admin", "manager"] = Field(
-        ..., description=f"Новая роль: {ADMIN_ROLE} или {MANAGER_ROLE}"
-    )
 
 
 class ManagerResponse(BaseModel):

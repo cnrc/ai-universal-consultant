@@ -31,7 +31,6 @@ export const CAPABILITIES = {
   INTEGRATIONS_MANAGE: 'integrations.manage',
 
   USERS_MANAGE: 'users.manage',
-  ROLES_MANAGE: 'roles.manage',
 } as const;
 
 export type Capability = (typeof CAPABILITIES)[keyof typeof CAPABILITIES];

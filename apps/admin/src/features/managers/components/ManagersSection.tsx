@@ -11,7 +11,6 @@ import { useManagers } from '../hooks/use-managers';
 import {
   type Invite,
   type Manager,
-  type ManagerRole,
   type ManagerStatus,
   type TelegramLinkStatus,
   type ManagerWithInvite,
@@ -50,11 +49,10 @@ interface ShownInvite {
 export function ManagersSection() {
   const { user, hasCapability } = useAuth();
   const canManage = hasCapability(CAPABILITIES.USERS_MANAGE);
-  const canChangeRole = hasCapability(CAPABILITIES.ROLES_MANAGE);
   const { success, error } = useToast();
   const { currentTenantId } = useTenant();
 
-  const { managers, isLoading, isError, refetch, resendInvite, disableManager, enableManager, changeRole } =
+  const { managers, isLoading, isError, refetch, resendInvite, disableManager, enableManager } =
     useManagers(canManage);
 
   const [inviteOpen, setInviteOpen] = useState(false);
@@ -99,12 +97,11 @@ export function ManagersSection() {
     );
   };
 
-  const handleRole = (manager: Manager, role: ManagerRole) =>
-    run(
-      () => changeRole.mutateAsync({ id: manager.id, role }),
-      'Роль изменена',
-      'Не удалось изменить роль'
-    );
+  // Смены роли в этом разделе нет и не предвидится: роль admin в системе
+  // даёт доступ ко ВСЕМ организациям (а не только к текущей), поэтому
+  // выдавать или снимать её через управление одной организацией нельзя —
+  // ни кнопкой, ни запросом (backend: нет такого эндпоинта вообще).
+  // Бейдж роли ниже — просто информация, не элемент управления.
 
   return (
     <>
@@ -191,19 +188,6 @@ export function ManagersSection() {
                     >
                       {manager.status === 'disabled' ? 'Включить доступ' : 'Отключить доступ'}
                     </Button>
-                  )}
-
-                  {canChangeRole && !isSelf && (
-                    <select
-                      aria-label="Роль"
-                      value={manager.role}
-                      disabled={changeRole.isPending}
-                      onChange={(e) => handleRole(manager, e.target.value as ManagerRole)}
-                      className="h-7 px-2 border rounded-lg text-xs bg-background"
-                    >
-                      <option value="manager">Менеджер</option>
-                      <option value="admin">Администратор</option>
-                    </select>
                   )}
                 </div>
 

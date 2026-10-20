@@ -852,7 +852,7 @@ class TestManagersApi:
         )
         assert resent.status_code == 200
 
-    async def test_cannot_disable_or_change_role_of_self(self, api_client, platform):
+    async def test_cannot_disable_self(self, api_client, platform):
         platform_org, admin = platform
         headers = _tenant_headers(admin, platform_org.id)
         assert (
@@ -861,67 +861,30 @@ class TestManagersApi:
             ).status_code
             == 403
         )
-        assert (
-            api_client.patch(
-                f"/api/v1/managers/{admin.id}/role",
-                headers=headers,
-                json={"role": "manager"},
-            ).status_code
-            == 403
-        )
 
-    async def test_change_role(self, api_client, session_factory, platform, tenant_a):
-        _, admin = platform
-        target = await _create_user(session_factory, tenant_a.id)
-        headers = _tenant_headers(admin, tenant_a.id)
-
-        promoted = api_client.patch(
-            f"/api/v1/managers/{target.id}/role",
-            headers=headers,
-            json={"role": "admin"},
-        )
-        assert promoted.status_code == 200
-        assert promoted.json()["role"] == "admin"
-        assert (await _get_user(session_factory, target.id)).role == "admin"
-
-        invalid = api_client.patch(
-            f"/api/v1/managers/{target.id}/role",
-            headers=headers,
-            json={"role": "superuser"},
-        )
-        assert invalid.status_code == 422
-
-    async def test_role_change_requires_roles_manage_capability(
-        self, api_client, session_factory, tenant_a, monkeypatch
+    @pytest.mark.parametrize(
+        "method,path",
+        [("patch", "{id}/role"), ("put", "{id}/role"), ("post", "{id}/role")],
+    )
+    async def test_role_endpoint_does_not_exist(
+        self, api_client, session_factory, platform, tenant_a, method, path
     ):
-        """Право users.manage без roles.manage позволяет приглашать и
-        отключать, но не менять роли."""
-        monkeypatch.setitem(
-            ROLE_CAPABILITIES,
-            MANAGER_ROLE,
-            ROLE_CAPABILITIES[MANAGER_ROLE] | {Capability.USERS_MANAGE},
-        )
-        lead = await _create_user(session_factory, tenant_a.id, email="lead@acme.io")
-        colleague = await _create_user(
-            session_factory, tenant_a.id, email="colleague@acme.io"
-        )
-        headers = _headers(lead)
+        """Регрессия: смены роли нет вообще — ни одним HTTP-методом. Роль
+        admin в системе глобальная (доступ ко ВСЕМ организациям, см.
+        require_admin / get_effective_customer_id), поэтому self-service
+        управление ролью сотрудника через Managers API не предоставляется
+        в принципе, а не только ограничено до безопасного подмножества."""
+        _, admin = platform
+        manager = await _create_user(session_factory, tenant_a.id, role="manager")
 
-        assert api_client.get("/api/v1/managers/", headers=headers).status_code == 200
-        assert (
-            api_client.post(
-                f"/api/v1/managers/{colleague.id}/disable", headers=headers
-            ).status_code
-            == 200
-        )
-        forbidden = api_client.patch(
-            f"/api/v1/managers/{colleague.id}/role",
-            headers=headers,
+        response = getattr(api_client, method)(
+            f"/api/v1/managers/{path.format(id=manager.id)}",
+            headers=_tenant_headers(admin, tenant_a.id),
             json={"role": "admin"},
         )
-        assert forbidden.status_code == 403
-        assert "roles.manage" in forbidden.json()["detail"]
-        assert (await _get_user(session_factory, colleague.id)).role == "manager"
+
+        assert response.status_code in (404, 405)
+        assert (await _get_user(session_factory, manager.id)).role == "manager"
 
     async def test_manager_without_capability_gets_403_everywhere(
         self, api_client, session_factory, tenant_a
@@ -942,7 +905,6 @@ class TestManagersApi:
             api_client.patch(target, headers=headers, json={"full_name": "Y"}),
             api_client.post(f"{target}/disable", headers=headers),
             api_client.post(f"{target}/enable", headers=headers),
-            api_client.patch(f"{target}/role", headers=headers, json={"role": "admin"}),
         ]
         assert [c.status_code for c in calls] == [403] * len(calls)
 
@@ -959,7 +921,6 @@ class TestAdminKeepsFullAccess:
         assert me.status_code == 200
         assert set(me.json()["capabilities"]) == {c.value for c in Capability}
         assert "users.manage" in me.json()["capabilities"]
-        assert "roles.manage" in me.json()["capabilities"]
 
     async def test_admin_sees_all_organizations_and_can_switch_tenant(
         self, api_client, platform, tenant_a, tenant_b
@@ -1017,7 +978,6 @@ class TestTenantIsolation:
             api_client.post(f"{url}/disable", headers=headers),
             api_client.post(f"{url}/enable", headers=headers),
             api_client.post(f"{url}/resend-invite", headers=headers),
-            api_client.patch(f"{url}/role", headers=headers, json={"role": "admin"}),
         ]
 
         # 404, а не 403: существование чужого пользователя не раскрывается.
@@ -1147,11 +1107,6 @@ class TestAuditEvents:
         )
         api_client.post(f"/api/v1/managers/{manager_id}/disable", headers=headers)
         api_client.post(f"/api/v1/managers/{manager_id}/enable", headers=headers)
-        api_client.patch(
-            f"/api/v1/managers/{manager_id}/role",
-            headers=headers,
-            json={"role": "admin"},
-        )
 
         audit = [e for e in audit_log.events if e["event"] == "audit_event"]
         actions = [e["user_action"] for e in audit]
@@ -1165,7 +1120,6 @@ class TestAuditEvents:
             "manager.profile_updated",
             "manager.disabled",
             "manager.enabled",
-            "manager.role_changed",
         ]
 
         for event in audit:
@@ -1180,10 +1134,6 @@ class TestAuditEvents:
         assert by_action["manager.invite_accepted"]["actor_user_id"] == manager_id
         assert by_action["manager.profile_updated"]["payload"] == {
             "changed_fields": ["full_name"]
-        }
-        assert by_action["manager.role_changed"]["payload"] == {
-            "from_role": "manager",
-            "to_role": "admin",
         }
 
         # Ни секретов, ни персональных данных нигде в событиях.

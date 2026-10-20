@@ -13,7 +13,7 @@ from uuid import UUID
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.capabilities import MANAGER_ROLE, ROLE_CAPABILITIES
+from app.core.capabilities import MANAGER_ROLE
 from app.core.enums import TelegramLinkStatus, UserStatus
 from app.models.phase2 import User
 from app.repositories.user import UserInviteRepository, UserRepository
@@ -269,33 +269,6 @@ class ManagerService:
                     AuditAction.MANAGER_ENABLED,
                     user,
                     {"restored_status": user.status},
-                )
-            await self._session.commit()
-        except Exception:
-            await self._session.rollback()
-            raise
-        if event:
-            record_audit_events([event])
-        return user
-
-    async def change_role(self, manager_id: UUID, role: str) -> User:
-        """Меняет роль. Право на это (roles.manage) проверяет роутер."""
-        if role not in ROLE_CAPABILITIES:
-            raise InvalidManagerStateError("Неизвестная роль")
-
-        try:
-            user = await self._get_for_update(manager_id)
-            self._forbid_self(user, "Нельзя изменить собственную роль")
-
-            event = None
-            if user.role != role:
-                previous = user.role
-                user.role = role
-                await self._flush_and_refresh(user)
-                event = self._event(
-                    AuditAction.MANAGER_ROLE_CHANGED,
-                    user,
-                    {"from_role": previous, "to_role": role},
                 )
             await self._session.commit()
         except Exception:

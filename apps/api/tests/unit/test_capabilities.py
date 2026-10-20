@@ -67,7 +67,6 @@ class TestCapabilityMatrix:
             Capability.PROMPTS_MANAGE,
             Capability.INTEGRATIONS_MANAGE,
             Capability.USERS_MANAGE,
-            Capability.ROLES_MANAGE,
         }
         assert manager_caps.isdisjoint(explicit_domain_caps)
 

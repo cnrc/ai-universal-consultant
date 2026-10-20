@@ -118,14 +118,14 @@ class TestAuditEvent:
 
     def test_safe_payload_is_accepted(self):
         event = AuditEvent(
-            action=AuditAction.MANAGER_ROLE_CHANGED,
+            action=AuditAction.MANAGER_DISABLED,
             customer_id=uuid4(),
             actor_user_id=uuid4(),
             entity_type="user",
             entity_id=uuid4(),
-            payload={"from_role": "manager", "to_role": "admin"},
+            payload={"previous_status": "active"},
         )
-        assert event.payload["to_role"] == "admin"
+        assert event.payload["previous_status"] == "active"
 
 
 class TestDisabledUserIsBlockedWithoutDb:

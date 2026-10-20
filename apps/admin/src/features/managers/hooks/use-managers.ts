@@ -1,5 +1,5 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { managersApi, type ManagerRole, type UpdateManagerDto } from '../api/managers-api';
+import { managersApi, type UpdateManagerDto } from '../api/managers-api';
 import { useTenant } from '@/providers/TenantProvider';
 
 export const MANAGERS_QUERY_KEY = ['managers'];
@@ -43,12 +43,6 @@ export function useManagers(enabled = true) {
     onSuccess: invalidate,
   });
 
-  const changeRole = useMutation({
-    mutationFn: ({ id, role }: { id: string; role: ManagerRole }) =>
-      managersApi.changeRole(id, role),
-    onSuccess: invalidate,
-  });
-
   return {
     managers: managersQuery.data ?? [],
     isLoading: managersQuery.isLoading,
@@ -59,6 +53,5 @@ export function useManagers(enabled = true) {
     updateManager,
     disableManager,
     enableManager,
-    changeRole,
   };
 }

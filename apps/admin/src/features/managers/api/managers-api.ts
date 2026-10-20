@@ -58,9 +58,4 @@ export const managersApi = {
     }),
   disable: (id: string) => apiClient<Manager>(`/managers/${id}/disable`, { method: 'POST' }),
   enable: (id: string) => apiClient<Manager>(`/managers/${id}/enable`, { method: 'POST' }),
-  changeRole: (id: string, role: ManagerRole) =>
-    apiClient<Manager>(`/managers/${id}/role`, {
-      method: 'PATCH',
-      body: JSON.stringify({ role }),
-    }),
 };
