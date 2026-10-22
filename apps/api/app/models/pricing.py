@@ -25,7 +25,9 @@ class Product(BaseModel):
     __tablename__ = "product"
 
     customer_id: Mapped[UUID] = mapped_column(
-        ForeignKey("customer_account.id"), nullable=False, index=True
+        ForeignKey("customer_account.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
     )
     sku: Mapped[str] = mapped_column(String(100), nullable=False)
     name: Mapped[str] = mapped_column(String(255), nullable=False)
@@ -50,7 +52,9 @@ class Service(BaseModel):
     __tablename__ = "service"
 
     customer_id: Mapped[UUID] = mapped_column(
-        ForeignKey("customer_account.id"), nullable=False, index=True
+        ForeignKey("customer_account.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
     )
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     description: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
@@ -74,7 +78,9 @@ class PriceItem(BaseModel):
     __tablename__ = "price_item"
 
     customer_id: Mapped[UUID] = mapped_column(
-        ForeignKey("customer_account.id"), nullable=False, index=True
+        ForeignKey("customer_account.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
     )
     product_id: Mapped[Optional[UUID]] = mapped_column(
         ForeignKey("product.id", ondelete="CASCADE"), nullable=True, index=True

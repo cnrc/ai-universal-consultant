@@ -45,24 +45,40 @@ class CustomerAccount(BaseModelNoUpdate):
     # Сотрудники принадлежат организации: при её удалении удаляются и они
     # (иначе ORM пытался бы обнулить NOT NULL customer_id). Их приглашения
     # уходят каскадом на уровне БД (fk_user_invite_customer_user).
+    # passive_deletes=True: фактическое удаление строк user выполняет БД
+    # (user_customer_id_fkey теперь ON DELETE CASCADE), поэтому ORM не
+    # подгружает и не удаляет их построчно сама — только отслеживает
+    # orphan-семантику на стороне Python.
     users: Mapped[list["User"]] = relationship(
         back_populates="customer_account",
         cascade="all, delete-orphan",
+        passive_deletes=True,
     )
+    # passive_deletes=True здесь и ниже: без него SQLAlchemy при удалении
+    # организации сама пытается обнулить customer_id у ЭТИХ детей (даже
+    # без cascade="delete") — и падает, потому что колонка NOT NULL.
+    # С passive_deletes=True ORM эти связи не трогает вообще и полностью
+    # доверяет удаление строк БД (customer_id у каждой из них —
+    # ON DELETE CASCADE, см. миграцию 0020).
     agents: Mapped[list["Agent"]] = relationship(
         back_populates="customer_account",
+        passive_deletes=True,
     )
     prompt_templates: Mapped[list["PromptTemplate"]] = relationship(
         back_populates="customer_account",
+        passive_deletes=True,
     )
     llm_provider_configs: Mapped[list["LlmProviderConfig"]] = relationship(
         back_populates="customer_account",
+        passive_deletes=True,
     )
     api_keys: Mapped[list["ApiKey"]] = relationship(
         back_populates="customer_account",
+        passive_deletes=True,
     )
     api_key_domains: Mapped[list["ApiKeyDomain"]] = relationship(
         back_populates="customer_account",
+        passive_deletes=True,
     )
     allowed_import_urls: Mapped[Optional[list[str]]] = mapped_column(
         JSONB, nullable=True, default=list
@@ -75,7 +91,9 @@ class User(BaseModel):
     __tablename__ = "user"
 
     customer_id: Mapped[UUID] = mapped_column(
-        ForeignKey("customer_account.id"), nullable=False, index=True
+        ForeignKey("customer_account.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
     )
     email: Mapped[str] = mapped_column(String(255), nullable=False)
     # NULL, пока приглашённый сотрудник не принял приглашение и не задал
@@ -200,7 +218,9 @@ class LlmProviderConfig(BaseModel):
     __tablename__ = "llm_provider_config"
 
     customer_id: Mapped[UUID] = mapped_column(
-        ForeignKey("customer_account.id"), nullable=False, index=True
+        ForeignKey("customer_account.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
     )
     provider_type: Mapped[str] = mapped_column(String(50), nullable=False)
     model_name: Mapped[str] = mapped_column(String(100), nullable=False)
@@ -230,7 +250,9 @@ class PromptTemplate(BaseModel):
     __tablename__ = "prompt_template"
 
     customer_id: Mapped[UUID] = mapped_column(
-        ForeignKey("customer_account.id"), nullable=False, index=True
+        ForeignKey("customer_account.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
     )
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     template_text: Mapped[str] = mapped_column(Text, nullable=False)
@@ -257,7 +279,9 @@ class Agent(BaseModel):
     __tablename__ = "agent"
 
     customer_id: Mapped[UUID] = mapped_column(
-        ForeignKey("customer_account.id"), nullable=False, index=True
+        ForeignKey("customer_account.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
     )
     provider_config_id: Mapped[Optional[UUID]] = mapped_column(
         ForeignKey("llm_provider_config.id"), nullable=True
@@ -297,7 +321,9 @@ class ApiKey(BaseModelNoUpdate):
     __tablename__ = "api_key"
 
     customer_id: Mapped[UUID] = mapped_column(
-        ForeignKey("customer_account.id"), nullable=False, index=True
+        ForeignKey("customer_account.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
     )
     agent_id: Mapped[UUID] = mapped_column(
         ForeignKey("agent.id"), nullable=False, index=True
@@ -325,7 +351,9 @@ class ApiKeyDomain(BaseModelNoUpdate):
     __tablename__ = "api_key_domain"
 
     customer_id: Mapped[UUID] = mapped_column(
-        ForeignKey("customer_account.id"), nullable=False, index=True
+        ForeignKey("customer_account.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
     )
     api_key_id: Mapped[UUID] = mapped_column(
         ForeignKey("api_key.id"), nullable=False, index=True
@@ -355,7 +383,7 @@ class KnowledgeDocument(BaseModel):
     __tablename__ = "knowledge_document"
 
     customer_id: Mapped[UUID] = mapped_column(
-        ForeignKey("customer_account.id"),
+        ForeignKey("customer_account.id", ondelete="CASCADE"),
         nullable=False,
         index=True,
     )

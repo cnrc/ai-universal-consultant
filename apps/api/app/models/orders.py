@@ -28,7 +28,9 @@ class PreliminaryOrder(BaseModel):
     __tablename__ = "preliminary_order"
 
     customer_id: Mapped[UUID] = mapped_column(
-        ForeignKey("customer_account.id"), nullable=False, index=True
+        ForeignKey("customer_account.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
     )
     dialog_id: Mapped[UUID] = mapped_column(
         ForeignKey("dialog.id"), nullable=False, index=True
@@ -81,7 +83,9 @@ class OrderItem(BaseModelNoUpdate):
     __tablename__ = "order_item"
 
     customer_id: Mapped[UUID] = mapped_column(
-        ForeignKey("customer_account.id"), nullable=False, index=True
+        ForeignKey("customer_account.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
     )
     order_id: Mapped[UUID] = mapped_column(
         ForeignKey("preliminary_order.id", ondelete="CASCADE"),
@@ -132,7 +136,9 @@ class EscalationEvent(BaseModel):
     __tablename__ = "escalation_event"
 
     customer_id: Mapped[UUID] = mapped_column(
-        ForeignKey("customer_account.id"), nullable=False, index=True
+        ForeignKey("customer_account.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
     )
     dialog_id: Mapped[UUID] = mapped_column(
         ForeignKey("dialog.id"), nullable=False, index=True
@@ -179,7 +185,9 @@ class NotificationTarget(BaseModel):
     __tablename__ = "notification_target"
 
     customer_id: Mapped[UUID] = mapped_column(
-        ForeignKey("customer_account.id"), nullable=False, index=True
+        ForeignKey("customer_account.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
     )
     user_id: Mapped[Optional[UUID]] = mapped_column(
         ForeignKey("user.id"), nullable=True
@@ -216,7 +224,9 @@ class NotificationLog(BaseModelNoUpdate):
     __tablename__ = "notification_log"
 
     customer_id: Mapped[UUID] = mapped_column(
-        ForeignKey("customer_account.id"), nullable=False, index=True
+        ForeignKey("customer_account.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
     )
     notification_target_id: Mapped[Optional[UUID]] = mapped_column(
         ForeignKey("notification_target.id"), nullable=True
