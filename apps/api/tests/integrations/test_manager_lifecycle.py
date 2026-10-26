@@ -18,7 +18,8 @@ from uuid import UUID, uuid4
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import event, func, select, text
+from sqlalchemy import event as sa_event
+from sqlalchemy import func, select, text
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
@@ -1329,12 +1330,12 @@ class TestLockOrderingNoDeadlock:
                 locks.append("user_invite" if "user_invite" in statement else "user")
 
         async with session_factory() as session:
-            sync_engine = session.bind.sync_engine  # type: ignore[union-attr]
-            event.listen(sync_engine, "before_cursor_execute", _record)
+            sync_engine = session.bind.sync_engine
+            sa_event.listen(sync_engine, "before_cursor_execute", _record)
             try:
                 await accept_invite(session, issued.token, PASSWORD)
             finally:
-                event.remove(sync_engine, "before_cursor_execute", _record)
+                sa_event.remove(sync_engine, "before_cursor_execute", _record)
 
         assert locks == ["user", "user_invite"]
 
