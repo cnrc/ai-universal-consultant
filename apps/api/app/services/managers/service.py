@@ -104,7 +104,7 @@ class ManagerService:
             )
         except IntegrityError as exc:
             # Гонка: email заняли между проверкой и вставкой.
-            if "uq_user_email" in str(exc.orig):
+            if "uq_user_email_lower" in str(exc.orig):
                 raise EmailAlreadyRegisteredError(
                     "Пользователь с таким email уже существует"
                 ) from exc
@@ -221,6 +221,12 @@ class ManagerService:
     async def disable(self, manager_id: UUID) -> User:
         """Отключает доступ: JWT больше не выдаётся и не принимается."""
         try:
+            # Проверка до поиска: сам себя (в том числе платформенный admin,
+            # которого репозиторий Managers не видит) отключить нельзя — это
+            # 403, а не «не найден».
+            self._forbid_self_id(
+                manager_id, "Нельзя отключить собственную учётную запись"
+            )
             user = await self._get_for_update(manager_id)
             self._forbid_self(user, "Нельзя отключить собственную учётную запись")
 
@@ -287,6 +293,10 @@ class ManagerService:
         if user is None:
             raise ManagerNotFoundError("Manager не найден")
         return user
+
+    def _forbid_self_id(self, manager_id: UUID, message: str) -> None:
+        if self._actor is not None and manager_id == self._actor.id:
+            raise SelfActionForbiddenError(message)
 
     def _forbid_self(self, user: User, message: str) -> None:
         if self._actor is not None and user.id == self._actor.id:
