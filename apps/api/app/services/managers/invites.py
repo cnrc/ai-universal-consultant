@@ -19,6 +19,7 @@ from app.repositories.user import (
     UserInviteRepository,
     UserRepository,
     find_invite_for_update,
+    find_invite_owner,
 )
 from app.services.audit import AuditAction, AuditEvent, record_audit_event
 from app.services.managers.exceptions import InviteInvalidError, WeakPasswordError
@@ -85,25 +86,38 @@ class InviteService:
 async def accept_invite(session: AsyncSession, token: str, password: str) -> User:
     """Принимает приглашение: задаёт пароль и активирует пользователя.
 
-    Всё в одной транзакции под блокировкой строки приглашения, поэтому
-    одноразовость держится и при параллельных запросах с одним токеном.
-    Любая причина отказа даёт один и тот же InviteInvalidError.
+    Всё в одной транзакции под блокировкой, поэтому одноразовость держится
+    и при параллельных запросах с одним токеном. Любая причина отказа даёт
+    один и тот же InviteInvalidError.
+
+    Порядок блокировок: user, затем user_invite — такой же, как у
+    resend_invite и disable. Иначе принятие (invite -> user) и отзыв
+    (user -> invite) приглашения при гонке взаимно блокируют друг друга
+    (deadlock PostgreSQL, HTTP 500). Поэтому строка приглашения сначала
+    читается без блокировки только ради идентификаторов, а состояние
+    приглашения проверяется заново уже под блокировкой.
     """
     now = datetime.now(timezone.utc)
+    token_hash = hash_invite_token(token)
 
-    invite = await find_invite_for_update(session, hash_invite_token(token))
+    owner = await find_invite_owner(session, token_hash)
+    if owner is None:
+        await session.rollback()
+        raise InviteInvalidError("Приглашение недействительно или истекло")
+    customer_id, user_id = owner
+
+    users = UserRepository(session, customer_id)
+    user = await users.get_for_update(user_id)
+    invite = await find_invite_for_update(session, token_hash)
     if (
-        invite is None
+        user is None
+        or user.status != UserStatus.INVITED
+        or invite is None
+        or invite.user_id != user.id
         or invite.used_at is not None
         or invite.revoked_at is not None
         or invite.expires_at <= now
     ):
-        await session.rollback()
-        raise InviteInvalidError("Приглашение недействительно или истекло")
-
-    users = UserRepository(session, invite.customer_id)
-    user = await users.get_for_update(invite.user_id)
-    if user is None or user.status != UserStatus.INVITED:
         await session.rollback()
         raise InviteInvalidError("Приглашение недействительно или истекло")
 
