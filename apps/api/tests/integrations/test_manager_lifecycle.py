@@ -18,7 +18,8 @@ from uuid import UUID, uuid4
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import func, select, text
+from sqlalchemy import event, func, select, text
+from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.core.capabilities import (
@@ -28,11 +29,13 @@ from app.core.capabilities import (
 )
 from app.core.security import create_access_token, hash_password
 from app.models.phase2 import CustomerAccount, User, UserInvite
+from app.repositories.user import UserInviteRepository, UserRepository
 from app.schemas.customer_account import CustomerAccountCreateWithManager
 from app.schemas.manager import ManagerInviteRequest
 from app.services import audit as audit_module
 from app.services.customer_account import CustomerAccountService
 from app.services.managers import (
+    InvalidManagerStateError,
     InviteInvalidError,
     ManagerService,
     accept_invite,
@@ -1164,3 +1167,285 @@ class TestAuditEvents:
         )
         assert response.status_code == 409
         assert audit_log.events == []
+
+
+# ---------------------------------------------------------------------------
+# Ревью: платформенный admin не управляется как Manager
+# ---------------------------------------------------------------------------
+
+
+class TestPlatformAdminIsNotManageable:
+    """Admin платформы имеет доступ ко ВСЕМ организациям. Даже если его
+    учётная запись лежит в том же tenant, что и Managers, операции
+    жизненного цикла Managers его не затрагивают: для них он «не найден»."""
+
+    async def test_list_excludes_platform_admins(
+        self, api_client, session_factory, platform, tenant_a
+    ):
+        _, admin = platform
+        manager = await _create_user(session_factory, tenant_a.id, email="m@acme.io")
+        await _create_user(
+            session_factory, tenant_a.id, role="admin", email="peer-admin@acme.io"
+        )
+
+        response = api_client.get(
+            "/api/v1/managers/", headers=_tenant_headers(admin, tenant_a.id)
+        )
+
+        assert response.status_code == 200
+        assert [m["id"] for m in response.json()] == [str(manager.id)]
+
+    @pytest.mark.parametrize(
+        "method,suffix,body",
+        [
+            ("post", "/disable", None),
+            ("post", "/enable", None),
+            ("post", "/resend-invite", None),
+            ("patch", "", {"full_name": "Взлом"}),
+        ],
+    )
+    async def test_other_admin_in_same_tenant_cannot_be_managed(
+        self, api_client, session_factory, platform, tenant_a, method, suffix, body
+    ):
+        _, admin = platform
+        victim = await _create_user(
+            session_factory, tenant_a.id, role="admin", email="victim-admin@acme.io"
+        )
+
+        response = getattr(api_client, method)(
+            f"/api/v1/managers/{victim.id}{suffix}",
+            headers=_tenant_headers(admin, tenant_a.id),
+            **({"json": body} if body else {}),
+        )
+
+        assert response.status_code == 404
+        after = await _get_user(session_factory, victim.id)
+        assert after.status == "active"
+        assert after.full_name is None
+        # Глобальный доступ не потерян: вход по-прежнему работает.
+        assert _login(api_client, "victim-admin@acme.io").status_code == 200
+
+    async def test_admin_cannot_disable_self_stays_forbidden(
+        self, api_client, platform
+    ):
+        """Самоотключение — 403 и для admin, которого репозиторий Managers
+        не видит (проверка выполняется до поиска)."""
+        platform_org, admin = platform
+        response = api_client.post(
+            f"/api/v1/managers/{admin.id}/disable",
+            headers=_tenant_headers(admin, platform_org.id),
+        )
+        assert response.status_code == 403
+
+
+# ---------------------------------------------------------------------------
+# Ревью: уникальность email без учёта регистра
+# ---------------------------------------------------------------------------
+
+
+class TestEmailUniqueIgnoringCase:
+    async def test_db_rejects_emails_differing_only_in_case(
+        self, session_factory, tenant_a, tenant_b
+    ):
+        await _create_user(session_factory, tenant_a.id, email="User@Company.com")
+
+        with pytest.raises(IntegrityError) as exc_info:
+            # Даже в другой организации: email — глобальный логин.
+            await _create_user(session_factory, tenant_b.id, email="user@company.com")
+
+        assert "uq_user_email_lower" in str(exc_info.value.orig)
+
+    async def test_login_is_case_insensitive_and_unambiguous(
+        self, api_client, session_factory, tenant_a
+    ):
+        await _create_user(session_factory, tenant_a.id, email="Mixed@Company.com")
+
+        assert _login(api_client, "mixed@company.com").status_code == 200
+        assert _login(api_client, "  MIXED@COMPANY.COM ").status_code == 200
+
+    async def test_race_on_email_returns_conflict_not_500(
+        self, session_factory, tenant_a, monkeypatch
+    ):
+        """Проверка email_exists пройдена, но запись успели занять: уникальный
+        индекс срабатывает, и это тот же понятный конфликт, а не 500."""
+        from app.services.managers import EmailAlreadyRegisteredError
+
+        await _create_user(session_factory, tenant_a.id, email="raced@acme.io")
+
+        async def _not_seen(self, email: str) -> bool:
+            return False
+
+        monkeypatch.setattr(UserRepository, "email_exists", _not_seen)
+
+        async with session_factory() as session:
+            with pytest.raises(EmailAlreadyRegisteredError):
+                await ManagerService(session, tenant_a.id).stage_invited_manager(
+                    ManagerInviteRequest(full_name="Гонка", email="RACED@acme.io")
+                )
+
+
+# ---------------------------------------------------------------------------
+# Ревью: единый порядок блокировок user -> user_invite (нет deadlock)
+# ---------------------------------------------------------------------------
+
+
+async def _staged_invite(session_factory, tenant, email: str):
+    async with session_factory() as session:
+        user, issued, _ = await ManagerService(
+            session, tenant.id
+        ).stage_invited_manager(ManagerInviteRequest(full_name="Гонка", email=email))
+        await session.commit()
+        return user, issued
+
+
+async def _wait_until_blocked_on_lock(session_factory, timeout: float = 5.0) -> None:
+    """Ждёт, пока какой-то запрос не встанет в ожидание блокировки строки."""
+    deadline = asyncio.get_running_loop().time() + timeout
+    async with session_factory() as probe:
+        while asyncio.get_running_loop().time() < deadline:
+            waiting = await probe.execute(
+                text(
+                    "SELECT count(*) FROM pg_stat_activity "
+                    "WHERE wait_event_type = 'Lock' AND datname = current_database()"
+                )
+            )
+            await probe.rollback()
+            if waiting.scalar_one() > 0:
+                return
+            await asyncio.sleep(0.05)
+    raise AssertionError("accept_invite не встал в ожидание блокировки user")
+
+
+class TestLockOrderingNoDeadlock:
+    async def test_accept_locks_user_before_invite(self, session_factory, tenant_a):
+        """accept_invite берёт FOR UPDATE на user РАНЬШЕ, чем на user_invite —
+        тот же порядок, что у resend_invite и disable."""
+        _, issued = await _staged_invite(session_factory, tenant_a, "order@acme.io")
+
+        locks: list[str] = []
+
+        def _record(conn, cursor, statement, parameters, context, executemany):
+            if "FOR UPDATE" in statement:
+                locks.append("user_invite" if "user_invite" in statement else "user")
+
+        async with session_factory() as session:
+            sync_engine = session.bind.sync_engine  # type: ignore[union-attr]
+            event.listen(sync_engine, "before_cursor_execute", _record)
+            try:
+                await accept_invite(session, issued.token, PASSWORD)
+            finally:
+                event.remove(sync_engine, "before_cursor_execute", _record)
+
+        assert locks == ["user", "user_invite"]
+
+    @pytest.mark.parametrize("competitor", ["disable", "resend"])
+    async def test_accept_waiting_on_user_does_not_hold_invite_lock(
+        self, session_factory, tenant_a, competitor
+    ):
+        """Детерминированное воспроизведение гонки.
+
+        «Конкурент» (disable / resend_invite) уже держит блокировку user и
+        следующим шагом обновляет user_invite. accept_invite в этот момент
+        ждёт блокировку user. Если бы он при этом уже держал блокировку
+        user_invite (старый порядок), конкурент и accept ждали бы друг друга —
+        deadlock. Проверяем и сам инвариант (строка приглашения свободна), и
+        результат: ни одного deadlock, accept отклонён.
+        """
+        user, issued = await _staged_invite(
+            session_factory, tenant_a, f"{competitor}-race@acme.io"
+        )
+
+        async with session_factory() as holder:
+            locked = await UserRepository(holder, tenant_a.id).get_for_update(user.id)
+            assert locked is not None
+
+            async def _accept() -> str:
+                async with session_factory() as session:
+                    try:
+                        await accept_invite(session, issued.token, PASSWORD)
+                        return "ok"
+                    except InviteInvalidError:
+                        return "rejected"
+
+            accept_task = asyncio.create_task(_accept())
+            await _wait_until_blocked_on_lock(session_factory)
+
+            # Пока accept ждёт user, строка приглашения НЕ должна быть им
+            # заблокирована.
+            async with session_factory() as probe:
+                await probe.execute(
+                    text("SELECT 1 FROM user_invite WHERE id = :id FOR UPDATE NOWAIT"),
+                    {"id": issued.invite.id},
+                )
+                await probe.rollback()
+
+            # Второй шаг конкурента — как в disable/resend: трогает приглашения.
+            if competitor == "disable":
+                await UserInviteRepository(holder, tenant_a.id).revoke_live_for_user(
+                    user.id, datetime.now(timezone.utc)
+                )
+                locked.status = "disabled"
+            else:
+                await InviteService(holder, tenant_a.id).issue(locked, None)
+            await holder.commit()
+
+            assert await asyncio.wait_for(accept_task, timeout=10) == "rejected"
+
+        # Принятие не прошло: пароль не задан.
+        assert (await _get_user(session_factory, user.id)).password_hash is None
+
+    async def test_concurrent_accept_disable_resend_never_error_out(
+        self, session_factory, tenant_a
+    ):
+        """Нагрузочная проверка: accept, disable и resend одновременно по
+        одному пользователю — допустимые исходы без единой ошибки БД."""
+        for i in range(8):
+            user, issued = await _staged_invite(
+                session_factory, tenant_a, f"stress{i}@acme.io"
+            )
+
+            async def _accept() -> str:
+                async with session_factory() as session:
+                    try:
+                        await accept_invite(session, issued.token, PASSWORD)
+                        return "ok"
+                    except InviteInvalidError:
+                        return "rejected"
+
+            async def _disable() -> str:
+                async with session_factory() as session:
+                    await ManagerService(session, tenant_a.id).disable(user.id)
+                    return "disabled"
+
+            async def _resend() -> str:
+                async with session_factory() as session:
+                    try:
+                        await ManagerService(session, tenant_a.id).resend_invite(
+                            user.id
+                        )
+                        return "resent"
+                    except InvalidManagerStateError:
+                        return "not-invited"
+
+            results = await asyncio.gather(
+                _accept(), _disable(), _resend(), return_exceptions=True
+            )
+
+            errors = [r for r in results if isinstance(r, BaseException)]
+            assert not errors, f"итерация {i}: {errors!r}"
+            assert not any(
+                isinstance(r, DBAPIError) for r in results
+            ), "deadlock/ошибка БД"
+            # Приглашение не осталось живым при отключённом пользователе.
+            final = await _get_user(session_factory, user.id)
+            if final.status == "disabled":
+                assert (
+                    await _count(
+                        session_factory,
+                        UserInvite,
+                        UserInvite.user_id == user.id,
+                        UserInvite.used_at.is_(None),
+                        UserInvite.revoked_at.is_(None),
+                    )
+                    == 0
+                )
