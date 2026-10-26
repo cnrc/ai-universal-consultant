@@ -127,7 +127,10 @@ class User(BaseModel):
     )
 
     __table_args__ = (
-        UniqueConstraint("email", name="uq_user_email"),
+        # Email — логин, глобально уникальный БЕЗ учёта регистра: вход
+        # ищет пользователя по lower(email), поэтому «User@x.io» и
+        # «user@x.io» не могут быть двумя разными записями.
+        Index("uq_user_email_lower", text("lower(email)"), unique=True),
         # Нужен как цель составного FK (customer_id, user_id) из user_invite:
         # приглашение физически не может ссылаться на пользователя другого
         # tenant (см. docs/architecture/tenant-isolation.md).
