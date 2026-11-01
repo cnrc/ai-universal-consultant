@@ -1,7 +1,9 @@
 import asyncio
 import logging
-import weakref
+import os
+import threading
 from abc import ABC, abstractmethod
+from collections import deque
 from collections.abc import AsyncIterator, Iterable
 
 from app.core.config import settings
@@ -11,29 +13,99 @@ from app.integrations.embeddings import embed_text
 
 logger = logging.getLogger(__name__)
 
-_worker_semaphores: weakref.WeakKeyDictionary[
-    asyncio.AbstractEventLoop, asyncio.Semaphore
-] = weakref.WeakKeyDictionary()
 
+class _ProcessSemaphore:
+    """Асинхронный семафор, общий для всех event loop'ов одного процесса.
 
-def _worker_semaphore() -> asyncio.Semaphore:
-    """Общий лимит одновременных запросов к embedding API на worker.
-
-    Один семафор на event loop: все адаптеры в одном loop делят лимит
-    EMBEDDING_CONCURRENCY_PER_WORKER, вместо того чтобы ограничивать себя
-    каждый отдельно. WeakKeyDictionary не удерживает завершённый loop
-    в памяти после окончания задачи.
+    asyncio.Semaphore привязывается к loop'у, в котором начал ждать, а
+    Celery-воркер выполняет каждую задачу в отдельном asyncio.run(). Поэтому
+    счётчик защищён threading.Lock, а ожидающие корутины пробуждаются через
+    loop.call_soon_threadsafe — лимит действует на весь worker-процесс, а не
+    на отдельный loop.
     """
-    loop = asyncio.get_running_loop()
-    semaphore = _worker_semaphores.get(loop)
-    if semaphore is None:
-        limit = (
-            settings.EMBEDDING_CONCURRENCY_PER_WORKER
-            or settings.EMBEDDING_MAX_CONCURRENCY
+
+    def __init__(self, limit: int) -> None:
+        self._available = max(1, limit)
+        self._waiters: deque[tuple[asyncio.AbstractEventLoop, asyncio.Future[None]]] = (
+            deque()
         )
-        semaphore = asyncio.Semaphore(limit)
-        _worker_semaphores[loop] = semaphore
-    return semaphore
+        self._lock = threading.Lock()
+
+    async def __aenter__(self) -> None:
+        loop = asyncio.get_running_loop()
+        with self._lock:
+            if self._available > 0:
+                self._available -= 1
+                return
+            future: asyncio.Future[None] = loop.create_future()
+            self._waiters.append((loop, future))
+        try:
+            await future
+        except asyncio.CancelledError:
+            if future.done() and not future.cancelled():
+                self.release()
+            else:
+                with self._lock:
+                    try:
+                        self._waiters.remove((loop, future))
+                    except ValueError:
+                        pass
+            raise
+
+    async def __aexit__(self, *exc_info: object) -> None:
+        self.release()
+
+    def release(self) -> None:
+        with self._lock:
+            while self._waiters:
+                loop, future = self._waiters.popleft()
+                if future.done():
+                    continue
+                try:
+                    loop.call_soon_threadsafe(self._wake, future)
+                except RuntimeError:
+                    continue
+                return
+            self._available += 1
+
+    def _wake(self, future: asyncio.Future[None]) -> None:
+        if future.done():
+            self.release()
+            return
+        future.set_result(None)
+
+
+def _worker_limit() -> int:
+    """Лимит одновременных запросов эмбеддинга на один worker-процесс.
+
+    Celery в prefork-режиме запускает CELERY_WORKER_CONCURRENCY процессов,
+    каждый со своим event loop'ом. Явный EMBEDDING_CONCURRENCY_PER_WORKER
+    задаёт лимит процесса напрямую; иначе EMBEDDING_MAX_CONCURRENCY делится
+    между процессами, чтобы суммарно worker не превышал общий лимит.
+    """
+    explicit = settings.EMBEDDING_CONCURRENCY_PER_WORKER
+    if explicit:
+        return max(1, explicit)
+    processes = settings.CELERY_WORKER_CONCURRENCY or os.cpu_count() or 1
+    return max(1, settings.EMBEDDING_MAX_CONCURRENCY // max(1, processes))
+
+
+_worker_semaphore_cache: tuple[int, _ProcessSemaphore] | None = None
+_worker_semaphore_lock = threading.Lock()
+
+
+def _worker_semaphore() -> _ProcessSemaphore:
+    """Семафор worker-процесса, разделяемый между всеми event loop'ами."""
+    global _worker_semaphore_cache
+    limit = _worker_limit()
+    cached = _worker_semaphore_cache
+    if cached is None or cached[0] != limit:
+        with _worker_semaphore_lock:
+            cached = _worker_semaphore_cache
+            if cached is None or cached[0] != limit:
+                cached = (limit, _ProcessSemaphore(limit))
+                _worker_semaphore_cache = cached
+    return cached[1]
 
 
 def split_into_batches(
