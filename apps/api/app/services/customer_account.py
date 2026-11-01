@@ -1,14 +1,22 @@
 from typing import Optional, List
 from uuid import UUID
 
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.repositories.customer_account import CustomerAccountRepository
 from app.schemas.customer_account import (
     CustomerAccountCreate,
+    CustomerAccountCreateWithManager,
     CustomerAccountUpdate,
 )
-from app.models.phase2 import CustomerAccount
+from app.models.phase2 import CustomerAccount, User
+from app.services.audit import AuditAction, AuditEvent, record_audit_events
+from app.services.managers import IssuedInvite, ManagerService
+
+
+class OrganizationNameTakenError(Exception):
+    """Организация с таким названием уже существует."""
 
 
 class CustomerAccountService:
@@ -20,6 +28,51 @@ class CustomerAccountService:
         instance = await self._repo.create(data.model_dump())
         await self._session.commit()
         return instance
+
+    async def create_with_first_manager(
+        self,
+        data: CustomerAccountCreateWithManager,
+        actor: Optional[User] = None,
+    ) -> tuple[CustomerAccount, User, IssuedInvite]:
+        """Создаёт организацию и её первого Manager в ОДНОЙ транзакции.
+
+        Организация, Manager и его приглашение фиксируются одним commit.
+        Любая ошибка (занятое название или email, сбой БД) откатывает всё:
+        частично настроенной организации не остаётся.
+        """
+        try:
+            account = await self._repo.create(
+                data.model_dump(exclude={"first_manager"})
+            )
+            manager, issued, manager_events = await ManagerService(
+                self._session, account.id, actor
+            ).stage_invited_manager(data.first_manager)
+            await self._session.commit()
+        except IntegrityError as exc:
+            await self._session.rollback()
+            if "uq_customer_account_name" in str(exc.orig):
+                raise OrganizationNameTakenError(
+                    "Организация с таким названием уже существует"
+                ) from exc
+            raise
+        except Exception:
+            await self._session.rollback()
+            raise
+
+        record_audit_events(
+            [
+                AuditEvent(
+                    action=AuditAction.ORGANIZATION_CREATED,
+                    customer_id=account.id,
+                    actor_user_id=actor.id if actor else None,
+                    entity_type="customer_account",
+                    entity_id=account.id,
+                    payload={"status": account.status},
+                ),
+                *manager_events,
+            ]
+        )
+        return account, manager, issued
 
     async def get(self, id: UUID) -> Optional[CustomerAccount]:
         return await self._repo.get(id)

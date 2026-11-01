@@ -61,6 +61,12 @@ async def get_current_user(
     user = result.scalars().first()
     if user is None:
         raise credentials_exception
+    # Статус проверяется по БД на КАЖДЫЙ запрос, а не читается из JWT:
+    # отключённый сотрудник теряет доступ сразу, не дожидаясь истечения
+    # уже выданного токена. Это же покрывает все защищённые эндпоинты
+    # (require_admin, require_capability и т.д. строятся на этой функции).
+    if not user.can_authenticate:
+        raise credentials_exception
     return user
 
 

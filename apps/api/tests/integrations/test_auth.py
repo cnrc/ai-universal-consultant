@@ -162,16 +162,21 @@ class TestAuthFlow:
         assert response.json() == {"status": "ok"}
 
     def test_user_email_must_be_globally_unique(self):
-        """Проверяет наличие UniqueConstraint на email в структуре модели User БД."""
-        from sqlalchemy import Table, UniqueConstraint
+        """Email — логин: в модели User есть глобальный уникальный индекс по
+        lower(email) (регистронезависимый, не привязан к customer_id)."""
+        from sqlalchemy import Table
 
         table = User.__table__
         assert isinstance(table, Table), "User.__table__ не является объектом Table"
 
-        constraints = [c for c in table.constraints if isinstance(c, UniqueConstraint)]
-        email_constraint_exists = any("email" in c.columns for c in constraints)
-
-        assert email_constraint_exists, "На поле email отсутствует UniqueConstraint"
+        email_indexes = [
+            idx
+            for idx in table.indexes
+            if idx.unique
+            and [str(e).replace(" ", "") for e in idx.expressions] == ["lower(email)"]
+        ]
+        assert email_indexes, "Нет уникального индекса по lower(email)"
+        assert email_indexes[0].name == "uq_user_email_lower"
 
     @patch("sqlalchemy.ext.asyncio.AsyncSession.execute")
     def test_customer_id_cannot_be_overridden_from_query_body_or_path(

@@ -68,7 +68,6 @@ async def test_tenant_tables_have_customer_id():
 async def test_unique_constraints_exist():
     """Проверяет уникальные ограничения на tenant-aware таблицах."""
     expected_constraints = {
-        "uq_user_email": ("user", ["email"]),
         "uq_agent_customer_name": ("agent", ["customer_id", "name"]),
         "uq_prompt_template_customer_name": (
             "prompt_template",
@@ -287,3 +286,31 @@ async def test_agent_composite_indexes():
             assert (
                 result.fetchone() is not None
             ), f"Составной индекс {index_name} не найден на таблице agent"
+
+
+@pytest.mark.integration
+@pytest.mark.anyio
+async def test_user_email_unique_index_is_case_insensitive():
+    """Email — логин: уникальность по lower(email), а не по сырому значению."""
+    async with engine.connect() as conn:
+        indexdef = (
+            await conn.execute(
+                text(
+                    "SELECT indexdef FROM pg_indexes WHERE schemaname = 'public' "
+                    "AND tablename = 'user' AND indexname = 'uq_user_email_lower'"
+                )
+            )
+        ).scalar_one_or_none()
+        assert indexdef is not None, "Нет уникального индекса uq_user_email_lower"
+        assert "UNIQUE" in indexdef
+        assert "lower((email)::text)" in indexdef
+
+        legacy = (
+            await conn.execute(
+                text(
+                    "SELECT 1 FROM pg_constraint WHERE conname = 'uq_user_email' "
+                    "AND conrelid = '\"user\"'::regclass"
+                )
+            )
+        ).first()
+        assert legacy is None, "Регистрозависимый uq_user_email должен быть удалён"

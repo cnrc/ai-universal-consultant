@@ -21,7 +21,9 @@ class Lead(BaseModelNoUpdate):
     __tablename__ = "lead"
 
     customer_id: Mapped[UUID] = mapped_column(
-        ForeignKey("customer_account.id"), nullable=False, index=True
+        ForeignKey("customer_account.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
     )
     external_id: Mapped[str] = mapped_column(String(255), nullable=False)
     platform: Mapped[str] = mapped_column(String(50), nullable=False)
@@ -42,7 +44,9 @@ class Dialog(BaseModel):
     __tablename__ = "dialog"
 
     customer_id: Mapped[UUID] = mapped_column(
-        ForeignKey("customer_account.id"), nullable=False, index=True
+        ForeignKey("customer_account.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
     )
     agent_id: Mapped[UUID] = mapped_column(
         ForeignKey("agent.id"), nullable=False, index=True
@@ -69,7 +73,9 @@ class DialogMessage(BaseModelNoUpdate):
     __tablename__ = "dialog_message"
 
     customer_id: Mapped[UUID] = mapped_column(
-        ForeignKey("customer_account.id"), nullable=False, index=True
+        ForeignKey("customer_account.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
     )
     dialog_id: Mapped[UUID] = mapped_column(
         ForeignKey("dialog.id"), nullable=False, index=True

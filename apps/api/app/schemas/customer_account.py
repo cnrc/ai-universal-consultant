@@ -4,11 +4,21 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from app.schemas.manager import InviteResponse, ManagerInviteRequest, ManagerResponse
+
 
 class CustomerAccountCreate(BaseModel):
     name: str = Field(..., max_length=255)
     description: Optional[str] = Field(default=None)
     status: str = Field(default="active", max_length=50)
+
+
+class CustomerAccountCreateWithManager(CustomerAccountCreate):
+    """Создание организации вместе с первым Manager (одна транзакция)."""
+
+    first_manager: ManagerInviteRequest = Field(
+        ..., description="Первый Manager организации (получит invite)"
+    )
 
 
 class CustomerAccountUpdate(BaseModel):
@@ -28,6 +38,14 @@ class CustomerAccountResponse(BaseModel):
     )
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class CustomerAccountWithManagerResponse(CustomerAccountResponse):
+    """Ответ на создание организации: сама организация, её первый Manager
+    и одноразовое приглашение (ссылка показывается только здесь)."""
+
+    first_manager: ManagerResponse
+    invite: InviteResponse
 
 
 class AllowedImportUrlCreate(BaseModel):

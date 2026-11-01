@@ -296,6 +296,22 @@ class Settings(BaseSettings):
         default="HS256", description="Алгоритм шифрования JWT токенов"
     )
 
+    INVITE_TOKEN_TTL_HOURS: int = Field(
+        default=72,
+        ge=1,
+        description="Время жизни одноразового invite-токена менеджера в часах",
+    )
+
+    # Отдельного поля под адрес админки не заводим: BASE_URL уже есть в
+    # проекте и на него же указывают NEXT_PUBLIC_BASE_URL, CORS_ORIGINS и
+    # TELEGRAM_WEBHOOK_BASE_URL — админка обслуживается на нём же
+    # (см. ADMIN_PATH=/ в .env.example). Ссылка-приглашение строится из
+    # этого поля.
+    BASE_URL: str = Field(
+        default="http://localhost:3000",
+        description="Публичный адрес приложения (без завершающего /).",
+    )
+
     # Объектное хранилище (S3-совместимое)
 
     STORAGE_ENDPOINT: str = Field(

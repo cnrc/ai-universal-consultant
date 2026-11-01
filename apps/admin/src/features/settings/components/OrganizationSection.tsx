@@ -7,14 +7,14 @@ export function OrganizationSection() {
   const { success, error } = useToast();
   const { organization, updateOrganization, isUpdating } = useSettings();
   const [name, setName] = useState(organization.name);
-  const [description, setDescription] = useState(organization.description);
+  const [description, setDescription] = useState(organization.description ?? '');
   const [status, setStatus] = useState(organization.status);
   const [isDirty, setIsDirty] = useState(false);
 
   useEffect(() => {
     if (!isDirty) {
       setName(organization.name);
-      setDescription(organization.description);
+      setDescription(organization.description ?? '');
       setStatus(organization.status);
     }
   }, [organization, isDirty]);

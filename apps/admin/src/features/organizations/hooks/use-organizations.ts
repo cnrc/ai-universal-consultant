@@ -62,8 +62,13 @@ export function useOrganizations() {
   return {
     organizations: organizationsQuery.data || [],
     organizationsAgentsCount: agentsCountQuery.data || {},
-    isLoading: organizationsQuery.isLoading || agentsCountQuery.isLoading,
-    isError: organizationsQuery.isError || agentsCountQuery.isError,
+    // Только первая загрузка самого списка (react-query: isLoading == нет
+    // данных и идёт первый запрос). Фоновое обновление после мутаций и
+    // подгрузка счётчиков агентов не должны переключать страницу в
+    // состояние загрузки/ошибки.
+    isLoading: organizationsQuery.isLoading,
+    isError: organizationsQuery.isError && organizationsQuery.data === undefined,
+    isAgentsCountLoading: agentsCountQuery.isLoading,
     refetch: () => {
       organizationsQuery.refetch();
       agentsCountQuery.refetch();

@@ -3,6 +3,7 @@
 import { useSettings } from './hooks/use-settings';
 import { ProfileSection } from './components/ProfileSection';
 import { OrganizationSection } from './components/OrganizationSection';
+import { ManagersSection } from '@/features/managers/components/ManagersSection';
 import { TechnicalSection } from './components/TechnicalSection';
 import { DangerZone } from './components/DangerZone';
 import { DataState } from '@/shared/components/ui';
@@ -36,6 +37,7 @@ export function SettingsPage() {
         <>
           <ProfileSection />
           <OrganizationSection />
+          <ManagersSection />
           <TechnicalSection />
           <DangerZone />
         </>

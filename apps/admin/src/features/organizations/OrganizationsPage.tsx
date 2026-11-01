@@ -6,7 +6,7 @@ import { useOrganizations } from './hooks/use-organizations';
 import { useAuth } from '@/features/auth/hooks/use-auth';
 import { useTenant } from '@/providers/TenantProvider';
 import { Icon } from '@/shared/components/ui/Icons';
-import { Badge } from '@/shared/components/ui';
+import { Badge, DataState } from '@/shared/components/ui';
 import { useToast } from '@/shared/hooks/use-toast';
 import { Organization } from './api/organizations-api';
 import { CreateOrganizationDialog } from './components/CreateOrganizationDialog';
@@ -20,6 +20,7 @@ export function OrganizationsPage() {
   const { 
     organizations, 
     organizationsAgentsCount, // ← получаем counts
+    isAgentsCountLoading,
     isLoading, 
     isError, 
     refetch, 
@@ -74,30 +75,6 @@ export function OrganizationsPage() {
     }
   };
 
-  if (isLoading) {
-    return (
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        {[1, 2, 3].map((i) => (
-          <div key={i} className="animate-pulse bg-muted rounded-xl h-48" />
-        ))}
-      </div>
-    );
-  }
-
-  if (isError) {
-    return (
-      <div className="text-center py-12">
-        <p className="text-destructive">Ошибка загрузки организаций</p>
-        <button
-          onClick={() => refetch()}
-          className="mt-4 text-primary hover:underline"
-        >
-          Попробовать снова
-        </button>
-      </div>
-    );
-  }
-
   return (
     <div className="space-y-6">
       <div className="flex justify-between items-center">
@@ -120,7 +97,18 @@ export function OrganizationsPage() {
         )}
       </div>
 
-      {organizations.length === 0 ? (
+      {/* Загрузка/ошибка — локально, только вместо списка. Заголовок, кнопка
+          и диалоги рендерятся всегда: CreateOrganizationDialog хранит
+          одноразовую ссылку-приглашение, его нельзя размонтировать. */}
+      {isLoading || isError ? (
+        <DataState
+          isLoading={isLoading}
+          isError={isError}
+          onRetry={refetch}
+          loadingLabel="Загружаем организации…"
+          errorLabel="Ошибка загрузки организаций"
+        />
+      ) : organizations.length === 0 ? (
         <div className="text-center py-12 border rounded-lg">
           <p className="text-muted-foreground">Организации не найдены</p>
           {isAdmin && (
@@ -176,7 +164,7 @@ export function OrganizationsPage() {
                 <div className="flex justify-between items-center text-sm text-muted-foreground mt-4 pt-3 border-t">
                   <span className="flex items-center gap-1.5">
                     <Icon name="Bot" size={16} />
-                    {agentCount} {agentCount === 1 ? 'агент' : 'агентов'} {/* ✅ используем count */}
+                    {isAgentsCountLoading ? '—' : agentCount} {agentCount === 1 ? 'агент' : 'агентов'} {/* ✅ используем count */}
                   </span>
                   <span className="font-mono text-muted-foreground/70">
                     с {formatDate(org.created_at)}

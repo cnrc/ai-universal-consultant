@@ -9,10 +9,23 @@ export interface Organization {
   agentsCount?: number;
 }
 
+export interface FirstManagerDto {
+  full_name: string;
+  email: string;
+  telegram_username?: string;
+}
+
 export interface CreateOrganizationDto {
   name: string;
   description?: string;
   status?: 'active' | 'archived';
+  first_manager: FirstManagerDto;
+}
+
+/** Ответ на создание организации: организация + первый Manager + invite. */
+export interface CreatedOrganization extends Organization {
+  first_manager: import('@/features/managers/api/managers-api').Manager;
+  invite: import('@/features/managers/api/managers-api').Invite;
 }
 
 export interface UpdateOrganizationDto {
@@ -27,7 +40,7 @@ export const organizationsApi = {
   getAgentsCount: (id: string, signal?: AbortSignal) =>
     apiClient<{ count: number }>(`/customers/${id}/agents-count`, { signal }),
   create: (data: CreateOrganizationDto) =>
-    apiClient<Organization>('/customers/', {
+    apiClient<CreatedOrganization>('/customers/', {
       method: 'POST',
       body: JSON.stringify(data),
     }),
