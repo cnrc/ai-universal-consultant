@@ -186,6 +186,15 @@ class Settings(BaseSettings):
         description="Количество задач, которые воркер забирает за раз",
     )
 
+    CELERY_WORKER_CONCURRENCY: int | None = Field(
+        default=None,
+        ge=1,
+        description=(
+            "Число процессов prefork-воркера; нужно для расчёта лимита "
+            "одновременных embedding-запросов на worker"
+        ),
+    )
+
     CELERY_INCLUDE_MODULES: list[str] = Field(
         default=[
             "app.tasks.indexer",
@@ -432,7 +441,11 @@ class Settings(BaseSettings):
 
     EMBEDDING_CONCURRENCY_PER_WORKER: int | None = Field(
         default=None,
-        description="Общий лимит одновременных batch-запросов на worker (опционально)",
+        description=(
+            "Явный лимит одновременных batch-запросов на один "
+            "worker-процесс; по умолчанию EMBEDDING_MAX_CONCURRENCY "
+            "делится на CELERY_WORKER_CONCURRENCY"
+        ),
     )
 
     EMBEDDING_RETRY_BACKOFF_BASE: float = Field(
@@ -639,7 +652,7 @@ class Settings(BaseSettings):
 
     @property
     def celery_config(self) -> dict:
-        return {
+        config = {
             "broker_url": self.CELERY_BROKER_URL,
             "result_backend": self.CELERY_RESULT_BACKEND,
             "task_serializer": self.CELERY_TASK_SERIALIZER,
@@ -687,6 +700,9 @@ class Settings(BaseSettings):
                 "tasks.dispatch_pipeline_outbox": {"queue": "default"},
             },
         }
+        if self.CELERY_WORKER_CONCURRENCY:
+            config["worker_concurrency"] = self.CELERY_WORKER_CONCURRENCY
+        return config
 
 
 # Глобальный объект настроек
