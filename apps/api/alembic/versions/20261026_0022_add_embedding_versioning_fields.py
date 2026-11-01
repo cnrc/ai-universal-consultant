@@ -1,7 +1,7 @@
 """Add embedding/versioning fields
 
-Revision ID: 0019
-Revises: 0018
+Revision ID: 0022
+Revises: 0021
 Create Date: 2026-10-04 00:00:00.000000
 """
 
@@ -14,8 +14,8 @@ BACKFILL_ACTIVE_DOCUMENT_VERSION_SQL = (
     "WHERE status = 'ready' AND active_document_version IS NULL"
 )
 
-revision = "0019"
-down_revision = "0018"
+revision = "0022"
+down_revision = "0021"
 branch_labels = None
 depends_on = None
 

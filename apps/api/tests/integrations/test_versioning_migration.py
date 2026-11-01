@@ -1,7 +1,7 @@
 """Миграционный тест: backfill active_document_version для существующих документов.
 
-Спускает схему до 0018, вставляет документы в «легаси»-состоянии (без колонок
-версионирования), поднимает схему до head и проверяет, что миграция 0019
+Спускает схему до 0021, вставляет документы в «легаси»-состоянии (без колонок
+версионирования), поднимает схему до head и проверяет, что миграция 0022
 проставила active_document_version = 1 для READY-документов — иначе они
 испадуть из RAG-поиска (фильтр по active_document_version IS NOT NULL).
 """
@@ -43,7 +43,7 @@ async def test_migration_backfills_active_version_for_existing_ready_documents(
     cfg = _alembic_config()
 
     def _downgrade() -> None:
-        alembic.command.downgrade(cfg, "0018")
+        alembic.command.downgrade(cfg, "0021")
 
     def _upgrade() -> None:
         alembic.command.upgrade(cfg, "head")
