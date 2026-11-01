@@ -1,6 +1,8 @@
+from unittest.mock import patch
+
 import pytest
 
-from app.tasks.chunker import chunk_text
+from app.tasks.chunker import chunk_text, get_chunking_version
 
 
 class TestChunkText:
@@ -83,3 +85,20 @@ class TestChunkText:
         result = chunk_text(text, chunk_size=50, overlap=25)
         total_content = "".join(result)
         assert total_content.count("A") == 100 + 2 * 25
+
+
+class TestChunkingVersion:
+    def test_uses_configured_chunking_version(self):
+        with patch("app.tasks.chunker.settings.CHUNKING_VERSION", "v2"), patch(
+            "app.tasks.chunker.settings.KNOWLEDGE_CHUNK_SIZE", 1000
+        ), patch("app.tasks.chunker.settings.KNOWLEDGE_CHUNK_OVERLAP", 200):
+            assert get_chunking_version() == "v2-cs1000-ov200"
+
+    def test_version_bump_changes_result(self):
+        with patch("app.tasks.chunker.settings.CHUNKING_VERSION", "v1"):
+            first = get_chunking_version(500, 50)
+        with patch("app.tasks.chunker.settings.CHUNKING_VERSION", "v2"):
+            second = get_chunking_version(500, 50)
+        assert first == "v1-cs500-ov50"
+        assert second == "v2-cs500-ov50"
+        assert first != second

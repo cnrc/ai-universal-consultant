@@ -1,9 +1,14 @@
 import asyncio
+import threading
 from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from app.tasks.embeddings import EmbeddingAdapterImpl, split_into_batches
+from app.tasks.embeddings import (
+    EmbeddingAdapterImpl,
+    _worker_limit,
+    split_into_batches,
+)
 
 
 class TestEmbeddingAdapter:
@@ -204,3 +209,68 @@ class TestSplitIntoBatches:
         with patch("app.tasks.embeddings.settings.EMBEDDING_BATCH_SIZE", 5):
             batches = split_into_batches(texts)
         assert [t for b in batches for t in b] == texts
+
+
+class TestWorkerLimit:
+    def test_derived_from_celery_concurrency(self):
+        with patch(
+            "app.tasks.embeddings.settings.EMBEDDING_CONCURRENCY_PER_WORKER", None
+        ), patch("app.tasks.embeddings.settings.EMBEDDING_MAX_CONCURRENCY", 6), patch(
+            "app.tasks.embeddings.settings.CELERY_WORKER_CONCURRENCY", 3
+        ):
+            assert _worker_limit() == 2
+
+    def test_never_below_one(self):
+        with patch(
+            "app.tasks.embeddings.settings.EMBEDDING_CONCURRENCY_PER_WORKER", None
+        ), patch("app.tasks.embeddings.settings.EMBEDDING_MAX_CONCURRENCY", 2), patch(
+            "app.tasks.embeddings.settings.CELERY_WORKER_CONCURRENCY", 8
+        ):
+            assert _worker_limit() == 1
+
+    def test_explicit_per_worker_override_wins(self):
+        with patch(
+            "app.tasks.embeddings.settings.EMBEDDING_CONCURRENCY_PER_WORKER", 4
+        ), patch("app.tasks.embeddings.settings.EMBEDDING_MAX_CONCURRENCY", 2), patch(
+            "app.tasks.embeddings.settings.CELERY_WORKER_CONCURRENCY", 8
+        ):
+            assert _worker_limit() == 4
+
+    def test_shared_across_event_loops_in_same_process(self):
+        with patch(
+            "app.tasks.embeddings.settings.EMBEDDING_CONCURRENCY_PER_WORKER", 1
+        ), patch("app.tasks.embeddings.settings.EMBEDDING_MAX_CONCURRENCY", 10), patch(
+            "app.tasks.embeddings.settings.EMBEDDING_BATCH_SIZE", 1
+        ):
+            state = {"current": 0, "max": 0}
+            lock = threading.Lock()
+
+            async def fake_batch(texts, budget=None):
+                with lock:
+                    state["current"] += 1
+                    state["max"] = max(state["max"], state["current"])
+                await asyncio.sleep(0.01)
+                with lock:
+                    state["current"] -= 1
+                return [[0.1] for _ in texts]
+
+            def run_worker(prefix):
+                async def run():
+                    adapter = EmbeddingAdapterImpl()
+                    await adapter.embed_batch([f"{prefix}{i}" for i in range(3)])
+
+                asyncio.run(run())
+
+            with patch(
+                "app.tasks.embeddings.provider_embed_batch", side_effect=fake_batch
+            ):
+                threads = [
+                    threading.Thread(target=run_worker, args=(f"t{i}",))
+                    for i in range(3)
+                ]
+                for thread in threads:
+                    thread.start()
+                for thread in threads:
+                    thread.join()
+
+        assert state["max"] == 1
