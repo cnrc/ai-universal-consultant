@@ -9,6 +9,7 @@ from app.models.phase2 import KnowledgeDocument, KnowledgeChunk
 from app.repositories.base import BaseRepository
 from app.services.knowledge.rag import RagService
 from app.models.phase2 import CustomerAccount
+from app.tasks.outbox import clear_pending_outbox
 
 pytestmark = [
     pytest.mark.integration,
@@ -23,17 +24,36 @@ async def _create_tenant(session, name: str = "RAG Test Tenant") -> uuid.UUID:
     return account.id
 
 
-async def _create_doc(session, customer_id: uuid.UUID, file_name: str) -> uuid.UUID:
+async def _create_doc(
+    session,
+    customer_id: uuid.UUID,
+    file_name: str,
+    *,
+    status: DocumentStatus = DocumentStatus.READY,
+    document_version: int = 1,
+    active_document_version: int | None = 1,
+) -> uuid.UUID:
     doc = KnowledgeDocument(
         customer_id=customer_id,
         file_name=file_name,
         file_path=f"/tmp/{file_name}",
-        status=DocumentStatus.READY.value,
+        status=status.value,
+        document_version=document_version,
+        active_document_version=active_document_version,
     )
     session.add(doc)
     await session.flush()
     await session.refresh(doc)
     return doc.id
+
+
+async def _reopen_for_reindex(session, document_id: uuid.UUID) -> None:
+    doc = await session.get(KnowledgeDocument, document_id, populate_existing=True)
+    assert doc is not None
+    doc.status = DocumentStatus.UPLOADED.value
+    doc.finished_at = None
+    await clear_pending_outbox(session, document_id=document_id)
+    await session.commit()
 
 
 async def _create_chunk(
@@ -42,6 +62,7 @@ async def _create_chunk(
     document_id: uuid.UUID,
     chunk_index: int,
     content: str,
+    document_version: int = 1,
 ) -> None:
     embedding = _hash_embed(content)
     chunk = KnowledgeChunk(
@@ -50,6 +71,7 @@ async def _create_chunk(
         chunk_index=chunk_index,
         content=content,
         embedding=embedding,
+        document_version=document_version,
     )
     session.add(chunk)
 
@@ -75,7 +97,18 @@ async def _index_document(
     async def fake_embed(texts, budget=None):
         return [_hash_embed(t) for t in texts]
 
+    async def fake_iter_embed_batches(texts, budget=None):
+        from app.tasks.embeddings import split_into_batches
+
+        for provider_batch in split_into_batches(texts):
+            vectors = [_hash_embed(t) for t in provider_batch]
+            yield [
+                (texts.index(t), vector) for t, vector in zip(provider_batch, vectors)
+            ]
+
     adapter.embed = fake_embed
+    adapter.embed_batch = fake_embed
+    adapter.iter_embed_batches = fake_iter_embed_batches
 
     with patch.object(
         indexer_module, "get_storage_client", return_value=mock_storage
@@ -264,3 +297,224 @@ class TestIndexingAndSearchFlow:
 
             contents_a = [r.content for r in results_a]
             assert "Confidential data for tenant" in contents_a
+
+
+class TestDocumentVersioning:
+    async def test_reindex_switches_to_new_version_atomically(self, session_factory):
+        async with session_factory() as session:
+            cid = await _create_tenant(session, "Versioning Tenant")
+            doc_id = await _create_doc(
+                session,
+                cid,
+                "versioned.txt",
+                status=DocumentStatus.UPLOADED,
+                active_document_version=None,
+            )
+            await session.commit()
+
+        old_content = "Старая версия документа про возврат товара за 14 дней."
+        await _index_document(session_factory, doc_id, cid, old_content)
+
+        async with session_factory() as session:
+            doc = await session.get(KnowledgeDocument, doc_id)
+            assert doc is not None
+            assert doc.active_document_version == doc.document_version == 1
+
+        async with session_factory() as session:
+            await _reopen_for_reindex(session, doc_id)
+
+        new_content = "Новая версия документа про возврат товара за 30 дней."
+        await _index_document(session_factory, doc_id, cid, new_content)
+
+        async with session_factory() as session:
+            doc = await session.get(KnowledgeDocument, doc_id)
+            assert doc is not None
+            assert doc.document_version == 2
+            assert doc.active_document_version == 2
+            assert doc.status == DocumentStatus.READY.value
+
+        async with session_factory() as session:
+            svc = RagService(session, cid)
+            results = await svc.similarity_search("возврат товара 30 дней", top_k=5)
+            contents = [r.content for r in results]
+            assert any("30 дней" in c for c in contents)
+
+        async with session_factory() as session:
+            from sqlalchemy import select
+
+            result = await session.execute(
+                select(KnowledgeChunk).where(
+                    KnowledgeChunk.document_id == doc_id,
+                    KnowledgeChunk.customer_id == cid,
+                )
+            )
+            versions = {c.document_version for c in result.scalars().all()}
+            assert versions == {2}
+
+    async def test_failed_reindex_keeps_previous_version_searchable(
+        self, session_factory
+    ):
+        async with session_factory() as session:
+            cid = await _create_tenant(session, "Failed Reindex Tenant")
+            doc_id = await _create_doc(
+                session,
+                cid,
+                "failing_reindex.txt",
+                status=DocumentStatus.UPLOADED,
+                active_document_version=None,
+            )
+            await session.commit()
+
+        good_content = "Рабочая версия документа про доставку заказов."
+        await _index_document(session_factory, doc_id, cid, good_content)
+
+        async with session_factory() as session:
+            doc = await session.get(KnowledgeDocument, doc_id)
+            assert doc is not None
+            active_before = doc.active_document_version
+
+        async with session_factory() as session:
+            await _reopen_for_reindex(session, doc_id)
+
+        import app.tasks.indexer as indexer_module
+
+        mock_storage = MagicMock()
+        mock_storage.get_bytes.return_value = b"new content that will fail embedding"
+        mock_storage.put_bytes.return_value = None
+        extractor = MagicMock()
+        extractor.extract.return_value = (
+            "Новый контент, который не пройдёт векторизацию."
+        )
+
+        failing_adapter = MagicMock()
+
+        def failing_iter(texts, budget=None):
+            class _FailingIterator:
+                def __aiter__(self):
+                    return self
+
+                async def __anext__(self):
+                    raise RuntimeError("provider unavailable")
+
+            return _FailingIterator()
+
+        failing_adapter.iter_embed_batches = failing_iter
+
+        with patch.object(
+            indexer_module, "get_storage_client", return_value=mock_storage
+        ), patch.object(
+            indexer_module, "get_extractor", return_value=extractor
+        ), patch.object(
+            indexer_module, "create_embedding_adapter", return_value=failing_adapter
+        ), patch.object(
+            indexer_module, "SessionLocal", session_factory
+        ):
+            await indexer_module._run_parsing(
+                str(doc_id), str(cid), task_id="test-task-parse-2"
+            )
+            await indexer_module._run_chunking(
+                str(doc_id), str(cid), parent_task_id="test-task-chunk-2"
+            )
+            with pytest.raises(RuntimeError, match="provider unavailable"):
+                await indexer_module._run_embedding(
+                    str(doc_id), str(cid), parent_task_id="test-task-embed-2"
+                )
+
+        async with session_factory() as session:
+            doc = await session.get(KnowledgeDocument, doc_id)
+            assert doc is not None
+            assert doc.active_document_version == active_before
+            assert doc.status != DocumentStatus.READY.value or (
+                doc.active_document_version == active_before
+            )
+
+        async with session_factory() as session:
+            svc = RagService(session, cid)
+            results = await svc.similarity_search("доставка заказов", top_k=5)
+            contents = [r.content for r in results]
+            assert any("Рабочая версия" in c for c in contents)
+
+    async def test_retrieval_excludes_non_active_versions(self, session_factory):
+        async with session_factory() as session:
+            cid = await _create_tenant(session, "Mixed Versions Tenant")
+            doc = KnowledgeDocument(
+                customer_id=cid,
+                file_name="mixed.txt",
+                file_path="mixed.txt",
+                status=DocumentStatus.READY.value,
+                document_version=2,
+                active_document_version=2,
+            )
+            session.add(doc)
+            await session.flush()
+            await session.refresh(doc)
+
+            await _create_chunk(session, cid, doc.id, 0, "активная версия", 2)
+            await _create_chunk(session, cid, doc.id, 0, "устаревшая версия", 1)
+            await session.commit()
+
+        async with session_factory() as session:
+            svc = RagService(session, cid)
+            results = await svc.similarity_search("активная версия", top_k=5)
+            contents = [r.content for r in results]
+            assert "активная версия" in contents
+            assert "устаревшая версия" not in contents
+            assert all(r.document_version == 2 for r in results)
+
+    async def test_reindex_with_identical_content_keeps_version(self, session_factory):
+        async with session_factory() as session:
+            cid = await _create_tenant(session, "Identical Reindex Tenant")
+            doc_id = await _create_doc(
+                session,
+                cid,
+                "identical.txt",
+                status=DocumentStatus.UPLOADED,
+                active_document_version=None,
+            )
+            await session.commit()
+
+        same_content = "Документ про гарантийный срок 12 месяцев для покупателей."
+        await _index_document(session_factory, doc_id, cid, same_content)
+
+        async with session_factory() as session:
+            doc = await session.get(KnowledgeDocument, doc_id)
+            assert doc is not None
+            assert doc.active_document_version == doc.document_version == 1
+            first_hash = doc.content_hash
+            first_chunk_count = doc.chunk_count
+            assert first_hash is not None
+
+        async with session_factory() as session:
+            await _reopen_for_reindex(session, doc_id)
+
+        await _index_document(session_factory, doc_id, cid, same_content)
+
+        async with session_factory() as session:
+            doc = await session.get(KnowledgeDocument, doc_id)
+            assert doc is not None
+            assert doc.document_version == 1
+            assert doc.active_document_version == 1
+            assert doc.status == DocumentStatus.READY.value
+            assert doc.content_hash == first_hash
+            assert doc.chunk_count == first_chunk_count
+
+        async with session_factory() as session:
+            from sqlalchemy import select
+
+            result = await session.execute(
+                select(KnowledgeChunk).where(
+                    KnowledgeChunk.document_id == doc_id,
+                    KnowledgeChunk.customer_id == cid,
+                )
+            )
+            chunks = result.scalars().all()
+            assert {c.document_version for c in chunks} == {1}
+            assert all(c.embedding is not None for c in chunks)
+
+        async with session_factory() as session:
+            svc = RagService(session, cid)
+            results = await svc.similarity_search(
+                "гарантийный срок 12 месяцев", top_k=5
+            )
+            contents = [r.content for r in results]
+            assert any("12 месяцев" in c for c in contents)

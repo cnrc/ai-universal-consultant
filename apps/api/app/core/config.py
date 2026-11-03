@@ -186,6 +186,15 @@ class Settings(BaseSettings):
         description="Количество задач, которые воркер забирает за раз",
     )
 
+    CELERY_WORKER_CONCURRENCY: int | None = Field(
+        default=None,
+        ge=1,
+        description=(
+            "Число процессов prefork-воркера; нужно для расчёта лимита "
+            "одновременных embedding-запросов на worker"
+        ),
+    )
+
     CELERY_INCLUDE_MODULES: list[str] = Field(
         default=[
             "app.tasks.indexer",
@@ -425,12 +434,61 @@ class Settings(BaseSettings):
 
     EMBEDDING_MAX_CONCURRENCY: int = Field(
         default=5,
+        gt=0,
         description="Максимум одновременных запросов к embedding API",
     )
 
     EMBEDDING_BATCH_SIZE: int = Field(
         default=20,
+        gt=0,
+        le=2048,
         description="Максимальный размер батча у эмбеддинга",
+    )
+
+    EMBEDDING_BATCH_MAX_CHARS: int | None = Field(
+        default=10_000_000,
+        description="Максимальная сумма символов в одном provider-batch (опционально)",
+    )
+
+    EMBEDDING_BATCH_MAX_TOKENS: int | None = Field(
+        default=None,
+        description="Максимальная оценка токенов в одном provider-batch (опционально)",
+    )
+
+    EMBEDDING_CONCURRENCY_PER_WORKER: int | None = Field(
+        default=None,
+        description=(
+            "Явный лимит одновременных batch-запросов на один "
+            "worker-процесс; по умолчанию EMBEDDING_MAX_CONCURRENCY "
+            "делится на CELERY_WORKER_CONCURRENCY"
+        ),
+    )
+
+    EMBEDDING_RETRY_BACKOFF_BASE: float = Field(
+        default=0.5,
+        gt=0,
+        description="Пауза между retry для эмбеддингов (секунды)",
+    )
+
+    EMBEDDING_DIMENSIONS: int = Field(
+        default=1536,
+        gt=0,
+        description="Размерность вектора эмбеддинга",
+    )
+
+    EMBEDDING_VERSION: str = Field(
+        default="v1",
+        description="Версия embedding-алгоритма/формата",
+    )
+
+    CHUNKING_VERSION: str = Field(
+        default="v1",
+        description="Версия алгоритма чанкинга",
+    )
+
+    EMBEDDING_REQUEST_TIMEOUT_SECONDS: float | None = Field(
+        default=None,
+        description="Общий таймаут запроса на provider-batch (секунды)",
     )
 
     @field_validator("EMBEDDING_PROVIDER", mode="after")
@@ -610,7 +668,7 @@ class Settings(BaseSettings):
 
     @property
     def celery_config(self) -> dict:
-        return {
+        config = {
             "broker_url": self.CELERY_BROKER_URL,
             "result_backend": self.CELERY_RESULT_BACKEND,
             "task_serializer": self.CELERY_TASK_SERIALIZER,
@@ -658,6 +716,9 @@ class Settings(BaseSettings):
                 "tasks.dispatch_pipeline_outbox": {"queue": "default"},
             },
         }
+        if self.CELERY_WORKER_CONCURRENCY:
+            config["worker_concurrency"] = self.CELERY_WORKER_CONCURRENCY
+        return config
 
 
 # Глобальный объект настроек

@@ -1,13 +1,15 @@
 import asyncio
-from datetime import datetime, timezone
+import hashlib
 import logging
+import time
+from datetime import datetime, timezone
 from typing import NoReturn, Optional
 from uuid import UUID
 
 from app.integrations.storage.paths import PARSED_ARTIFACT_SUFFIX
 from celery import shared_task
 from celery.exceptions import MaxRetriesExceededError, Retry
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 
 from app.core.config import settings
 from app.core.enums import (
@@ -20,8 +22,8 @@ from app.core.enums import (
 from app.core.request_context import TimeBudget
 from app.db.session import SessionLocal
 from app.integrations.storage.factory import get_storage_client
-from app.models.phase2 import KnowledgeDocument, KnowledgeChunk
-from app.tasks.chunker import chunk_text
+from app.models.phase2 import KnowledgeChunk, KnowledgeDocument
+from app.tasks.chunker import chunk_text, get_chunking_version
 from app.tasks.embeddings import create_embedding_adapter
 from app.tasks.extractor import get_extractor, get_parser_version
 from app.tasks.outbox import (
@@ -35,6 +37,54 @@ from app.tasks.tenant_limit import TenantSlotUnavailableError, tenant_slot
 from app.tasks.tracker import TaskTracker
 
 logger = logging.getLogger(__name__)
+
+
+def _compute_content_hash(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8", errors="replace")).hexdigest()
+
+
+def _current_embedding_meta() -> dict:
+    return {
+        "provider": settings.EMBEDDING_PROVIDER,
+        "model": settings.EMBEDDING_MODEL,
+        "version": settings.EMBEDDING_VERSION,
+        "dimensions": settings.EMBEDDING_DIMENSIONS,
+    }
+
+
+def _current_chunking_meta() -> dict:
+    return {
+        "version": get_chunking_version(
+            settings.KNOWLEDGE_CHUNK_SIZE, settings.KNOWLEDGE_CHUNK_OVERLAP
+        ),
+        "size": settings.KNOWLEDGE_CHUNK_SIZE,
+        "overlap": settings.KNOWLEDGE_CHUNK_OVERLAP,
+    }
+
+
+def _is_vectorization_up_to_date(
+    doc: KnowledgeDocument,
+    embed_meta: dict,
+    chunk_meta: dict,
+    expected_content_hash: str | None = None,
+) -> bool:
+    """Контент и версии алгоритмов не изменились — векторизацию можно пропустить."""
+    if not doc.content_hash:
+        return False
+    if not doc.active_document_version:
+        return False
+    if doc.active_document_version != doc.document_version:
+        return False
+    if expected_content_hash is not None and doc.content_hash != expected_content_hash:
+        return False
+    matches = (
+        doc.embedding_provider == embed_meta["provider"]
+        and doc.embedding_model == embed_meta["model"]
+        and doc.embedding_version == embed_meta["version"]
+        and doc.chunking_version == chunk_meta["version"]
+    )
+    return bool(matches)
+
 
 _STAGE_TO_CODE = {
     TaskStage.PARSE: DocumentErrorCode.PARSE_ERROR,
@@ -404,12 +454,6 @@ async def _run_chunking(
                     )
                     doc.parser_version = parser_version
 
-            chunks = chunk_text(
-                text=raw_text,
-                chunk_size=settings.KNOWLEDGE_CHUNK_SIZE,
-                overlap=settings.KNOWLEDGE_CHUNK_OVERLAP,
-            )
-
             if await _is_document_cancellable(
                 session, doc_uuid, cust_uuid, (DocumentStatus.CHUNKING,)
             ):
@@ -419,14 +463,67 @@ async def _run_chunking(
                 )
                 return
 
-            existing = await session.execute(
-                select(KnowledgeChunk).where(
-                    KnowledgeChunk.customer_id == cust_uuid,
-                    KnowledgeChunk.document_id == doc_uuid,
+            embed_meta = _current_embedding_meta()
+            chunk_meta = _current_chunking_meta()
+            new_content_hash = _compute_content_hash(raw_text)
+
+            if _is_vectorization_up_to_date(
+                doc, embed_meta, chunk_meta, expected_content_hash=new_content_hash
+            ):
+                logger.info(
+                    "Chunking skipped: content and algorithm versions unchanged "
+                    "for document %s",
+                    document_id,
                 )
+                doc.status = DocumentStatus.CHUNKED
+                doc.progress = 50
+                await tracker.progress(percent=50, stage=TaskStage.CHUNK)
+                entry_id = await enqueue_stage(
+                    session,
+                    document_id=doc_uuid,
+                    customer_id=cust_uuid,
+                    task_name=STAGE_TASK_EMBED,
+                    payload={
+                        "document_id": document_id,
+                        "customer_id": customer_id,
+                        "parent_task_id": parent_task_id,
+                    },
+                )
+                await session.commit()
+                await dispatch_entries(session, [entry_id])
+                return
+
+            chunks = chunk_text(
+                text=raw_text,
+                chunk_size=settings.KNOWLEDGE_CHUNK_SIZE,
+                overlap=settings.KNOWLEDGE_CHUNK_OVERLAP,
             )
-            for old_chunk in existing.scalars():
-                await session.delete(old_chunk)
+
+            chunk_ver = chunk_meta["version"]
+
+            active_ver = doc.active_document_version
+            if active_ver is None:
+                target_version = doc.document_version or 1
+            else:
+                target_version = doc.document_version or active_ver
+                if target_version == active_ver:
+                    target_version = active_ver + 1
+
+            if active_ver is None:
+                await session.execute(
+                    delete(KnowledgeChunk).where(
+                        KnowledgeChunk.customer_id == cust_uuid,
+                        KnowledgeChunk.document_id == doc_uuid,
+                    )
+                )
+            else:
+                await session.execute(
+                    delete(KnowledgeChunk).where(
+                        KnowledgeChunk.customer_id == cust_uuid,
+                        KnowledgeChunk.document_id == doc_uuid,
+                        KnowledgeChunk.document_version == target_version,
+                    )
+                )
             await session.flush()
 
             for idx, content in enumerate(chunks):
@@ -437,10 +534,15 @@ async def _run_chunking(
                         chunk_index=idx,
                         content=content,
                         embedding=None,
+                        embedding_version=None,
+                        document_version=target_version,
                     )
                 )
 
+            doc.document_version = target_version
             doc.chunk_count = len(chunks)
+            doc.chunking_version = chunk_ver
+            doc.content_hash = new_content_hash
             doc.status = DocumentStatus.CHUNKED
             doc.progress = 50
             await tracker.progress(percent=50, stage=TaskStage.CHUNK)
@@ -563,22 +665,29 @@ async def _run_embedding(
         await tracker.start(TaskStage.EMBED)
 
         try:
-            result = await session.execute(
-                select(KnowledgeChunk).where(
-                    KnowledgeChunk.customer_id == cust_uuid,
-                    KnowledgeChunk.document_id == doc_uuid,
-                    KnowledgeChunk.embedding.is_(None),
+            embed_meta = _current_embedding_meta()
+            chunk_meta = _current_chunking_meta()
+            target_version = doc.document_version or 1
+
+            if await _is_document_cancellable(
+                session, doc_uuid, cust_uuid, (DocumentStatus.EMBEDDING,)
+            ):
+                logger.info(
+                    "Document %s cancelled or deleted before embedding, aborting",
+                    document_id,
                 )
-            )
+                return
 
-            chunks = list(result.scalars().all())
-
-            if not chunks:
+            if _is_vectorization_up_to_date(doc, embed_meta, chunk_meta):
+                logger.info(
+                    "Vectorization skipped: content_hash and algorithm versions "
+                    "match for document %s",
+                    document_id,
+                )
+                await session.refresh(doc)
                 doc.status = DocumentStatus.EMBEDDED
-                doc.embedded_chunk_count = doc.chunk_count
                 doc.progress = 75
                 await tracker.progress(percent=75, stage=TaskStage.EMBED)
-
                 entry_id = await enqueue_stage(
                     session,
                     document_id=doc_uuid,
@@ -591,49 +700,103 @@ async def _run_embedding(
                     },
                 )
                 await session.commit()
-
-                # Fast path: публикуем сразу, не дожидаясь тика beat.
                 await dispatch_entries(session, [entry_id])
                 return
 
-            adapter = create_embedding_adapter()
-            budget = TimeBudget(settings.BACKGROUND_REQUEST_BUDGET)
-            if await _is_document_cancellable(
-                session, doc_uuid, cust_uuid, (DocumentStatus.EMBEDDING,)
-            ):
-                logger.info(
-                    "Document %s cancelled or deleted before embedding, aborting",
-                    document_id,
-                )
-                return
-
-            already_embedded = (
+            total_chunks = (
                 await session.scalar(
                     select(func.count())
                     .select_from(KnowledgeChunk)
                     .where(
-                        KnowledgeChunk.document_id == document_id,
-                        KnowledgeChunk.embedding.isnot(None),
+                        KnowledgeChunk.customer_id == cust_uuid,
+                        KnowledgeChunk.document_id == doc_uuid,
+                        KnowledgeChunk.document_version == target_version,
                     )
                 )
                 or 0
             )
 
-            for batch_start in range(0, len(chunks), settings.EMBEDDING_BATCH_SIZE):
-                batch = chunks[
-                    batch_start : batch_start + settings.EMBEDDING_BATCH_SIZE
-                ]
-                embeddings_batch = await adapter.embed(
-                    [c.content for c in batch], budget=budget
+            adapter = create_embedding_adapter()
+            started_at = time.monotonic()
+
+            pending = await session.execute(
+                select(KnowledgeChunk)
+                .where(
+                    KnowledgeChunk.customer_id == cust_uuid,
+                    KnowledgeChunk.document_id == doc_uuid,
+                    KnowledgeChunk.document_version == target_version,
+                    KnowledgeChunk.embedding.is_(None),
                 )
-                for chunk, vector in zip(batch, embeddings_batch):
+                .order_by(KnowledgeChunk.chunk_index)
+            )
+            chunks = list(pending.scalars().all())
+
+            if not chunks:
+                doc.status = DocumentStatus.EMBEDDED
+                doc.embedded_chunk_count = total_chunks
+                doc.progress = 75
+                await tracker.progress(percent=75, stage=TaskStage.EMBED)
+                entry_id = await enqueue_stage(
+                    session,
+                    document_id=doc_uuid,
+                    customer_id=cust_uuid,
+                    task_name=STAGE_TASK_INDEX,
+                    payload={
+                        "document_id": document_id,
+                        "customer_id": customer_id,
+                        "parent_task_id": parent_task_id,
+                    },
+                )
+                await session.commit()
+                await dispatch_entries(session, [entry_id])
+                return
+
+            embedded_now = 0
+            batches_done = 0
+
+            async for batch_results in adapter.iter_embed_batches(
+                [c.content for c in chunks], budget=budget
+            ):
+                for idx, vector in batch_results:
+                    chunk = chunks[idx]
                     chunk.embedding = vector
-
+                    chunk.embedding_version = embed_meta["version"]
                 await session.flush()
-
-                doc.embedded_chunk_count = already_embedded + batch_start + len(batch)
+                embedded_now += len(batch_results)
+                batches_done += 1
+                doc.embedded_chunk_count = embedded_now
                 await session.commit()
 
+            elapsed = time.monotonic() - started_at
+            logger.info(
+                "vectorization_metrics",
+                extra={
+                    "document_id": document_id,
+                    "customer_id": customer_id,
+                    "document_version": target_version,
+                    "chunks_total": total_chunks,
+                    "chunks_embedded": embedded_now,
+                    "batches_total": batches_done,
+                    "batch_size": settings.EMBEDDING_BATCH_SIZE,
+                    "concurrency": settings.EMBEDDING_MAX_CONCURRENCY,
+                    "embedding_provider": embed_meta["provider"],
+                    "embedding_model": embed_meta["model"],
+                    "total_time_seconds": round(elapsed, 3),
+                    "chunks_per_second": round(
+                        (
+                            (total_chunks / elapsed)
+                            if elapsed > 0
+                            else float(total_chunks)
+                        ),
+                        2,
+                    ),
+                },
+            )
+
+            doc.embedding_provider = embed_meta["provider"]
+            doc.embedding_model = embed_meta["model"]
+            doc.embedding_version = embed_meta["version"]
+            doc.chunking_version = chunk_meta["version"]
             doc.status = DocumentStatus.EMBEDDED
             doc.progress = 75
             await tracker.progress(percent=75, stage=TaskStage.EMBED)
@@ -752,14 +915,18 @@ async def _run_indexing(
         await tracker.start(TaskStage.INDEX)
 
         try:
+            target_version = doc.document_version or 1
             result = await session.execute(
-                select(KnowledgeChunk).where(
+                select(func.count())
+                .select_from(KnowledgeChunk)
+                .where(
                     KnowledgeChunk.customer_id == cust_uuid,
                     KnowledgeChunk.document_id == doc_uuid,
+                    KnowledgeChunk.document_version == target_version,
                     KnowledgeChunk.embedding.is_(None),
                 )
             )
-            unembedded = result.scalar()
+            unembedded = result.scalar() or 0
             if unembedded:
                 raise RuntimeError(f"{unembedded} chunks without embeddings")
 
@@ -772,10 +939,20 @@ async def _run_indexing(
                 )
                 return
 
+            doc.active_document_version = target_version
             doc.status = DocumentStatus.READY
             doc.progress = 100
             doc.finished_at = datetime.now(timezone.utc)
             await tracker.complete(TaskStage.INDEX)
+            await session.commit()
+
+            await session.execute(
+                delete(KnowledgeChunk).where(
+                    KnowledgeChunk.customer_id == cust_uuid,
+                    KnowledgeChunk.document_id == doc_uuid,
+                    KnowledgeChunk.document_version != target_version,
+                )
+            )
             await session.commit()
         except Exception:
             raise
