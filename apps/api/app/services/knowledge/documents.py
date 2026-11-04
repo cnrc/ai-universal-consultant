@@ -5,13 +5,13 @@ from uuid import UUID, uuid4
 
 from fastapi import HTTPException, UploadFile, status
 from fastapi.concurrency import run_in_threadpool
-from sqlalchemy import select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.enums import DocumentErrorCode, DocumentStatus, TaskType
 from app.integrations.storage.exceptions import ObjectNotFoundError, StorageError
 from app.integrations.storage.paths import StorageCategory, build_object_key
-from app.models.phase2 import KnowledgeDocument
+from app.models.phase2 import KnowledgeChunk, KnowledgeDocument
 from app.models.tasks import BackgroundTask
 from app.tasks.outbox import (
     STAGE_TASK_CHUNK,
@@ -23,7 +23,13 @@ from app.tasks.outbox import (
     enqueue_stage,
 )
 
+from app.services.knowledge.pipeline import has_extracted_content
+
 logger = logging.getLogger(__name__)
+
+# Предел размера текста, который отдаётся в админку за один запрос.
+CONTENT_PREVIEW_DEFAULT_CHARS = 50_000
+CONTENT_PREVIEW_MAX_CHARS = 200_000
 
 IN_FLIGHT_STATUSES = {
     DocumentStatus.UPLOADED,
@@ -201,8 +207,13 @@ class KnowledgeService:
         )
 
     async def get_documents(self, customer_id: UUID) -> Sequence[KnowledgeDocument]:
-        stmt = select(KnowledgeDocument).where(
-            KnowledgeDocument.customer_id == customer_id
+        stmt = (
+            select(KnowledgeDocument).where(
+                KnowledgeDocument.customer_id == customer_id
+            )
+            # Стабильный порядок: список перезапрашивается по мере обработки,
+            # строки не должны «прыгать» между ответами.
+            .order_by(KnowledgeDocument.created_at.desc(), KnowledgeDocument.id)
         )
         result = await self.db.execute(stmt)
         return result.scalars().all()
@@ -294,11 +305,14 @@ class KnowledgeService:
                 detail=f"Document is in '{doc.status}' status. Only 'failed' documents can be retried.",
             )
 
-        doc.status = (
-            _CODE_TO_STATUS[DocumentErrorCode(doc.error_code)]
-            if doc.error_code is not None
-            else DocumentStatus.UPLOADED
-        )
+        # Неизвестный/не привязанный к стадии код -> безопасный перезапуск
+        # с начала, а не 500 на KeyError.
+        doc.status = DocumentStatus.UPLOADED
+        if doc.error_code:
+            try:
+                doc.status = _CODE_TO_STATUS[DocumentErrorCode(doc.error_code)]
+            except (ValueError, KeyError):
+                pass
 
         if doc.error_code in (
             DocumentErrorCode.PARSE_ERROR,
@@ -338,6 +352,262 @@ class KnowledgeService:
         await dispatch_entries(self.db, [outbox_entry_id])
 
         return doc
+
+    async def _get_document_for_update(
+        self, customer_id: UUID, document_id: UUID
+    ) -> KnowledgeDocument:
+        """Документ с блокировкой строки: защита от двойного клика по действию."""
+        stmt = (
+            select(KnowledgeDocument)
+            .where(
+                KnowledgeDocument.customer_id == customer_id,
+                KnowledgeDocument.id == document_id,
+            )
+            .with_for_update()
+        )
+        doc = (await self.db.execute(stmt)).scalar_one_or_none()
+        if not doc:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Документ не найден или у вас нет к нему доступа.",
+            )
+        return doc
+
+    async def reparse_document(
+        self, customer_id: UUID, document_id: UUID
+    ) -> KnowledgeDocument:
+        """Повторить парсинг и всю обработку: парсинг -> чанкинг -> векторизация -> индекс.
+
+        Допустима для ``ready`` и ``failed``. Чанки действующей версии НЕ
+        удаляются: документ остаётся в поиске, пока индексация не
+        переключит ``active_document_version``. Если текст и версии алгоритмов
+        не изменились, чанкинг/векторизация пропускаются (``content_hash``),
+        иначе строится новая версия чанков (blue/green) и старая
+        удаляется только после успешной индексации.
+        """
+        doc = await self._get_document_for_update(customer_id, document_id)
+
+        if DocumentStatus(doc.status) not in {
+            DocumentStatus.READY,
+            DocumentStatus.FAILED,
+        }:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=(
+                    f"Document is in '{doc.status}' status. "
+                    "Only 'ready' or 'failed' documents can be reparsed."
+                ),
+            )
+
+        try:
+            await clear_pending_outbox(self.db, document_id=doc.id)
+            doc.status = DocumentStatus.UPLOADED
+            doc.progress = 0
+            # chunk_count не трогаем: он описывает действующую версию и нужен,
+            # если чанкинг будет пропущен как неизменившийся.
+            doc.embedded_chunk_count = 0
+            doc.error_code = None
+            doc.error_message = None
+            doc.started_at = None
+            doc.finished_at = None
+            # parsed_at сбрасывается, чтобы артефакт прошлого прогона
+            # не показывался как «извлечённое содержимое» до нового парсинга.
+            doc.parsed_at = None
+            outbox_entry_id = await self._enqueue_pipeline_stage(doc)
+            await self.db.commit()
+            await self.db.refresh(doc)
+        except Exception as db_exc:
+            await self.db.rollback()
+            logger.error(
+                "DB commit failed during reparse reset for document %s: %s",
+                document_id,
+                db_exc,
+            )
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="Internal error resetting document for reparse.",
+            )
+
+        await dispatch_entries(self.db, [outbox_entry_id])
+        return doc
+
+    async def revectorize_document(
+        self, customer_id: UUID, document_id: UUID
+    ) -> KnowledgeDocument:
+        """Пересчитать эмбеддинги по существующим чанкам (парсинг не повторяется).
+
+        Допустима для ``ready`` и ``failed`` при ``chunk_count > 0``.
+
+        Если у документа есть действующая версия (``active_document_version``),
+        её чанки копируются в новую версию без векторов, и стадия embedding
+        заполняет именно её (blue/green): старая версия остаётся в поиске, а при
+        сбое — остаётся действующей. Если действующей версии нет (первая
+        обработка упала), векторы текущей версии обнуляются на месте.
+        """
+        doc = await self._get_document_for_update(customer_id, document_id)
+
+        if DocumentStatus(doc.status) not in {
+            DocumentStatus.READY,
+            DocumentStatus.FAILED,
+        }:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=(
+                    f"Document is in '{doc.status}' status. "
+                    "Only 'ready' or 'failed' documents can be revectorized."
+                ),
+            )
+        if doc.chunk_count <= 0:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=(
+                    "У документа нет фрагментов для векторизации. "
+                    "Используйте Retry или Reparse."
+                ),
+            )
+
+        try:
+            await clear_pending_outbox(self.db, document_id=doc.id)
+            chunk_total = await self._reset_chunks_for_revectorize(doc)
+            doc.chunk_count = chunk_total
+            doc.status = DocumentStatus.CHUNKED
+            doc.progress = 50
+            doc.embedded_chunk_count = 0
+            doc.error_code = None
+            doc.error_message = None
+            doc.finished_at = None
+            outbox_entry_id = await self._enqueue_pipeline_stage(doc)
+            await self.db.commit()
+            await self.db.refresh(doc)
+        except HTTPException:
+            await self.db.rollback()
+            raise
+        except Exception as db_exc:
+            await self.db.rollback()
+            logger.error(
+                "DB commit failed during revectorize reset for document %s: %s",
+                document_id,
+                db_exc,
+            )
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="Internal error resetting document for revectorization.",
+            )
+
+        await dispatch_entries(self.db, [outbox_entry_id])
+        return doc
+
+    async def _reset_chunks_for_revectorize(self, doc: KnowledgeDocument) -> int:
+        """Подготовить чанки к пересчёту векторов; вернуть их число.
+
+        Меняет ``doc.document_version`` при blue/green-варианте. Стадия embedding
+        работает с чанками ``doc.document_version`` и сама пропускается, если
+        ``active_document_version == document_version`` и версии совпали, — поэтому
+        новая версия (отличная от действующей) обязательна.
+        """
+        active = doc.active_document_version
+        scope = (
+            KnowledgeChunk.customer_id == doc.customer_id,
+            KnowledgeChunk.document_id == doc.id,
+        )
+
+        if active is None:
+            # Нечего сохранять в поиске: сбрасываем векторы текущей версии.
+            version = doc.document_version or 1
+            await self.db.execute(
+                update(KnowledgeChunk)
+                .where(*scope, KnowledgeChunk.document_version == version)
+                .values(embedding=None, embedding_version=None)
+            )
+            count = await self.db.scalar(
+                select(func.count())
+                .select_from(KnowledgeChunk)
+                .where(*scope, KnowledgeChunk.document_version == version)
+            )
+            return int(count or 0)
+
+        target = active + 1
+        source = (
+            await self.db.execute(
+                select(KnowledgeChunk.chunk_index, KnowledgeChunk.content)
+                .where(*scope, KnowledgeChunk.document_version == active)
+                .order_by(KnowledgeChunk.chunk_index)
+            )
+        ).all()
+        if not source:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=(
+                    "Не найдены фрагменты действующей версии документа. "
+                    "Используйте Reparse."
+                ),
+            )
+
+        # Остатки прошлой неудачной попытки построить эту же версию.
+        await self.db.execute(
+            delete(KnowledgeChunk).where(
+                *scope, KnowledgeChunk.document_version == target
+            )
+        )
+        for chunk_index, content in source:
+            self.db.add(
+                KnowledgeChunk(
+                    customer_id=doc.customer_id,
+                    document_id=doc.id,
+                    chunk_index=chunk_index,
+                    content=content,
+                    embedding=None,
+                    embedding_version=None,
+                    document_version=target,
+                )
+            )
+        doc.document_version = target
+        return len(source)
+
+    async def get_extracted_content(
+        self,
+        customer_id: UUID,
+        document_id: UUID,
+        max_chars: int = CONTENT_PREVIEW_DEFAULT_CHARS,
+    ) -> tuple[str, bool]:
+        """Извлечённый текст документа (обрезанный до ``max_chars``).
+
+        Возвращает ``(text, truncated)``. Tenant-изоляция — через
+        ``get_document_by_id``; путь артефакта наружу не отдаётся.
+        """
+        max_chars = max(1, min(max_chars, CONTENT_PREVIEW_MAX_CHARS))
+        doc = await self.get_document_by_id(customer_id, document_id)
+
+        if not has_extracted_content(
+            doc.status,
+            has_artifact=bool(doc.parsed_artifact_path),
+            has_parsed_at=doc.parsed_at is not None,
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Извлечённое содержимое ещё не готово.",
+            )
+
+        try:
+            data = await run_in_threadpool(
+                self.storage_client.get_bytes, key=doc.parsed_artifact_path
+            )
+        except ObjectNotFoundError:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Извлечённое содержимое не найдено в хранилище.",
+            )
+        except StorageError as exc:
+            logger.error(
+                "Не удалось прочитать артефакт документа %s: %s", document_id, exc
+            )
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="Внутренняя ошибка хранилища при чтении содержимого.",
+            )
+
+        text = data.decode("utf-8", errors="replace")
+        return text[:max_chars], len(text) > max_chars
 
     async def _cancel_inflight_tasks(self, doc: KnowledgeDocument) -> None:
         """Revoke Celery tasks and mark BackgroundTask records as cancelled."""
