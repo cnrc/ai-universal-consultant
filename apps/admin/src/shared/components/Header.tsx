@@ -10,6 +10,7 @@ import { Menu, ArrowLeft } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { organizationsApi } from '@/features/organizations/api/organizations-api';
 import { useToast } from '@/shared/hooks/use-toast';
+import { TaskCenter } from '@/features/tasks/components/TaskCenter';
 
 export function Header() {
   const router = useRouter();
@@ -119,6 +120,7 @@ export function Header() {
       </div>
 
       <div className="flex items-center gap-3">
+        <TaskCenter />
         <Button
           variant="ghost"
           size="icon"
