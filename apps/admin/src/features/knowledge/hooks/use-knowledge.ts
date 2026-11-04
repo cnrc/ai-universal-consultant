@@ -1,75 +1,47 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import {
-  knowledgeApi,
-  KnowledgeDocument,
-  DocumentStatus,
-} from "../api/knowledge-api";
+import { knowledgeApi, KnowledgeDocument } from "../api/knowledge-api";
+import { KNOWLEDGE_QUERY_KEY } from "../api/query-keys";
 import { useTenant } from "@/providers/TenantProvider";
 import { useAuth } from "@/features/auth/hooks/use-auth";
+import { useBackgroundTasks } from "@/features/tasks/providers/BackgroundTasksProvider";
 
-const PROCESSING_STATUSES = new Set<DocumentStatus>([
-  "uploaded",
-  "parsing",
-  "parsed",
-  "chunking",
-  "chunked",
-  "embedding",
-  "embedded",
-  "indexing",
-]);
+export { KNOWLEDGE_QUERY_KEY };
 
-export interface Document {
-  id: string;
-  file_name: string;
-  status: DocumentStatus;
+/** Строка таблицы: документ сервера + поля, нужные только отображению. */
+export interface Document extends KnowledgeDocument {
   file_size?: number;
-  source_url?: string;
   organization_id: string;
   organization_name: string;
-  created_at: string;
-  updated_at: string;
 }
-
-export const KNOWLEDGE_QUERY_KEY = ["knowledge"];
 
 export function useKnowledge() {
   const queryClient = useQueryClient();
   const { currentTenantId } = useTenant();
   const { isAdmin } = useAuth();
+  const { pollNow } = useBackgroundTasks();
 
+  // Список документов сам НЕ опрашивается по таймеру. Живой прогресс идёт из
+  // единого опроса операций (BackgroundTasksProvider), а список
+  // перезапрашивается один раз при завершении/появлении операции.
   const documentsQuery = useQuery({
     queryKey: [...KNOWLEDGE_QUERY_KEY, currentTenantId],
-    queryFn: async ({ signal }) => {
+    queryFn: async ({ signal }): Promise<Document[]> => {
       const docs = await knowledgeApi.getDocuments(signal);
-
-      const orgName = "Организация";
-
-      return docs.map((doc: KnowledgeDocument) => ({
-        id: doc.id,
-        file_name: doc.file_name,
-        status: doc.status,
+      return docs.map((doc) => ({
+        ...doc,
         file_size: undefined,
-        source_url: doc.source_url,
         organization_id: doc.customer_id,
-        organization_name: orgName,
-        created_at: doc.created_at,
-        updated_at: doc.updated_at,
+        organization_name: "Организация",
       }));
     },
     enabled: !isAdmin || !!currentTenantId,
-    refetchInterval: (query) => {
-      const data = query.state.data as Document[] | undefined;
-      const hasPending = data?.some((doc) =>
-        PROCESSING_STATUSES.has(doc.status),
-      );
-      return hasPending ? 3000 : false;
-    },
   });
 
   const uploadDocument = useMutation({
     mutationFn: (file: File) => knowledgeApi.uploadDocument(file),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: KNOWLEDGE_QUERY_KEY });
+      pollNow();
     },
   });
 
@@ -77,6 +49,7 @@ export function useKnowledge() {
     mutationFn: knowledgeApi.deleteDocument,
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: KNOWLEDGE_QUERY_KEY });
+      pollNow();
     },
   });
 
