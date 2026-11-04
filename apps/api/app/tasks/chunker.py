@@ -37,7 +37,11 @@ def chunk_text(
 
         if end < text_length:
             split_at = _find_split_boundary(text, start, end)
-            if split_at is not None:
+            # Граница внутри зоны перекрытия (split_at - start <= overlap) не
+            # даёт прогресса: start = end - overlap вернулся бы на то же
+            # место, и цикл бесконечно копил бы одинаковые чанки до OOM.
+            # Тогда режем жёстко по chunk_size.
+            if split_at is not None and split_at - start > overlap:
                 end = split_at
 
         chunk = text[start:end]
