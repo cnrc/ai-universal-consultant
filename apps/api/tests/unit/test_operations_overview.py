@@ -1,0 +1,160 @@
+"""Единый обзор фоновых операций (центр задач)."""
+
+from datetime import datetime, timedelta, timezone
+from unittest.mock import AsyncMock, MagicMock
+from uuid import uuid4
+
+from app.core.enums import TaskStatus
+from app.models.phase2 import KnowledgeDocument
+from app.models.tasks import BackgroundTask
+from app.services.operations import (
+    OperationsService,
+    compute_revision,
+    document_to_operation,
+    task_to_operation,
+)
+
+NOW = datetime.now(timezone.utc)
+
+
+def _doc(status, **over):
+    d = MagicMock(spec=KnowledgeDocument)
+    d.id = uuid4()
+    d.file_name = "catalog.pdf"
+    d.status = status
+    d.progress = 50
+    d.chunk_count = 248
+    d.embedded_chunk_count = 173
+    d.error_code = None
+    d.error_message = None
+    d.started_at = NOW
+    d.finished_at = None
+    d.updated_at = NOW
+    for k, v in over.items():
+        setattr(d, k, v)
+    return d
+
+
+def _task(**over):
+    t = MagicMock(spec=BackgroundTask)
+    t.id = str(uuid4())
+    t.type = "price_import"
+    t.resource_id = "https://s3.example.com/b/prices%20q3.xlsx?X-Amz-Signature=SECRET"
+    t.stage = "import_rows"
+    t.progress = 40
+    t.status = "processing"
+    t.error_code = None
+    t.error_message = None
+    t.started_at = NOW
+    t.finished_at = None
+    t.updated_at = NOW
+    for k, v in over.items():
+        setattr(t, k, v)
+    return t
+
+
+class TestDocumentOperation:
+    def test_embedding_shows_chunk_progress(self):
+        op = document_to_operation(_doc("embedding"))
+        assert (op.status, op.stage) == (TaskStatus.PROCESSING, "embedding")
+        assert (op.progress_current, op.progress_total) == (173, 248)
+        assert op.progress_percent == 67
+        assert not op.retryable
+
+    def test_uploaded_is_pending(self):
+        assert document_to_operation(_doc("uploaded", chunk_count=0)).status == (
+            TaskStatus.PENDING
+        )
+
+    def test_failed_is_retryable_and_reports_failed_stage_without_raw_error(self):
+        op = document_to_operation(
+            _doc(
+                "failed",
+                error_code="embedding_failed",
+                error_message="boom https://x.io?key=SECRET",
+            )
+        )
+        assert op.status == TaskStatus.FAILED and op.retryable
+        assert op.stage == "embedding"
+        assert "SECRET" not in (op.error_message or "")
+
+    def test_ready_keeps_result_counts(self):
+        # embedded_chunk_count=0: векторизация пропущена как неизменившаяся,
+        # но готовый документ всё равно показывает 248 / 248.
+        op = document_to_operation(
+            _doc("ready", progress=100, embedded_chunk_count=0, finished_at=NOW)
+        )
+        assert op.status == TaskStatus.COMPLETED
+        assert (op.progress_current, op.progress_total) == (248, 248)
+
+
+class TestTaskOperation:
+    def test_title_has_only_file_name_and_no_url_parts(self):
+        op = task_to_operation(_task())
+        assert op.title == "Импорт прайса: prices q3.xlsx"
+        dumped = op.model_dump_json()
+        assert "SECRET" not in dumped and "s3.example.com" not in dumped
+
+    def test_failed_import_error_is_sanitized(self):
+        op = task_to_operation(
+            _task(
+                status="failed",
+                error_code="unexpected_error",
+                error_message="Bearer abc.def.ghi leaked",
+            )
+        )
+        assert "abc.def" not in (op.error_message or "")
+
+
+class TestRevision:
+    def test_changes_with_progress_but_not_with_updated_at(self):
+        a = document_to_operation(_doc("embedding", embedded_chunk_count=10))
+        b = a.model_copy(update={"updated_at": NOW + timedelta(seconds=5)})
+        c = a.model_copy(update={"progress_current": 11})
+        assert compute_revision([a]) == compute_revision([b])
+        assert compute_revision([a]) != compute_revision([c])
+
+
+class TestOverview:
+    def _db(self, docs, tasks):
+        db = MagicMock()
+        results = []
+        for rows in (docs, tasks):
+            r = MagicMock()
+            r.scalars.return_value.all.return_value = rows
+            results.append(r)
+        db.execute = AsyncMock(side_effect=results)
+        return db
+
+    async def test_splits_active_and_recent(self):
+        docs = [
+            _doc("embedding"),
+            _doc("failed", error_code="parse_error"),
+            _doc("ready", finished_at=NOW),
+        ]
+        tasks = [_task(), _task(status="completed", finished_at=NOW, progress=100)]
+        out = await OperationsService(self._db(docs, tasks)).overview(uuid4())
+
+        assert len(out.active) == 2  # embedding + processing import
+        assert {o.status for o in out.recent} == {
+            TaskStatus.FAILED,
+            TaskStatus.COMPLETED,
+        }
+        assert out.revision
+
+    async def test_capabilities_exclude_sources(self):
+        db = self._db([], [])
+        out = await OperationsService(db).overview(
+            uuid4(), include_documents=False, include_imports=False
+        )
+        assert (out.active, out.recent) == ([], [])
+        db.execute.assert_not_awaited()
+
+    async def test_recent_is_limited(self):
+        docs = [
+            _doc("ready", finished_at=NOW - timedelta(minutes=i)) for i in range(30)
+        ]
+        out = await OperationsService(self._db(docs, [])).overview(
+            uuid4(), recent_limit=5
+        )
+        assert len(out.recent) == 5
