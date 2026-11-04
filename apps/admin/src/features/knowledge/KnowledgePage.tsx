@@ -4,6 +4,13 @@ import { useState } from 'react';
 import { Search, X } from 'lucide-react';
 import { useKnowledge, Document } from './hooks/use-knowledge';
 import { DocumentTable } from './components/DocumentTable';
+import { DocumentContentModal } from './components/DocumentContentModal';
+import { describeRejected, type RejectedFile } from './lib/upload-formats';
+import { extractApiErrorMessage } from '@/shared/lib/schemas';
+import { useDocumentActions } from './hooks/use-document-actions';
+import { useBackgroundTasks } from '@/features/tasks/providers/BackgroundTasksProvider';
+import { useAuth } from '@/features/auth/hooks/use-auth';
+import { CAPABILITIES } from '@/shared/lib/capabilities';
 import { UploadZone } from './components/UploadZone';
 import { useToast } from '@/shared/hooks/use-toast';
 import { DataState } from '@/shared/components/ui';
@@ -24,6 +31,12 @@ export function KnowledgePage() {
     isSearching,
     isUploading,
   } = useKnowledge();
+
+  const { isAdmin, hasCapability } = useAuth();
+  const canWrite = isAdmin || hasCapability(CAPABILITIES.KNOWLEDGE_WRITE);
+  const { documentOps } = useBackgroundTasks();
+  const actions = useDocumentActions();
+  const [contentDoc, setContentDoc] = useState<Document | null>(null);
 
   usePagePerformance('knowledge', isLoading);
   const [searchQuery, setSearchQuery] = useState('');
@@ -50,6 +63,16 @@ export function KnowledgePage() {
         id: r.id,
         file_name: `Результат поиска #${r.chunk_index + 1}`,
         status: 'ready' as const,
+        stage: 'ready' as const,
+        progress: 100,
+        progress_percent: 100,
+        chunk_count: 0,
+        embedded_chunk_count: 0,
+        // Строки результатов поиска — не документы: действий у них нет.
+        available_actions: [],
+        customer_id: '',
+        file_path: '',
+        is_processed: true,
         organization_id: '',
         organization_name: 'Организация',
         created_at: new Date().toISOString(),
@@ -75,9 +98,15 @@ export function KnowledgePage() {
         await uploadDocument.mutateAsync(file);
       }
       success(`Загружено ${files.length} файлов`);
-    } catch {
-      error('Ошибка при загрузке файлов');
+    } catch (err) {
+      // Сообщение сервера (дубликат имени, лимит размера, сбой хранилища)
+      // полезнее общей фразы.
+      error(extractApiErrorMessage(err, 'Ошибка при загрузке файлов'));
     }
+  };
+
+  const handleReject = (rejected: RejectedFile[]) => {
+    error(describeRejected(rejected));
   };
 
   const handleDelete = async (id: string) => {
@@ -88,6 +117,29 @@ export function KnowledgePage() {
     } catch {
       error('Ошибка при удалении');
     }
+  };
+
+  const handlePipelineAction = async (
+    action: 'retry' | 'reparse' | 'revectorize',
+    doc: Document,
+  ) => {
+    if (
+      action === 'reparse' &&
+      !confirm(
+        'Перепарсить документ? Файл будет разобран заново; если текст изменился, фрагменты пересоздадутся. Прежняя версия остаётся в поиске до завершения обработки.',
+      )
+    ) {
+      return;
+    }
+    if (
+      action === 'revectorize' &&
+      !confirm(
+        'Пересчитать эмбеддинги? Прежняя версия остаётся в поиске, пока новая не будет готова.',
+      )
+    ) {
+      return;
+    }
+    await actions.run(action, doc.id);
   };
 
   const handleDownload = async (doc: Document) => {
@@ -118,7 +170,7 @@ export function KnowledgePage() {
         </p>
       </div>
 
-      <UploadZone onUpload={handleUpload} isUploading={isUploading} />
+      <UploadZone onUpload={handleUpload} onReject={handleReject} isUploading={isUploading} />
 
       <div className="flex flex-col sm:flex-row gap-3">
         <div className="relative flex-1 max-w-2xl">
@@ -176,10 +228,20 @@ export function KnowledgePage() {
           documents={displayedDocs}
           searchQuery={searchQuery}
           isSearching={isSearching}
+          documentOps={documentOps}
+          canWrite={canWrite}
+          isActionPending={actions.isPending}
+          onAction={handlePipelineAction}
           onDelete={handleDelete}
+          onViewContent={setContentDoc}
           onDownload={handleDownload}
         />
       )}
+      <DocumentContentModal
+        documentId={contentDoc?.id ?? null}
+        fileName={contentDoc?.file_name ?? ''}
+        onClose={() => setContentDoc(null)}
+      />
     </div>
     </PagePerfProfiler>
   );
