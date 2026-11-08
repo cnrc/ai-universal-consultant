@@ -2,6 +2,7 @@ import { useCallback, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { knowledgeApi, type KnowledgeDocument } from '../api/knowledge-api';
 import { KNOWLEDGE_QUERY_KEY } from '../api/query-keys';
+import { mergeUpdatedDocument } from '../lib/documents-cache';
 import { useBackgroundTasks } from '@/features/tasks/providers/BackgroundTasksProvider';
 import { useToast } from '@/shared/hooks/use-toast';
 import { extractApiErrorMessage } from '@/shared/lib/schemas';
@@ -52,9 +53,11 @@ export function useDocumentActions() {
       setPending((prev) => new Set(prev).add(key));
       try {
         const updated = await RUNNERS[action].call(id);
+        // Слияние, а не замена: клиентские поля (organization_id и др.)
+        // не приходят от API, но нужны таблице.
         queryClient.setQueriesData<KnowledgeDocument[]>(
           { queryKey: KNOWLEDGE_QUERY_KEY },
-          (old) => old?.map((d) => (d.id === id ? updated : d)),
+          (old) => mergeUpdatedDocument(old, updated),
         );
         success(RUNNERS[action].ok);
         pollNow();
