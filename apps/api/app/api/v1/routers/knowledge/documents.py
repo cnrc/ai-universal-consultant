@@ -4,9 +4,16 @@ from typing import List, Optional
 from urllib.parse import quote
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, File, UploadFile, status
+from fastapi import APIRouter, Depends, File, Query, UploadFile, status
 from fastapi.responses import Response
-from pydantic import BaseModel, ConfigDict, Field, field_validator, computed_field
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    computed_field,
+    field_validator,
+    model_validator,
+)
 
 from app.api.dependencies import (
     get_knowledge_service,
@@ -15,7 +22,13 @@ from app.api.dependencies import (
 )
 from app.core.enums import DocumentErrorCode, DocumentStatus
 from app.core.capabilities import Capability
-from app.services.knowledge.documents import KnowledgeService
+from app.core.error_messages import public_error_message
+from app.services.knowledge import pipeline
+from app.services.knowledge.documents import (
+    CONTENT_PREVIEW_DEFAULT_CHARS,
+    CONTENT_PREVIEW_MAX_CHARS,
+    KnowledgeService,
+)
 
 router = APIRouter(prefix="/knowledge/documents", tags=["Knowledge Base"])
 
@@ -44,7 +57,9 @@ class KnowledgeDocumentResponse(BaseModel):
     error_code: Optional[DocumentErrorCode] = Field(default=None)
     error_message: Optional[str] = Field(default=None)
 
-    parsed_artifact_path: Optional[str] = Field(default=None)
+    # Внутренний путь в хранилище: используется только для вычисления
+    # available_actions и в ответ не попадает.
+    parsed_artifact_path: Optional[str] = Field(default=None, exclude=True)
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -57,10 +72,55 @@ class KnowledgeDocumentResponse(BaseModel):
             raise ValueError(f"Invalid document status: {value}")
         return value
 
+    @model_validator(mode="after")
+    def _hide_raw_error(self) -> "KnowledgeDocumentResponse":
+        """Сырой текст исключения наружу не отдаётся (возможны секреты)."""
+        self.error_message = public_error_message(self.error_code, self.error_message)
+        return self
+
     @computed_field
     def is_processed(self) -> bool:
         """Готов ли документ к RAG-поиску."""
         return self.status == DocumentStatus.READY
+
+    @computed_field
+    def stage(self) -> pipeline.DocumentStage:
+        """Текущий этап для UI (parsed/chunked/embedded -> ближайший следующий)."""
+        return pipeline.display_stage(self.status)
+
+    @computed_field
+    def failed_stage(self) -> Optional[pipeline.DocumentStage]:
+        """Этап, на котором упала обработка; именно его повторяет Retry."""
+        return pipeline.failed_stage(self.status, self.error_code)
+
+    @computed_field
+    def progress_percent(self) -> int:
+        """Процент готовности; на векторизации уточняется по числу чанков."""
+        return pipeline.progress_percent(
+            self.status, self.progress, self.chunk_count, self.embedded_chunk_count
+        )
+
+    @computed_field
+    def available_actions(self) -> List[pipeline.DocumentAction]:
+        """Действия, допустимые сейчас по серверному статусу."""
+        return pipeline.available_actions(
+            self.status,
+            chunk_count=self.chunk_count,
+            error_code=self.error_code,
+            content_available=pipeline.has_extracted_content(
+                self.status,
+                has_artifact=bool(self.parsed_artifact_path),
+                has_parsed_at=self.parsed_at is not None,
+            ),
+        )
+
+
+class DocumentContentResponse(BaseModel):
+    """Извлечённый текст документа (предпросмотр, обрезается по размеру)."""
+
+    text: str
+    truncated: bool
+    max_chars: int
 
 
 @router.post(
@@ -164,3 +224,65 @@ async def retry_document(
     service: KnowledgeService = Depends(get_knowledge_service),
 ):
     return await service.retry_document(customer_id=customer_id, document_id=id)
+
+
+@router.post(
+    "/{id}/reparse",
+    summary="Повторить парсинг и всю обработку документа",
+    description=(
+        "Для ready/failed-документа: удаляет чанки и запускает пайплайн "
+        "с начала (парсинг -> чанкинг -> векторизация -> индексация)."
+    ),
+    response_model=KnowledgeDocumentResponse,
+    status_code=status.HTTP_200_OK,
+)
+async def reparse_document(
+    id: UUID,
+    customer_id: UUID = Depends(get_effective_customer_id),
+    _=Depends(require_capability(Capability.KNOWLEDGE_WRITE)),
+    service: KnowledgeService = Depends(get_knowledge_service),
+):
+    return await service.reparse_document(customer_id=customer_id, document_id=id)
+
+
+@router.post(
+    "/{id}/revectorize",
+    summary="Пересчитать эмбеддинги документа",
+    description=(
+        "Для ready/failed-документа с готовыми чанками: обнуляет векторы и "
+        "запускает только стадию векторизации (парсинг не повторяется)."
+    ),
+    response_model=KnowledgeDocumentResponse,
+    status_code=status.HTTP_200_OK,
+)
+async def revectorize_document(
+    id: UUID,
+    customer_id: UUID = Depends(get_effective_customer_id),
+    _=Depends(require_capability(Capability.KNOWLEDGE_WRITE)),
+    service: KnowledgeService = Depends(get_knowledge_service),
+):
+    return await service.revectorize_document(customer_id=customer_id, document_id=id)
+
+
+@router.get(
+    "/{id}/content",
+    summary="Извлечённое содержимое документа",
+    description="Текст, полученный на стадии парсинга (обрезается по max_chars).",
+    response_model=DocumentContentResponse,
+    status_code=status.HTTP_200_OK,
+)
+async def get_document_content(
+    id: UUID,
+    max_chars: int = Query(
+        default=CONTENT_PREVIEW_DEFAULT_CHARS,
+        ge=1,
+        le=CONTENT_PREVIEW_MAX_CHARS,
+    ),
+    customer_id: UUID = Depends(get_effective_customer_id),
+    _=Depends(require_capability(Capability.KNOWLEDGE_READ)),
+    service: KnowledgeService = Depends(get_knowledge_service),
+):
+    text, truncated = await service.get_extracted_content(
+        customer_id=customer_id, document_id=id, max_chars=max_chars
+    )
+    return DocumentContentResponse(text=text, truncated=truncated, max_chars=max_chars)

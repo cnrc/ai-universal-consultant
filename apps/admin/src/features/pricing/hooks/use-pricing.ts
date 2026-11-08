@@ -2,6 +2,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { pricingApi, Product as ApiProduct, Service as ApiService, PriceItem as ApiPriceItem } from '../api/pricing-api';
 import { useTenant } from '@/providers/TenantProvider';
 import { useAuth } from '@/features/auth/hooks/use-auth';
+import { useBackgroundTasks } from '@/features/tasks/providers/BackgroundTasksProvider';
 
 export interface Product {
   id: string;
@@ -54,6 +55,7 @@ export function usePricing(filters?: PricingFilters) {
   const queryClient = useQueryClient();
   const { currentTenantId } = useTenant();
   const { isAdmin } = useAuth();
+  const { pollNow } = useBackgroundTasks();
 
   const search = filters?.search;
   const category = filters?.category;
@@ -209,6 +211,12 @@ export function usePricing(filters?: PricingFilters) {
 
   const importPrices = useMutation({
     mutationFn: pricingApi.importPrices,
+    // Опрос центра задач остановлен, пока нет активных операций: после
+    // запуска импорта будим его, чтобы новая задача, её прогресс и
+    // завершение появились без ручного обновления страницы.
+    onSuccess: () => {
+      pollNow();
+    },
   });
 
   const getImportStatus = useMutation({

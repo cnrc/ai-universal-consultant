@@ -1,13 +1,22 @@
 import { useState, useRef } from 'react';
 import { Upload, X, FileText, Loader2 } from 'lucide-react';
 import { cn } from '@/shared/lib/utils';
+import {
+  ACCEPT_ATTRIBUTE,
+  FORMATS_LABEL,
+  MAX_FILE_SIZE_MB,
+  splitSupportedFiles,
+  type RejectedFile,
+} from '../lib/upload-formats';
 
 interface UploadZoneProps {
   onUpload?: (files: File[]) => void;
+  /** Файлы неподдерживаемого формата или размера (не передаются в onUpload). */
+  onReject?: (rejected: RejectedFile[]) => void;
   isUploading?: boolean;
 }
 
-export function UploadZone({ onUpload, isUploading = false }: UploadZoneProps) {
+export function UploadZone({ onUpload, onReject, isUploading = false }: UploadZoneProps) {
   const [isDragging, setIsDragging] = useState(false);
   const [files, setFiles] = useState<File[]>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -22,22 +31,29 @@ export function UploadZone({ onUpload, isUploading = false }: UploadZoneProps) {
     setIsDragging(false);
   };
 
+  // Атрибут accept не ограничивает перетаскивание, поэтому фильтруем сами.
+  const acceptFiles = (incoming: File[]) => {
+    const { accepted, rejected } = splitSupportedFiles(incoming);
+    if (rejected.length > 0) onReject?.(rejected);
+    if (accepted.length === 0) return;
+    setFiles(accepted);
+    onUpload?.(accepted);
+  };
+
   const handleDrop = (e: React.DragEvent) => {
     e.preventDefault();
     setIsDragging(false);
     if (!isUploading) {
-      const droppedFiles = Array.from(e.dataTransfer.files);
-      setFiles(droppedFiles);
-      onUpload?.(droppedFiles);
+      acceptFiles(Array.from(e.dataTransfer.files));
     }
   };
 
   const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && !isUploading) {
-      const selectedFiles = Array.from(e.target.files);
-      setFiles(selectedFiles);
-      onUpload?.(selectedFiles);
+      acceptFiles(Array.from(e.target.files));
     }
+    // Позволяет выбрать тот же файл повторно после ошибки.
+    e.target.value = '';
   };
 
   const removeFile = (index: number) => {
@@ -79,7 +95,7 @@ export function UploadZone({ onUpload, isUploading = false }: UploadZoneProps) {
           ref={fileInputRef}
           type="file"
           multiple
-          accept=".pdf,.docx,.doc,.txt,.md,.csv,.xlsx,.xls"
+          accept={ACCEPT_ATTRIBUTE}
           onChange={handleFileSelect}
           className="hidden"
           disabled={isUploading}
@@ -96,7 +112,7 @@ export function UploadZone({ onUpload, isUploading = false }: UploadZoneProps) {
           {isUploading ? 'Пожалуйста, подождите...' : 'или выберите вручную'}
         </p>
         <p className="text-xs text-muted-foreground mt-2">
-          PDF, DOCX, TXT, CSV, XLSX · до 25 МБ на файл
+          {FORMATS_LABEL} · до {MAX_FILE_SIZE_MB} МБ на файл
         </p>
       </div>
 

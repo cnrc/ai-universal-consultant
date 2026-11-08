@@ -8,6 +8,7 @@ import { useAuth } from '@/features/auth/hooks/use-auth';
 import { useToast } from '@/shared/hooks/use-toast';
 import { Icon } from '@/shared/components/ui/Icons';
 import { CAPABILITIES, type Capability } from '@/shared/lib/capabilities';
+import { BackgroundTasksProvider } from '@/features/tasks/providers/BackgroundTasksProvider';
 
 const PUBLIC_FOR_ADMIN = ['/organizations', '/analytics', '/settings'];
 
@@ -108,7 +109,10 @@ export default function DashboardLayout({
     return null;
   }
 
+  // Провайдер в layout, а не на странице: опрос и слежение за задачами
+  // не прерываются при переходе между разделами.
   return (
+    <BackgroundTasksProvider>
     <div className="flex min-h-screen">
       <Sidebar />
       <div className="flex-1 flex flex-col min-w-0">
@@ -118,5 +122,6 @@ export default function DashboardLayout({
         </main>
       </div>
     </div>
+    </BackgroundTasksProvider>
   );
 }

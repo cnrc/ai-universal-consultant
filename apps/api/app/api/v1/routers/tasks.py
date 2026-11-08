@@ -4,11 +4,15 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.dependencies import get_db, get_effective_customer_id
+from app.api.dependencies import get_current_user, get_db, get_effective_customer_id
+from app.core.capabilities import Capability, role_has_capability
+from app.core.error_messages import public_error_message
 from app.core.enums import TaskStatus, TaskStage, TaskType
 from app.models.tasks import BackgroundTask
 from app.repositories.tasks import AsyncTaskRepository
+from app.schemas.operations import OperationsOverview
 from app.schemas.tasks import TaskStatusResponse
+from app.services.operations import DEFAULT_RECENT_LIMIT, OperationsService
 
 router = APIRouter(prefix="/tasks", tags=["tasks"])
 
@@ -18,15 +22,41 @@ def _to_response(task: BackgroundTask) -> TaskStatusResponse:
         task_id=task.id,
         type=TaskType(task.type),
         customer_id=task.customer_id,
-        resource_id=task.resource_id,
+        # Для price_import resource_id — URL файла (возможна подпись): не отдаём.
+        resource_id=(
+            task.resource_id if task.type == TaskType.DOCUMENT_INDEXING.value else None
+        ),
         stage=TaskStage(task.stage) if task.stage else None,
         status=TaskStatus(task.status),
         progress=task.progress,
         error_code=task.error_code,
-        error_message=task.error_message,
+        error_message=public_error_message(task.error_code, task.error_message),
         created_at=task.created_at,
         started_at=task.started_at,
         finished_at=task.finished_at,
+    )
+
+
+@router.get("/overview", response_model=OperationsOverview)
+async def get_operations_overview(
+    recent_limit: int = Query(default=DEFAULT_RECENT_LIMIT, ge=1, le=100),
+    customer_id: UUID = Depends(get_effective_customer_id),
+    current_user=Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> OperationsOverview:
+    """Активные и недавно завершённые операции для центра фоновых задач.
+
+    Один дешёвый запрос вместо опроса каждой задачи. Объявлен до
+    ``/{task_id}``, иначе «overview» воспринимался бы как id задачи.
+    Состав зависит от прав: документы — knowledge.read, импорт — pricing.read.
+    """
+    return await OperationsService(db).overview(
+        customer_id,
+        include_documents=role_has_capability(
+            current_user.role, Capability.KNOWLEDGE_READ
+        ),
+        include_imports=role_has_capability(current_user.role, Capability.PRICING_READ),
+        recent_limit=recent_limit,
     )
 
 

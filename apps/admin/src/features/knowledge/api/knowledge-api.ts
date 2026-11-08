@@ -12,6 +12,24 @@ export type DocumentStatus =
   | "ready"
   | "failed";
 
+/** Этап для UI. Вычисляется на сервере из статуса документа. */
+export type DocumentStage =
+  | "uploaded"
+  | "parsing"
+  | "chunking"
+  | "embedding"
+  | "indexing"
+  | "ready"
+  | "failed";
+
+/** Действия, которые сервер допускает для документа прямо сейчас. */
+export type DocumentAction =
+  | "retry"
+  | "reparse"
+  | "revectorize"
+  | "delete"
+  | "view_content";
+
 export interface KnowledgeDocument {
   id: string;
   customer_id: string;
@@ -19,9 +37,29 @@ export interface KnowledgeDocument {
   file_path: string;
   source_url?: string;
   status: DocumentStatus;
+  stage: DocumentStage;
+  /** Этап, на котором упала обработка (только для failed); его повторяет Retry. */
+  failed_stage?: DocumentStage | null;
+  progress: number;
+  progress_percent: number;
+  chunk_count: number;
+  embedded_chunk_count: number;
+  error_code?: string | null;
+  /** Уже очищено сервером: без секретов и сырых текстов исключений. */
+  error_message?: string | null;
+  available_actions: DocumentAction[];
   created_at: string;
   updated_at: string;
+  started_at?: string | null;
+  finished_at?: string | null;
+  parsed_at?: string | null;
   is_processed: boolean;
+}
+
+export interface DocumentContent {
+  text: string;
+  truncated: boolean;
+  max_chars: number;
 }
 
 export interface SearchRequest {
@@ -59,6 +97,23 @@ export const knowledgeApi = {
   deleteDocument: (id: string) =>
     apiClient<void>(`/knowledge/documents/${id}`, {
       method: "DELETE",
+    }),
+
+  retryDocument: (id: string) =>
+    apiClient<KnowledgeDocument>(`/knowledge/documents/${id}/retry`, {
+      method: "POST",
+    }),
+  reparseDocument: (id: string) =>
+    apiClient<KnowledgeDocument>(`/knowledge/documents/${id}/reparse`, {
+      method: "POST",
+    }),
+  revectorizeDocument: (id: string) =>
+    apiClient<KnowledgeDocument>(`/knowledge/documents/${id}/revectorize`, {
+      method: "POST",
+    }),
+  getDocumentContent: (id: string, signal?: AbortSignal) =>
+    apiClient<DocumentContent>(`/knowledge/documents/${id}/content`, {
+      signal,
     }),
 
   downloadDocument: async (id: string) => {
