@@ -116,24 +116,28 @@ class TestRevision:
 
 
 class TestOverview:
-    def _db(self, docs, tasks):
+    def _db(self, active_docs=(), recent_docs=(), active_tasks=(), recent_tasks=()):
+        """Порядок запросов: активные доки, недавние доки, активные задачи, недавние задачи."""
         db = MagicMock()
         results = []
-        for rows in (docs, tasks):
+        for rows in (active_docs, recent_docs, active_tasks, recent_tasks):
             r = MagicMock()
-            r.scalars.return_value.all.return_value = rows
+            r.scalars.return_value.all.return_value = list(rows)
             results.append(r)
         db.execute = AsyncMock(side_effect=results)
         return db
 
     async def test_splits_active_and_recent(self):
-        docs = [
-            _doc("embedding"),
-            _doc("failed", error_code="parse_error"),
-            _doc("ready", finished_at=NOW),
-        ]
-        tasks = [_task(), _task(status="completed", finished_at=NOW, progress=100)]
-        out = await OperationsService(self._db(docs, tasks)).overview(uuid4())
+        db = self._db(
+            active_docs=[_doc("embedding")],
+            recent_docs=[
+                _doc("failed", error_code="parse_error", finished_at=NOW),
+                _doc("ready", finished_at=NOW),
+            ],
+            active_tasks=[_task()],
+            recent_tasks=[_task(status="completed", finished_at=NOW, progress=100)],
+        )
+        out = await OperationsService(db).overview(uuid4())
 
         assert len(out.active) == 2  # embedding + processing import
         assert {o.status for o in out.recent} == {
@@ -143,18 +147,43 @@ class TestOverview:
         assert out.revision
 
     async def test_capabilities_exclude_sources(self):
-        db = self._db([], [])
+        db = self._db()
         out = await OperationsService(db).overview(
             uuid4(), include_documents=False, include_imports=False
         )
         assert (out.active, out.recent) == ([], [])
         db.execute.assert_not_awaited()
 
-    async def test_recent_is_limited(self):
-        docs = [
-            _doc("ready", finished_at=NOW - timedelta(minutes=i)) for i in range(30)
+    async def test_only_documents_runs_two_queries(self):
+        db = self._db()
+        await OperationsService(db).overview(uuid4(), include_imports=False)
+        assert db.execute.await_count == 2
+
+    async def test_recent_is_limited_after_merge(self):
+        docs = [_doc("ready", finished_at=NOW - timedelta(minutes=i)) for i in range(5)]
+        tasks = [
+            _task(status="completed", finished_at=NOW - timedelta(minutes=i, seconds=1))
+            for i in range(5)
         ]
-        out = await OperationsService(self._db(docs, [])).overview(
-            uuid4(), recent_limit=5
-        )
+        out = await OperationsService(
+            self._db(recent_docs=docs, recent_tasks=tasks)
+        ).overview(uuid4(), recent_limit=5)
         assert len(out.recent) == 5
+
+    async def test_history_window_and_limit_are_in_sql(self):
+        """Окно в 7 дней и recent_limit должны быть в запросе, а не в Python."""
+        db = self._db()
+        await OperationsService(db).overview(uuid4(), recent_limit=7)
+        stmts = [c.args[0] for c in db.execute.await_args_list]
+        compiled = [s.compile() for s in stmts]
+        sql = [str(c) for c in compiled]
+        # 1: активные доки; 2: недавние доки; 3: активные задачи; 4: недавние задачи
+        for i in (1, 3):  # недавние: окно по времени + LIMIT
+            assert "coalesce" in sql[i].lower()
+            assert "LIMIT" in sql[i]
+            assert 7 in compiled[i].params.values()
+        # у упавших документов тоже есть окно (раньше его не было)
+        assert "finished_at" in sql[1] and ">=" in sql[1]
+        for i in (0, 2):  # активные: ограничены ACTIVE_LIMIT, без окна
+            assert "LIMIT" in sql[i]
+            assert ">=" not in sql[i]
