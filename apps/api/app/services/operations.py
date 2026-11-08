@@ -15,7 +15,7 @@ from typing import Optional, Sequence
 from urllib.parse import unquote, urlparse
 from uuid import UUID
 
-from sqlalchemy import or_, select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.enums import DocumentStatus, TaskStatus, TaskType
@@ -27,6 +27,8 @@ from app.services.knowledge import pipeline
 
 HISTORY_DAYS = 7
 DEFAULT_RECENT_LIMIT = 20
+# Верхняя граница числа одновременно показываемых активных операций.
+ACTIVE_LIMIT = 100
 _ACTIVE_TASK_STATUSES = ("pending", "processing")
 
 
@@ -130,58 +132,80 @@ class OperationsService:
         include_imports: bool = True,
         recent_limit: int = DEFAULT_RECENT_LIMIT,
     ) -> OperationsOverview:
+        """Активные и недавно завершённые операции.
+
+        Окно истории (``HISTORY_DAYS``) и ``recent_limit`` применяются в SQL:
+        со временем накапливаются сотни завершённых документов и задач, а
+        грузить их все ради двадцати последних не нужно. Активные операции
+        выбираются отдельным запросом без окна — их мало и они всегда нужны.
+        """
         since = datetime.now(timezone.utc) - timedelta(days=HISTORY_DAYS)
         active: list[OperationItem] = []
         recent: list[OperationItem] = []
 
         if include_documents:
             in_flight = [s.value for s in pipeline.IN_FLIGHT]
-            docs = (
-                (
-                    await self.db.execute(
-                        select(KnowledgeDocument).where(
-                            KnowledgeDocument.customer_id == customer_id,
-                            or_(
-                                KnowledgeDocument.status.in_(in_flight),
-                                KnowledgeDocument.status == DocumentStatus.FAILED.value,
-                                (KnowledgeDocument.status == DocumentStatus.READY.value)
-                                & (KnowledgeDocument.finished_at >= since),
-                            ),
-                        )
-                    )
-                )
-                .scalars()
-                .all()
+            # Момент завершения: у упавшего документа finished_at может быть
+            # не заполнен, тогда берём время последнего изменения.
+            doc_done_at = func.coalesce(
+                KnowledgeDocument.finished_at, KnowledgeDocument.updated_at
             )
-            for doc in docs:
-                op = document_to_operation(doc)
-                (active if op.status in _active_statuses() else recent).append(op)
+            active_docs = await self.db.execute(
+                select(KnowledgeDocument)
+                .where(
+                    KnowledgeDocument.customer_id == customer_id,
+                    KnowledgeDocument.status.in_(in_flight),
+                )
+                .order_by(KnowledgeDocument.updated_at.desc())
+                .limit(ACTIVE_LIMIT)
+            )
+            recent_docs = await self.db.execute(
+                select(KnowledgeDocument)
+                .where(
+                    KnowledgeDocument.customer_id == customer_id,
+                    KnowledgeDocument.status.in_(
+                        [DocumentStatus.READY.value, DocumentStatus.FAILED.value]
+                    ),
+                    doc_done_at >= since,
+                )
+                .order_by(doc_done_at.desc())
+                .limit(recent_limit)
+            )
+            active += [document_to_operation(d) for d in active_docs.scalars().all()]
+            recent += [document_to_operation(d) for d in recent_docs.scalars().all()]
 
         if include_imports:
-            tasks = (
-                (
-                    await self.db.execute(
-                        select(BackgroundTask)
-                        .where(
-                            BackgroundTask.customer_id == customer_id,
-                            BackgroundTask.type == TaskType.PRICE_IMPORT.value,
-                            or_(
-                                BackgroundTask.status.in_(_ACTIVE_TASK_STATUSES),
-                                BackgroundTask.created_at >= since,
-                            ),
-                        )
-                        .order_by(BackgroundTask.created_at.desc())
-                        .limit(100)
-                    )
-                )
-                .scalars()
-                .all()
+            task_done_at = func.coalesce(
+                BackgroundTask.finished_at,
+                BackgroundTask.updated_at,
+                BackgroundTask.created_at,
             )
-            for task in tasks:
-                op = task_to_operation(task)
-                (active if op.status in _active_statuses() else recent).append(op)
+            active_tasks = await self.db.execute(
+                select(BackgroundTask)
+                .where(
+                    BackgroundTask.customer_id == customer_id,
+                    BackgroundTask.type == TaskType.PRICE_IMPORT.value,
+                    BackgroundTask.status.in_(_ACTIVE_TASK_STATUSES),
+                )
+                .order_by(BackgroundTask.created_at.desc())
+                .limit(ACTIVE_LIMIT)
+            )
+            recent_tasks = await self.db.execute(
+                select(BackgroundTask)
+                .where(
+                    BackgroundTask.customer_id == customer_id,
+                    BackgroundTask.type == TaskType.PRICE_IMPORT.value,
+                    BackgroundTask.status.notin_(_ACTIVE_TASK_STATUSES),
+                    task_done_at >= since,
+                )
+                .order_by(task_done_at.desc())
+                .limit(recent_limit)
+            )
+            active += [task_to_operation(t) for t in active_tasks.scalars().all()]
+            recent += [task_to_operation(t) for t in recent_tasks.scalars().all()]
 
         active.sort(key=_sort_key, reverse=True)
+        # Каждый источник уже ограничен recent_limit; общий срез — после слияния.
         recent.sort(key=_sort_key, reverse=True)
         recent = recent[:recent_limit]
         return OperationsOverview(
