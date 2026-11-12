@@ -20,6 +20,13 @@ _HORIZONTAL_WS = re.compile(r"[^\S\n]+")
 _BLANK_LINES = re.compile(r"\n{3,}")
 
 
+def _normalize_text(text: str) -> str:
+    """Приводит извлечённый текст к нормализованному виду"""
+    if not text:
+        return ""
+    return "#TODO"
+
+
 class TextExtractor(ABC):
     @abstractmethod
     def extract(self, content: bytes) -> str: ...
