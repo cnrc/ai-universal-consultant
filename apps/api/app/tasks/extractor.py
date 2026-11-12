@@ -6,9 +6,18 @@ from abc import ABC, abstractmethod
 from importlib.metadata import PackageNotFoundError
 from importlib.metadata import version as dist_version
 from pathlib import Path
+import re
 from typing import override
 
 logger = logging.getLogger(__name__)
+
+_LINE_BREAKS = re.compile(r"\r\n?")
+_PAGE_BREAKS = re.compile(r"[\f\u2029]")
+_LINE_SEPARATORS = re.compile(r"[\v\u0085\u2028]")
+_INVISIBLE = re.compile(r"[\u00ad\u180e\u200b-\u200f\u2060\ufeff]")
+_CONTROLS = re.compile(r"[\x00-\x08\x0e-\x1f\x7f-\x9f]")
+_HORIZONTAL_WS = re.compile(r"[^\S\n]+")
+_BLANK_LINES = re.compile(r"\n{3,}")
 
 
 class TextExtractor(ABC):
