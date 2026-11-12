@@ -6,6 +6,7 @@ from abc import ABC, abstractmethod
 from importlib.metadata import PackageNotFoundError
 from importlib.metadata import version as dist_version
 from pathlib import Path
+from typing import override
 
 logger = logging.getLogger(__name__)
 
@@ -16,11 +17,13 @@ class TextExtractor(ABC):
 
 
 class TxtExtractor(TextExtractor):
+    @override
     def extract(self, content: bytes) -> str:
         return content.decode("utf-8", errors="replace")
 
 
 class PdfExtractor(TextExtractor):
+    @override
     def extract(self, content: bytes) -> str:
         from pypdf import PdfReader
 
@@ -32,6 +35,7 @@ class PdfExtractor(TextExtractor):
 
 
 class DocxExtractor(TextExtractor):
+    @override
     def extract(self, content: bytes) -> str:
         from docx import Document
 
