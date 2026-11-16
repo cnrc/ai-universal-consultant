@@ -29,3 +29,17 @@ class TelegramBotConfigRepository(BaseTenantRepository[TelegramBotConfig]):
         )
         result = await self._session.execute(stmt)
         return result.scalar_one_or_none()  # type: ignore[no-any-return]
+
+    async def get_by_telegram_bot_id(
+        self, telegram_bot_id: int
+    ) -> Optional[TelegramBotConfig]:
+        """Глобальный поиск по Telegram id бота (без tenant-фильтра).
+
+        Нужен только для проверки «бот уже занят»: один бот = один webhook
+        на всю платформу.
+        """
+        stmt = select(TelegramBotConfig).where(
+            TelegramBotConfig.bot_telegram_id == telegram_bot_id
+        )
+        result = await self._session.execute(stmt)
+        return result.scalar_one_or_none()
