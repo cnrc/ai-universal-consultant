@@ -8,6 +8,7 @@ from importlib.metadata import version as dist_version
 from pathlib import Path
 import re
 from typing import override
+import unicodedata
 
 logger = logging.getLogger(__name__)
 
@@ -24,7 +25,23 @@ def _normalize_text(text: str) -> str:
     """Приводит извлечённый текст к нормализованному виду"""
     if not text:
         return ""
-    return "#TODO"
+    text = _LINE_BREAKS.sub("\n", text)
+    text = _PAGE_BREAKS.sub("\n\n", text)
+    text = _LINE_SEPARATORS.sub("\n", text)
+
+    text = _INVISIBLE.sub("", text)
+
+    text = _CONTROLS.sub(" ", text)
+
+    text = unicodedata.normalize("NFC", text)
+
+    text = _HORIZONTAL_WS.sub(" ", text)
+
+    text = "\n".join(line.strip() for line in text.split("\n"))
+
+    text = _BLANK_LINES.sub("\n\n", text)
+
+    return text.strip()
 
 
 class TextExtractor(ABC):
