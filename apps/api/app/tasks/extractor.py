@@ -7,7 +7,7 @@ from importlib.metadata import PackageNotFoundError
 from importlib.metadata import version as dist_version
 from pathlib import Path
 import re
-from typing import override
+from typing import final, override
 import unicodedata
 
 logger = logging.getLogger(__name__)
@@ -46,18 +46,22 @@ def _normalize_text(text: str) -> str:
 
 class TextExtractor(ABC):
     @abstractmethod
-    def extract(self, content: bytes) -> str: ...
+    def _extract_raw(self, content: bytes) -> str: ...
+
+    @final
+    def extract(self, content: bytes) -> str:
+        return _normalize_text(self._extract_raw(content))
 
 
 class TxtExtractor(TextExtractor):
     @override
-    def extract(self, content: bytes) -> str:
+    def _extract_raw(self, content: bytes) -> str:
         return content.decode("utf-8", errors="replace")
 
 
 class PdfExtractor(TextExtractor):
     @override
-    def extract(self, content: bytes) -> str:
+    def _extract_raw(self, content: bytes) -> str:
         from pypdf import PdfReader
 
         text_parts: list[str] = []
@@ -69,7 +73,7 @@ class PdfExtractor(TextExtractor):
 
 class DocxExtractor(TextExtractor):
     @override
-    def extract(self, content: bytes) -> str:
+    def _extract_raw(self, content: bytes) -> str:
         from docx import Document
 
         text_parts: list[str] = []
