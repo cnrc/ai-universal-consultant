@@ -1,4 +1,4 @@
-import { Bot, Power, Edit, Trash2, MessageSquare } from 'lucide-react';
+import { Bot, Power, Edit, Trash2, MessageSquare, Send } from 'lucide-react';
 import { Card, CardContent } from '@/shared/components/ui';
 import { Agent } from '../hooks/use-agents';
 import { AgentStatusBadge } from './AgentStatusBadge';
@@ -9,6 +9,7 @@ interface AgentCardProps {
   onEdit?: (agent: Agent) => void;
   onDelete?: (id: string) => void;
   onChats?: (id: string) => void;
+  onTelegram?: (agent: Agent) => void;
 }
 
 export function AgentCard({
@@ -17,6 +18,7 @@ export function AgentCard({
   onEdit,
   onDelete,
   onChats,
+  onTelegram,
 }: AgentCardProps) {
   return (
     <Card className="hover:shadow-md transition-shadow">
@@ -61,6 +63,15 @@ export function AgentCard({
             >
               <MessageSquare className="w-3.5 h-3.5" />
               Чаты
+            </button>
+          )}
+          {onTelegram && (
+            <button
+              onClick={() => onTelegram(agent)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border hover:bg-muted transition-colors"
+            >
+              <Send className="w-3.5 h-3.5" />
+              Telegram
             </button>
           )}
           {onEdit && (
