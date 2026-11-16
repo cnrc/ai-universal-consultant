@@ -29,8 +29,8 @@ from app.services.telegram import TelegramService
 
 
 class TelegramSetupResponse(BaseModel):
+    # webhook secret наружу не отдаётся — он нужен только Telegram и backend.
     webhook_url: str
-    secret_token: str
 
 
 router = APIRouter(prefix="/telegram", tags=["Telegram"])
@@ -157,7 +157,4 @@ async def setup_telegram_webhook(
     await db.commit()
     await db.refresh(bot_config)
 
-    return TelegramSetupResponse(
-        webhook_url=webhook_url,
-        secret_token=bot_config.webhook_secret_token,
-    )
+    return TelegramSetupResponse(webhook_url=webhook_url)
