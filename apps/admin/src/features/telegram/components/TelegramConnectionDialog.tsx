@@ -281,15 +281,21 @@ export function TelegramConnectionDialog({
                   <input
                     id="telegram-bot-token"
                     name="telegram-bot-token"
-                    type={showToken ? 'text' : 'password'}
+                    type="text"
                     value={token}
                     onChange={(e) => handleTokenChange(e.target.value)}
                     autoComplete="off"
                     autoCorrect="off"
                     autoCapitalize="off"
                     spellCheck={false}
+                    data-lpignore="true"
+                    data-1p-ignore="true"
+                    data-bwignore="true"
+                    data-form-type="other"
                     placeholder="123456789:AA…"
-                    className="flex-1 px-3 py-2 border rounded-lg text-sm bg-background font-mono focus:outline-none focus:ring-2 focus:ring-primary"
+                    className={`flex-1 px-3 py-2 border rounded-lg text-sm bg-background font-mono focus:outline-none focus:ring-2 focus:ring-primary ${
+                      showToken ? '' : '[-webkit-text-security:disc]'
+                    }`}
                   />
                   <button
                     type="button"
