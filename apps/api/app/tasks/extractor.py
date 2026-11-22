@@ -19,6 +19,7 @@ _INVISIBLE = re.compile(r"[\u00ad\u180e\u200b-\u200f\u2060\ufeff]")
 _CONTROLS = re.compile(r"[\x00-\x08\x0e-\x1f\x7f-\x9f]")
 _HORIZONTAL_WS = re.compile(r"[^\S\n]+")
 _BLANK_LINES = re.compile(r"\n{3,}")
+_PAGE_MARKER = "[Страница {number}]"
 
 
 def _normalize_text(text: str) -> str:
@@ -56,7 +57,7 @@ class TextExtractor(ABC):
 class TxtExtractor(TextExtractor):
     @override
     def _extract_raw(self, content: bytes) -> str:
-        return content.decode("utf-8", errors="replace")
+        return content.decode("utf-8-sig", errors="replace")
 
 
 class PdfExtractor(TextExtractor):
@@ -66,8 +67,11 @@ class PdfExtractor(TextExtractor):
 
         text_parts: list[str] = []
         reader = PdfReader(io.BytesIO(content))
-        for page in reader.pages:
-            text_parts.append(page.extract_text() or "")
+        for number, page in enumerate(reader.pages, 1):
+            page_text = page.extract_text() or ""
+            text_parts.append(
+                f"{_PAGE_MARKER.format(number=number)}\n{page_text}".rstrip()
+            )
         return "\n\n".join(text_parts)
 
 
@@ -75,12 +79,17 @@ class DocxExtractor(TextExtractor):
     @override
     def _extract_raw(self, content: bytes) -> str:
         from docx import Document
+        from docx.table import Table
 
         text_parts: list[str] = []
         with io.BytesIO(content) as buf:
             doc = Document(buf)
-            for paragraph in doc.paragraphs:
-                text_parts.append(paragraph.text)
+            for block in doc.iter_inner_content():
+                if isinstance(block, Table):
+                    for row in block.rows:
+                        text_parts.append(" | ".join(cell.text for cell in row.cells))
+                else:
+                    text_parts.append(block.text)
         return "\n".join(text_parts)
 
 
