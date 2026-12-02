@@ -1,3 +1,4 @@
+from collections.abc import Iterator, Sequence
 import hashlib
 import io
 import logging
@@ -10,6 +11,8 @@ import re
 from typing import final, override
 import unicodedata
 
+from pypdf.generic import Destination
+
 logger = logging.getLogger(__name__)
 
 _LINE_BREAKS = re.compile(r"\r\n?")
@@ -20,6 +23,7 @@ _CONTROLS = re.compile(r"[\x00-\x08\x0e-\x1f\x7f-\x9f]")
 _HORIZONTAL_WS = re.compile(r"[^\S\n]+")
 _BLANK_LINES = re.compile(r"\n{3,}")
 _PAGE_MARKER = "[Страница {number}]"
+_HEADING_STYLE = re.compile(r"^Heading([1-9])$")
 
 
 def _normalize_text(text: str) -> str:
@@ -43,6 +47,16 @@ def _normalize_text(text: str) -> str:
     text = _BLANK_LINES.sub("\n\n", text)
 
     return text.strip()
+
+
+def _iter_outline(
+    items: Sequence[object], level: int = 1
+) -> Iterator[tuple[int, str, Destination]]:
+    for item in items:
+        if isinstance(item, list):
+            yield from _iter_outline(item, level + 1)
+        elif isinstance(item, Destination) and item.title:
+            yield level, item.title, item
 
 
 class TextExtractor(ABC):
@@ -89,7 +103,17 @@ class DocxExtractor(TextExtractor):
                     for row in block.rows:
                         text_parts.append(" | ".join(cell.text for cell in row.cells))
                 else:
-                    text_parts.append(block.text)
+                    style = block.style
+                    match = (
+                        _HEADING_STYLE.match(style.style_id)
+                        if style is not None
+                        else None
+                    )
+                    if match and block.text.strip():
+                        level = min(int(match.group(1)), 6)
+                        text_parts.append(f"{'#' * level} {block.text.strip()}")
+                    else:
+                        text_parts.append(block.text)
         return "\n".join(text_parts)
 
 
