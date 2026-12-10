@@ -275,7 +275,26 @@ class TestChunkingTask:
         mock_storage = MagicMock()
         mock_storage.get_bytes.return_value = b"parsed artifact text"
         mock_get_storage.return_value = mock_storage
-        mock_chunk_text.return_value = ["chunk1", "chunk2"]
+        from app.tasks.chunker import TextChunk
+
+        mock_chunk_text.return_value = [
+            TextChunk(
+                content="chunk1",
+                chunk_index=0,
+                page=1,
+                section="Intro",
+                heading="Intro",
+                token_count=1,
+            ),
+            TextChunk(
+                content="chunk2",
+                chunk_index=1,
+                page=1,
+                section="Intro",
+                heading="Intro",
+                token_count=1,
+            ),
+        ]
 
         asyncio.run(_run_chunking(document_id, customer_id, parent_task_id="parent-1"))
 
@@ -289,6 +308,11 @@ class TestChunkingTask:
         added = fake.added_chunks
         assert [c.chunk_index for c in added] == [0, 1]
         assert all(c.embedding is None for c in added)
+        assert [c.content for c in added] == ["chunk1", "chunk2"]
+        assert [c.page for c in added] == [1, 1]
+        assert [c.section for c in added] == ["Intro", "Intro"]
+        assert [c.source for c in added] == [doc.file_name, doc.file_name]
+        assert [c.token_count for c in added] == [1, 1]
 
         # Следующая стадия записана в outbox в той же транзакции, что и статус.
         assert len(fake.outbox_entries) == 1
