@@ -4,12 +4,16 @@
 
 from datetime import datetime
 from typing import Optional
-from urllib.parse import urlparse
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field
 
-from app.core.enums import TaskStatus, TaskStage
+from app.core.enums import (
+    PriceImportErrorCode,
+    PriceImportState,
+    TaskStage,
+    TaskStatus,
+)
 
 
 class ProductBase(BaseModel):
@@ -119,30 +123,48 @@ class PriceImportRow(BaseModel):
     currency: str = Field(default="RUB", description="Валюта")
 
 
-class PriceImportRequest(BaseModel):
-    """Запрос на импорт прайс-листа."""
+class PriceImportRowError(BaseModel):
+    """Ошибка импорта: строка и колонка Excel, где найдена проблема."""
 
-    file_url: str = Field(..., description="URL файла для импорта")
-
-    @field_validator("file_url")
-    @classmethod
-    def validate_file_url(cls, v: str) -> str:
-        parsed = urlparse(v)
-        if parsed.scheme not in ("https",):
-            raise ValueError("Only HTTPS URLs are allowed for import")
-        host = parsed.hostname
-        if not host:
-            raise ValueError("Invalid URL: no hostname")
-        if host in ("localhost", "127.0.0.1", "0.0.0.0", "::1"):
-            raise ValueError("Localhost URLs are not allowed for import")
-        return v
+    row: int = Field(..., description="Номер строки в Excel (1 — заголовок)")
+    column: Optional[str] = Field(None, description="Колонка шаблона")
+    code: PriceImportErrorCode
+    message: str
 
 
-class PriceImportResponse(BaseModel):
-    """Ответ на запрос импорта."""
+class PriceImportPreviewResponse(BaseModel):
+    """Результат загрузки и проверки файла. Данные прайса ещё НЕ изменены."""
 
-    task_id: str = Field(..., description="ID задачи Celery")
+    import_id: UUID
+    file_name: str
+    state: PriceImportState
+    total_rows: int = Field(..., description="Непустых строк данных в файле")
+    new_rows: int = Field(..., description="Строки, которые создадут новые записи")
+    update_rows: int = Field(..., description="Строки, которые обновят существующие")
+    error_rows: int = Field(..., description="Строки с ошибками")
+    errors: list[PriceImportRowError] = Field(default_factory=list)
+    errors_truncated: bool = Field(
+        False, description="Показана только часть ошибок (см. error_rows)"
+    )
+    ignored_columns: list[str] = Field(default_factory=list)
+    can_confirm: bool = Field(
+        ..., description="Можно подтвердить импорт (нет ошибок, preview не истёк)"
+    )
+    expires_at: datetime
+    task_id: Optional[str] = Field(None, description="ID фоновой задачи после confirm")
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class PriceImportConfirmResponse(BaseModel):
+    """Импорт подтверждён и поставлен в очередь ``imports``."""
+
+    import_id: UUID
+    task_id: str = Field(
+        ..., description="ID задачи; статус: GET /prices/import/{task_id}"
+    )
     status: TaskStatus = Field(default=TaskStatus.PENDING, description="Статус задачи")
+    state: PriceImportState
 
 
 class PriceImportStatus(BaseModel):
