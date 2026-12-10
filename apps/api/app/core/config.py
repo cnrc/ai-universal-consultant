@@ -379,16 +379,31 @@ class Settings(BaseSettings):
     )
 
     PRICING_IMPORT_MAX_FILE_SIZE: int = Field(
-        default=50 * 1024 * 1024,
-        description="Максимальный размер импортируемого файла прайс-листа в байтах (по умолчанию 50 МБ)",
+        default=10 * 1024 * 1024,
+        description="Максимальный размер загружаемого .xlsx прайс-листа в байтах (по умолчанию 10 МБ)",
     )
-
-    PRICING_IMPORT_ALLOWED_HOSTS: str = Field(
-        default="",
+    PRICING_IMPORT_MAX_UNCOMPRESSED_SIZE: int = Field(
+        default=100 * 1024 * 1024,
         description=(
-            "Разрешённые хосты для импорта прайс-листа (через запятую). "
-            "Обязательный параметр: если пусто — импорт заблокирован."
+            "Максимальный суммарный размер распакованного содержимого .xlsx (zip) "
+            "в байтах: защита от zip-бомб (по умолчанию 100 МБ)"
         ),
+    )
+    PRICING_IMPORT_MAX_ROWS: int = Field(
+        default=50_000,
+        description="Максимальное число непустых строк данных в файле прайса",
+    )
+    PRICING_IMPORT_MAX_REPORTED_ERRORS: int = Field(
+        default=200,
+        description="Сколько ошибок (строка/колонка) возвращать и хранить в preview",
+    )
+    PRICING_IMPORT_BULK_CHUNK_SIZE: int = Field(
+        default=1000,
+        description="Размер пачки строк в одном INSERT ... ON CONFLICT при импорте",
+    )
+    PRICING_IMPORT_PREVIEW_TTL_SECONDS: int = Field(
+        default=24 * 60 * 60,
+        description="Сколько живёт неподтверждённый preview импорта (секунды)",
     )
 
     TELEGRAM_WEBHOOK_BASE_URL: str = Field(
@@ -708,7 +723,7 @@ class Settings(BaseSettings):
                 "tasks.chunk_document": {"queue": "documents"},
                 "tasks.embed_document": {"queue": "embeddings"},
                 "tasks.index_document": {"queue": "documents"},
-                "app.tasks.prices.import_pricelist": {"queue": "imports"},
+                "app.tasks.prices.import_price_file": {"queue": "imports"},
                 "send_escalation_notification": {"queue": "notifications"},
                 "send_order_notification": {"queue": "notifications"},
                 "tasks.health_check": {"queue": "default"},
