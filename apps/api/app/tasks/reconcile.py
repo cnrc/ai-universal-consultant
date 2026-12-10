@@ -9,12 +9,14 @@ from app.core.config import settings
 from app.core.enums import (
     DocumentErrorCode,
     DocumentStatus,
+    PriceImportState,
     TaskErrorCode,
     TaskStage,
     TaskType,
 )
 from app.db.session import SessionLocal
 from app.models.phase2 import KnowledgeDocument
+from app.models.pricing import PriceImport
 from app.repositories.tasks import AsyncTaskRepository
 from app.tasks.tenant_limit import force_release_tenant_slot
 
@@ -56,6 +58,28 @@ def _matching_active_stage(doc_status: str, task_stage: str | None) -> TaskStage
     return active if candidate == active else None
 
 
+async def _reconcile_price_import(session, task) -> PriceImportState | None:
+    """Синхронизировать сессию импорта прайса с зависшей задачей.
+
+    Запись данных идёт одной транзакцией, поэтому состояний «наполовину»
+    не бывает: либо ``completed``, либо ничего не записано. Для не
+    завершённой сессии ставим ``failed`` — пользователь сможет повторить
+    confirm (файл остался в storage). Возвращает фактическое состояние.
+    """
+    try:
+        imp_id = UUID(task.resource_id)
+    except ValueError:
+        return None
+    record = await session.get(PriceImport, imp_id)
+    if record is None or record.task_id != task.id:
+        return None
+    if record.state == PriceImportState.CONFIRMED.value:
+        record.state = PriceImportState.FAILED.value
+        record.finished_at = datetime.now(timezone.utc)
+        return PriceImportState.FAILED
+    return PriceImportState(record.state)
+
+
 async def _reconcile() -> int:
     threshold = datetime.now(timezone.utc) - timedelta(
         seconds=settings.CELERY_TASK_STALE_TIMEOUT
@@ -65,6 +89,13 @@ async def _reconcile() -> int:
         repo = AsyncTaskRepository(session)
         stale = await repo.find_stale_processing(threshold)
         for t in stale:
+            if t.type == TaskType.PRICE_IMPORT.value and t.resource_id:
+                imp = await _reconcile_price_import(session, t)
+                if imp is PriceImportState.COMPLETED:
+                    # Данные уже записаны (воркер упал до закрытия строки
+                    # задачи) — задача не «зависла», а завершена.
+                    await repo.mark_completed(t.id, t.stage)
+                    continue
             if t.type == TaskType.DOCUMENT_INDEXING.value and t.resource_id:
                 doc = await session.get(KnowledgeDocument, UUID(t.resource_id))
                 if doc is None:
