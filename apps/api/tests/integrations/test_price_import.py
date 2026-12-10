@@ -7,6 +7,7 @@ from uuid import uuid4
 import pytest
 from fastapi import HTTPException, UploadFile
 from sqlalchemy import event, func, select
+from starlette.datastructures import Headers
 
 from app.core.enums import PriceImportState, TaskStatus
 from app.models.phase2 import CustomerAccount
@@ -36,11 +37,11 @@ async def _count(session, model, cid):
     )
 
 
-def _upload(content: bytes, name="price.xlsx", ctype=None):
+def _upload(content: bytes, name="price.xlsx", ctype: str | None = None):
     return UploadFile(
         file=io.BytesIO(content),
         filename=name,
-        headers={"content-type": ctype} if ctype else None,
+        headers=Headers({"content-type": ctype}) if ctype else None,
     )
 
 

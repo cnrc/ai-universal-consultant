@@ -3,7 +3,7 @@
 import io
 from typing import Any, Sequence
 
-import openpyxl
+import openpyxl  # type: ignore[import-untyped]
 
 from app.integrations.storage.exceptions import ObjectNotFoundError
 from app.services.price_import.parser import TEMPLATE_COLUMNS

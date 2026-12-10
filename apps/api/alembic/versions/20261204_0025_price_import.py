@@ -81,7 +81,9 @@ def upgrade() -> None:
         sa.ForeignKeyConstraint(
             ["customer_id"], ["customer_account.id"], ondelete="CASCADE"
         ),
-        sa.ForeignKeyConstraint(["created_by_user_id"], ["user.id"], ondelete="SET NULL"),
+        sa.ForeignKeyConstraint(
+            ["created_by_user_id"], ["user.id"], ondelete="SET NULL"
+        ),
         sa.PrimaryKeyConstraint("id"),
     )
     op.create_index("ix_price_import_customer_id", "price_import", ["customer_id"])
@@ -94,22 +96,18 @@ def upgrade() -> None:
     # Бизнес-ключ для bulk upsert цен: одна цена на товар / на услугу.
     # Сначала убираем возможные дубли (остаётся самая свежая запись), иначе
     # создание уникального индекса упадёт на уже испорченных данных.
-    op.execute(
-        """
+    op.execute("""
         DELETE FROM price_item a USING price_item b
         WHERE a.product_id IS NOT NULL
           AND a.product_id = b.product_id
           AND (a.updated_at, a.id) < (b.updated_at, b.id)
-        """
-    )
-    op.execute(
-        """
+        """)
+    op.execute("""
         DELETE FROM price_item a USING price_item b
         WHERE a.service_id IS NOT NULL
           AND a.service_id = b.service_id
           AND (a.updated_at, a.id) < (b.updated_at, b.id)
-        """
-    )
+        """)
     op.create_index(
         "uq_price_item_product",
         "price_item",
