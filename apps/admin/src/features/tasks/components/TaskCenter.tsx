@@ -17,6 +17,7 @@ type Tab = 'active' | 'done' | 'failed';
 const IMPORT_STAGE_LABELS: Record<string, string> = {
   download: 'Загрузка файла',
   parse: 'Разбор файла',
+  validate: 'Проверка данных',
   import_rows: 'Импорт строк',
 };
 

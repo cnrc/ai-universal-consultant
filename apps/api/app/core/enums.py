@@ -19,6 +19,7 @@ class TaskType(StrEnum):
 class TaskStage(StrEnum):
     DOWNLOAD = "download"
     PARSE = "parse"
+    VALIDATE = "validate"
     IMPORT_ROWS = "import_rows"
     EXTRACT = "extract"
     CHUNK = "chunk"
@@ -41,6 +42,47 @@ class TaskErrorCode(StrEnum):
     UNEXPECTED_ERROR = "unexpected_error"
     TASK_STUCK = "task_stuck"
     TENANT_SLOT_UNAVAILABLE = "tenant_slot_unavailable"
+    VALIDATION_FAILED = "validation_failed"
+    IMPORT_NOT_FOUND = "import_not_found"
+    IMPORT_FILE_MISSING = "import_file_missing"
+
+
+class PriceImportState(StrEnum):
+    """Жизненный цикл сессии импорта прайса (таблица price_import).
+
+    previewed — файл загружен, разобран и провалидирован, в БД прайса ничего
+                не изменено; ждём подтверждения пользователя;
+    confirmed — пользователь подтвердил, задача поставлена в очередь imports
+                (статус самой задачи — в background_task: pending/processing);
+    completed — данные записаны одной транзакцией;
+    failed    — импорт не выполнен, данные прайса не изменены (можно повторить
+                подтверждение).
+    """
+
+    PREVIEWED = "previewed"
+    CONFIRMED = "confirmed"
+    COMPLETED = "completed"
+    FAILED = "failed"
+
+
+class PriceImportErrorCode(StrEnum):
+    """Коды ошибок импорта прайса: файловые и построчные."""
+
+    # Уровень файла
+    UNSUPPORTED_FORMAT = "unsupported_format"
+    FILE_TOO_LARGE = "file_too_large"
+    INVALID_FILE = "invalid_file"
+    EMPTY_FILE = "empty_file"
+    TOO_MANY_ROWS = "too_many_rows"
+    MISSING_COLUMN = "missing_column"
+    DUPLICATE_COLUMN = "duplicate_column"
+    # Уровень строки
+    MISSING_FIELD = "missing_field"
+    UNKNOWN_ROW_TYPE = "unknown_row_type"
+    INVALID_PRICE = "invalid_price"
+    INVALID_VALUE = "invalid_value"
+    VALUE_TOO_LONG = "value_too_long"
+    DUPLICATE_KEY = "duplicate_key"
 
 
 class DocumentStatus(StrEnum):

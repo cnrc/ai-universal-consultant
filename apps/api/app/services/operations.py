@@ -12,7 +12,6 @@
 import hashlib
 from datetime import datetime, timedelta, timezone
 from typing import Optional, Sequence
-from urllib.parse import unquote, urlparse
 from uuid import UUID
 
 from sqlalchemy import func, select
@@ -21,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.enums import DocumentStatus, TaskStatus, TaskType
 from app.core.error_messages import public_error_message
 from app.models.phase2 import KnowledgeDocument
+from app.models.pricing import PriceImport
 from app.models.tasks import BackgroundTask
 from app.schemas.operations import OperationItem, OperationKind, OperationsOverview
 from app.services.knowledge import pipeline
@@ -74,24 +74,21 @@ def document_to_operation(doc: KnowledgeDocument) -> OperationItem:
     )
 
 
-def _price_import_title(resource_id: Optional[str]) -> str:
-    """«Импорт прайса: file.xlsx» — только имя файла, без query/подписи URL."""
-    if not resource_id:
-        return "Импорт прайса"
-    try:
-        name = unquote(urlparse(resource_id).path.rsplit("/", 1)[-1])
-    except ValueError:
-        name = ""
-    name = name.strip()[:120]
+def _price_import_title(file_name: Optional[str]) -> str:
+    """«Импорт прайса: file.xlsx»."""
+    name = (file_name or "").strip()[:120]
     return f"Импорт прайса: {name}" if name else "Импорт прайса"
 
 
-def task_to_operation(task: BackgroundTask) -> OperationItem:
-    # Только price_import: resource_id тут — URL файла, наружу не отдаётся.
+def task_to_operation(
+    task: BackgroundTask, file_name: Optional[str] = None
+) -> OperationItem:
+    # Только price_import: resource_id — служебный id сессии импорта, наружу не отдаётся;
+    # в заголовок попадает только имя загруженного файла.
     return OperationItem(
         id=task.id,
         kind=OperationKind.PRICE_IMPORT,
-        title=_price_import_title(task.resource_id),
+        title=_price_import_title(file_name),
         status=TaskStatus(task.status),
         stage=task.stage,
         progress_percent=task.progress,
@@ -123,6 +120,25 @@ def _sort_key(item: OperationItem) -> datetime:
 class OperationsService:
     def __init__(self, db: AsyncSession) -> None:
         self.db = db
+
+    async def _import_file_names(
+        self, customer_id: UUID, tasks: Sequence[BackgroundTask]
+    ) -> dict[str, str]:
+        """resource_id задачи (id сессии импорта) -> имя файла. Один запрос на все задачи."""
+        ids: list[UUID] = []
+        for t in tasks:
+            try:
+                ids.append(UUID(t.resource_id or ""))
+            except ValueError:
+                continue
+        if not ids:
+            return {}
+        rows = await self.db.execute(
+            select(PriceImport.id, PriceImport.file_name).where(
+                PriceImport.customer_id == customer_id, PriceImport.id.in_(ids)
+            )
+        )
+        return {str(i): name for i, name in rows.all()}
 
     async def overview(
         self,
@@ -201,8 +217,19 @@ class OperationsService:
                 .order_by(task_done_at.desc())
                 .limit(recent_limit)
             )
-            active += [task_to_operation(t) for t in active_tasks.scalars().all()]
-            recent += [task_to_operation(t) for t in recent_tasks.scalars().all()]
+            active_rows = list(active_tasks.scalars().all())
+            recent_rows = list(recent_tasks.scalars().all())
+            names = await self._import_file_names(
+                customer_id, [*active_rows, *recent_rows]
+            )
+            active += [
+                task_to_operation(t, names.get(t.resource_id or ""))
+                for t in active_rows
+            ]
+            recent += [
+                task_to_operation(t, names.get(t.resource_id or ""))
+                for t in recent_rows
+            ]
 
         active.sort(key=_sort_key, reverse=True)
         # Каждый источник уже ограничен recent_limit; общий срез — после слияния.

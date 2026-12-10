@@ -381,25 +381,31 @@ class TestCustomerIdCannotBeSpoofed:
         # сервис сам где-то откажет по SQL WHERE customer_id = ...
         mock_update.assert_not_called()
 
-    def test_manager_cannot_read_pricing_config_of_other_tenant_via_query(
-        self, mock_execute, client, manager_a_headers
+    @patch("app.api.v1.routers.prices.PriceItemRepository")
+    def test_manager_cannot_read_pricing_of_other_tenant_via_query(
+        self, mock_repo_cls, mock_execute, client, manager_a_headers
     ):
         """customer_id в QUERY-параметре не даёт доступа к чужому tenant.
 
         pricing.read у Manager ЕСТЬ по умолчанию — важно убедиться, что
         сама capability не подменяет собой проверку tenant: наличие
         права на операцию не должно означать право на ЛЮБОЙ customer_id,
-        переданный в запросе.
+        переданный в запросе. Лишний query-параметр игнорируется, выборка
+        идёт строго по tenant из JWT.
         """
         _mock_current_user(mock_execute, MANAGER_A)
+        mock_repo_cls.return_value.list_by_customer = AsyncMock(return_value=[])
 
         response = client.get(
-            "/api/v1/prices/allowed-import-urls",
+            "/api/v1/prices",
             params={"customer_id": str(TENANT_B_ID)},
             headers=manager_a_headers,
         )
 
-        assert response.status_code == status.HTTP_403_FORBIDDEN
+        assert response.status_code == status.HTTP_200_OK
+        called_args = mock_repo_cls.return_value.list_by_customer.call_args.args
+        assert called_args[0] == TENANT_A_ID
+        assert called_args[0] != TENANT_B_ID
 
     @patch("app.api.v1.routers.agent.AgentService")
     def test_admin_can_query_agents_of_another_tenant_via_query(

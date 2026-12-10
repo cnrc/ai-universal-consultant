@@ -209,10 +209,14 @@ export function usePricing(filters?: PricingFilters) {
     },
   });
 
-  const importPrices = useMutation({
-    mutationFn: pricingApi.importPrices,
+  const uploadImport = useMutation({
+    mutationFn: pricingApi.uploadPriceImport,
+  });
+
+  const confirmImport = useMutation({
+    mutationFn: pricingApi.confirmPriceImport,
     // Опрос центра задач остановлен, пока нет активных операций: после
-    // запуска импорта будим его, чтобы новая задача, её прогресс и
+    // подтверждения будим его, чтобы новая задача, её прогресс и
     // завершение появились без ручного обновления страницы.
     onSuccess: () => {
       pollNow();
@@ -223,29 +227,10 @@ export function usePricing(filters?: PricingFilters) {
     mutationFn: pricingApi.getImportStatus,
   });
 
-  const whitelist = useQuery({
-  queryKey: [...PRICING_QUERY_KEY, 'whitelist', currentTenantId],
-  queryFn: ({ signal }) => pricingApi.getWhitelist(signal),
-  enabled: !isAdmin || !!currentTenantId,
-});
-
-const addToWhitelist = useMutation({
-  mutationFn: pricingApi.addToWhitelist,
-  onSuccess: () => {
-    queryClient.invalidateQueries({ queryKey: [...PRICING_QUERY_KEY, 'whitelist'] });
-  },
-});
-
-const removeFromWhitelist = useMutation({
-  mutationFn: pricingApi.removeFromWhitelist,
-  onSuccess: () => {
-    queryClient.invalidateQueries({ queryKey: [...PRICING_QUERY_KEY, 'whitelist'] });
-  },
-});
-
-const refetchWhitelist = () => {
-  queryClient.invalidateQueries({ queryKey: [...PRICING_QUERY_KEY, 'whitelist'] });
-};
+  // Импорт меняет товары, услуги и цены — сбрасываем их кэш после завершения.
+  const invalidatePricing = () => {
+    queryClient.invalidateQueries({ queryKey: PRICING_QUERY_KEY });
+  };
 
   const allCategories = [
     ...new Set([
@@ -279,15 +264,14 @@ const refetchWhitelist = () => {
     createPrice,
     updatePrice,
     deletePrice,
-    importPrices,
+    uploadImport,
+    confirmImport,
     getImportStatus,
+    invalidatePricing,
     isCreatingProduct: createProduct.isPending,
     isCreatingService: createService.isPending,
     isCreatingPrice: createPrice.isPending,
-    isImporting: importPrices.isPending,
-    whitelist,
-    addToWhitelist,
-    removeFromWhitelist,
-    refetchWhitelist,
+    isUploadingImport: uploadImport.isPending,
+    isConfirmingImport: confirmImport.isPending,
   };
 }

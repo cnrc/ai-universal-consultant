@@ -67,6 +67,41 @@ function formatValidationDetail(detail: unknown): string | undefined {
   return messages.length > 0 ? messages.join('; ') : undefined;
 }
 
+/** Сколько построчных ошибок вклеивать в сообщение об ошибке. */
+const MAX_INLINE_ROW_ERRORS = 5;
+
+/**
+ * Структурированный detail вида `{ code, message, errors?: [{row, column, message}] }`
+ * (например, отказ импорта прайса): человекочитаемое сообщение + первые ошибки
+ * с указанием строки и колонки.
+ */
+function formatObjectDetail(detail: unknown): string | undefined {
+  if (!detail || typeof detail !== 'object' || Array.isArray(detail)) return undefined;
+
+  const { message, errors } = detail as { message?: unknown; errors?: unknown };
+  if (typeof message !== 'string') return undefined;
+  if (!Array.isArray(errors) || errors.length === 0) return message;
+
+  const rows = errors.slice(0, MAX_INLINE_ROW_ERRORS).flatMap((e: unknown) => {
+    if (!e || typeof e !== 'object') return [];
+    const { row, column, message: text } = e as {
+      row?: unknown;
+      column?: unknown;
+      message?: unknown;
+    };
+    if (typeof text !== 'string') return [];
+    const where = [
+      typeof row === 'number' ? `строка ${row}` : '',
+      typeof column === 'string' && column ? `колонка ${column}` : '',
+    ]
+      .filter(Boolean)
+      .join(', ');
+    return [where ? `${where}: ${text}` : text];
+  });
+
+  return rows.length > 0 ? `${message} ${rows.join('; ')}` : message;
+}
+
 function getErrorMessage(payload: unknown, fallback: string): string {
   if (!payload || typeof payload !== 'object') return fallback;
 
@@ -74,6 +109,8 @@ function getErrorMessage(payload: unknown, fallback: string): string {
   const validationMessage = formatValidationDetail(detail);
 
   if (validationMessage) return validationMessage;
+  const objectMessage = formatObjectDetail(detail);
+  if (objectMessage) return objectMessage;
   if (typeof detail === 'string') return detail;
   if (typeof message === 'string') return message;
   return fallback;

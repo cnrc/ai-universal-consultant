@@ -1,23 +1,25 @@
+from datetime import datetime, timezone
 from uuid import UUID
-from typing import List
 
 from celery.result import AsyncResult
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies import (
     get_effective_customer_id,
     get_db,
+    get_price_import_service,
     require_capability,
 )
 from app.core.capabilities import Capability
 from app.core.enums import (
+    PriceImportState,
     TaskStatus,
     TaskStage,
-    TaskType,
     to_task_status,
 )
 from app.models.phase2 import User
+from app.models.pricing import PriceImport
 from app.repositories.pricing import (
     PriceItemRepository,
     ProductRepository,
@@ -25,20 +27,16 @@ from app.repositories.pricing import (
 )
 from app.repositories.tasks import AsyncTaskRepository
 from app.schemas.pricing import (
-    PriceImportRequest,
-    PriceImportResponse,
+    PriceImportConfirmResponse,
+    PriceImportPreviewResponse,
+    PriceImportRowError,
     PriceImportStatus,
     PriceItemCreate,
     PriceItemResponse,
     PriceItemUpdate,
 )
-from app.schemas.customer_account import (
-    AllowedImportUrlCreate,
-)
-from app.services.customer_account import CustomerAccountService
+from app.services.price_import.service import PriceImportService
 from app.services.pricing import PriceLookupService
-from app.tasks.prices import import_pricelist
-from app.tasks.tracker import record_task_enqueued
 
 router = APIRouter(prefix="/prices", tags=["prices"])
 
@@ -126,28 +124,94 @@ async def list_prices(
     return [PriceItemResponse.model_validate(p) for p in prices]
 
 
-@router.post(
-    "/import",
-    response_model=PriceImportResponse,
-    status_code=status.HTTP_202_ACCEPTED,
-    summary="Импортировать прайс-лист",
-)
-async def import_price_list(
-    request: PriceImportRequest,
-    customer_id: UUID = Depends(get_effective_customer_id),
-    _: User = Depends(require_capability(Capability.PRICING_WRITE)),
-) -> PriceImportResponse:
-    task = import_pricelist.delay(str(customer_id), request.file_url)
-    await record_task_enqueued(
-        task.id,
-        TaskType.PRICE_IMPORT,
-        customer_id,
-        resource_id=request.file_url,
+def _preview_response(record: PriceImport) -> PriceImportPreviewResponse:
+    state = PriceImportState(record.state)
+    expired = state == PriceImportState.PREVIEWED and record.expires_at <= datetime.now(
+        timezone.utc
+    )
+    return PriceImportPreviewResponse(
+        import_id=record.id,
+        file_name=record.file_name,
+        state=state,
+        total_rows=record.total_rows,
+        new_rows=record.new_rows,
+        update_rows=record.update_rows,
+        error_rows=record.error_rows,
+        errors=[PriceImportRowError(**e) for e in record.errors or []],
+        errors_truncated=record.errors_truncated,
+        ignored_columns=record.ignored_columns or [],
+        can_confirm=(
+            record.error_rows == 0
+            and not expired
+            and state in (PriceImportState.PREVIEWED, PriceImportState.FAILED)
+        ),
+        expires_at=record.expires_at,
+        task_id=record.task_id,
     )
 
-    return PriceImportResponse(
-        task_id=task.id,
+
+@router.post(
+    "/imports",
+    response_model=PriceImportPreviewResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Загрузить .xlsx прайс-лист и получить preview",
+    description=(
+        "Принимает локальный .xlsx (multipart/form-data, поле `file`), разбирает и "
+        "валидирует его и возвращает preview: число новых, обновляемых и ошибочных "
+        "строк (ошибки — с номером строки и колонкой). Данные прайса НЕ изменяются "
+        "до подтверждения (`POST /prices/imports/{import_id}/confirm`)."
+    ),
+)
+async def upload_price_import(
+    file: UploadFile = File(..., description="Файл .xlsx по шаблону прайса"),
+    customer_id: UUID = Depends(get_effective_customer_id),
+    user: User = Depends(require_capability(Capability.PRICING_WRITE)),
+    service: PriceImportService = Depends(get_price_import_service),
+) -> PriceImportPreviewResponse:
+    record = await service.upload(customer_id=customer_id, user_id=user.id, file=file)
+    return _preview_response(record)
+
+
+@router.get(
+    "/imports/{import_id}",
+    response_model=PriceImportPreviewResponse,
+    summary="Получить preview и состояние импорта",
+)
+async def get_price_import(
+    import_id: UUID,
+    customer_id: UUID = Depends(get_effective_customer_id),
+    _: User = Depends(require_capability(Capability.PRICING_READ)),
+    service: PriceImportService = Depends(get_price_import_service),
+) -> PriceImportPreviewResponse:
+    record = await service.get(customer_id=customer_id, import_id=import_id)
+    return _preview_response(record)
+
+
+@router.post(
+    "/imports/{import_id}/confirm",
+    response_model=PriceImportConfirmResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="Подтвердить импорт",
+    description=(
+        "Ставит запись прайса в очередь `imports`. Импорт возможен только если в "
+        "файле нет ошибок: частичный импорт не выполняется. Повторный вызов "
+        "возвращает ту же задачу. Статус: `GET /prices/import/{task_id}`."
+    ),
+)
+async def confirm_price_import(
+    import_id: UUID,
+    customer_id: UUID = Depends(get_effective_customer_id),
+    _: User = Depends(require_capability(Capability.PRICING_WRITE)),
+    service: PriceImportService = Depends(get_price_import_service),
+) -> PriceImportConfirmResponse:
+    record, task_id = await service.confirm(
+        customer_id=customer_id, import_id=import_id
+    )
+    return PriceImportConfirmResponse(
+        import_id=record.id,
+        task_id=task_id,
         status=TaskStatus.PENDING,
+        state=PriceImportState(record.state),
     )
 
 
@@ -259,118 +323,6 @@ async def search_price(
             detail=f"Price not found for query: {query}",
         )
     return result
-
-
-@router.get(
-    "/allowed-import-urls",
-    summary="Получить список разрешенных URL для импорта",
-    description="Возвращает список URL, с которых разрешен импорт.",
-    status_code=status.HTTP_200_OK,
-)
-async def get_allowed_import_urls(
-    customer_id: UUID,
-    db: AsyncSession = Depends(get_db),
-    _: User = Depends(require_capability(Capability.PRICING_READ)),
-    effective_customer_id: UUID = Depends(get_effective_customer_id),
-) -> List[str]:
-    """Получить список разрешенных URL для импорта"""
-    if customer_id != effective_customer_id:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Cannot access organization you are not currently viewing",
-        )
-
-    service = CustomerAccountService(db)
-
-    account = await service.get(customer_id)
-    if account is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Customer account not found",
-        )
-
-    return await service.get_allowed_import_urls(customer_id)
-
-
-@router.get(
-    "/whitelist",
-    summary="Получить список разрешенных URL для импорта",
-    description="Возвращает список URL, с которых разрешен импорт для текущей организации.",
-    response_model=List[str],
-    status_code=status.HTTP_200_OK,
-)
-async def get_whitelist(
-    db: AsyncSession = Depends(get_db),
-    _: User = Depends(require_capability(Capability.PRICING_READ)),
-    effective_customer_id: UUID = Depends(get_effective_customer_id),
-) -> List[str]:
-    """Получить список разрешенных URL для текущей организации."""
-    service = CustomerAccountService(db)
-    return await service.get_allowed_import_urls(effective_customer_id)
-
-
-@router.post(
-    "/whitelist",
-    summary="Добавить URL в список разрешенных",
-    description="Добавляет новый URL в список разрешенных для текущей организации.",
-    status_code=status.HTTP_201_CREATED,
-)
-async def add_to_whitelist(
-    data: AllowedImportUrlCreate,
-    db: AsyncSession = Depends(get_db),
-    _: User = Depends(require_capability(Capability.PRICING_WRITE)),
-    effective_customer_id: UUID = Depends(get_effective_customer_id),
-) -> dict:
-    """Добавить URL в список разрешенных."""
-    service = CustomerAccountService(db)
-
-    try:
-        added = await service.add_allowed_import_url(effective_customer_id, data.url)
-
-        if not added:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail=f"URL '{data.url}' already exists in allowed list",
-            )
-
-        return {"url": data.url, "message": "URL added successfully"}
-
-    except ValueError as e:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=str(e),
-        )
-
-
-@router.delete(
-    "/whitelist",
-    summary="Удалить URL из списка разрешенных",
-    description="Удаляет URL из списка разрешенных для текущей организации.",
-    status_code=status.HTTP_204_NO_CONTENT,
-)
-async def remove_from_whitelist(
-    domain: str,
-    db: AsyncSession = Depends(get_db),
-    _: User = Depends(require_capability(Capability.PRICING_WRITE)),
-    effective_customer_id: UUID = Depends(get_effective_customer_id),
-) -> None:
-    """Удалить URL из списка разрешенных."""
-    service = CustomerAccountService(db)
-
-    try:
-        deleted = await service.delete_allowed_import_url(effective_customer_id, domain)
-
-        if not deleted:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"URL '{domain}' not found in allowed list",
-            )
-
-    except ValueError as e:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=str(e),
-        )
 
 
 @router.get(
