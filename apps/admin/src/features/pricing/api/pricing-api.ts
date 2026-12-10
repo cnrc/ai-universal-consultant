@@ -62,20 +62,63 @@ export interface PriceItemCreate {
 
 export type PriceItemUpdate = Partial<PriceItemCreate>;
 
-export type PriceImportRequest = {
-  file_url: string;
+export type PriceImportErrorCode =
+  | 'unsupported_format'
+  | 'file_too_large'
+  | 'invalid_file'
+  | 'empty_file'
+  | 'too_many_rows'
+  | 'missing_column'
+  | 'duplicate_column'
+  | 'missing_field'
+  | 'unknown_row_type'
+  | 'invalid_price'
+  | 'invalid_value'
+  | 'value_too_long'
+  | 'duplicate_key';
+
+/** Ошибка импорта: строка и колонка Excel (строка 1 — заголовок). */
+export type PriceImportRowError = {
+  row: number;
+  column: string | null;
+  code: PriceImportErrorCode;
+  message: string;
 };
 
-export type PriceImportResponse = {
+export type PriceImportState = 'previewed' | 'confirmed' | 'completed' | 'failed';
+
+/** Результат загрузки .xlsx: данные прайса на этом этапе ещё НЕ изменены. */
+export type PriceImportPreview = {
+  import_id: string;
+  file_name: string;
+  state: PriceImportState;
+  total_rows: number;
+  new_rows: number;
+  update_rows: number;
+  error_rows: number;
+  errors: PriceImportRowError[];
+  errors_truncated: boolean;
+  ignored_columns: string[];
+  can_confirm: boolean;
+  expires_at: string;
+  task_id: string | null;
+};
+
+export type PriceImportConfirmResponse = {
+  import_id: string;
   task_id: string;
   status: 'pending' | 'processing' | 'completed' | 'failed';
+  state: PriceImportState;
 };
 
 export type PriceImportStatus = {
   task_id: string;
-  status: string;
-  result?: Record<string, unknown>;
-  error?: string;
+  status: 'pending' | 'processing' | 'completed' | 'failed' | 'cancelled';
+  progress?: number;
+  stage?: string | null;
+  result?: Record<string, unknown> | null;
+  error?: string | null;
+  error_code?: string | null;
 };
 
 export type ProductListParams = {
@@ -196,10 +239,25 @@ export const pricingApi = {
       method: 'DELETE',
     }),
 
-  importPrices: (data: PriceImportRequest) =>
-    apiClient<PriceImportResponse>('/prices/import', {
+  /** Загрузка локального .xlsx (multipart) -> preview. Прайс не меняется. */
+  uploadPriceImport: (file: File) => {
+    const formData = new FormData();
+    formData.append('file', file);
+    return apiClient<PriceImportPreview>('/prices/imports', {
       method: 'POST',
-      body: JSON.stringify(data),
+      body: formData,
+      // Парсинг и валидация большого файла выполняются в запросе.
+      timeoutMs: 120_000,
+    });
+  },
+
+  getPriceImport: (importId: string) =>
+    apiClient<PriceImportPreview>(`/prices/imports/${importId}`),
+
+  /** Подтверждение: ставит запись в очередь `imports`. */
+  confirmPriceImport: (importId: string) =>
+    apiClient<PriceImportConfirmResponse>(`/prices/imports/${importId}/confirm`, {
+      method: 'POST',
     }),
 
   getImportStatus: (taskId: string) =>
@@ -216,21 +274,4 @@ export const pricingApi = {
   
   searchPrice: (query: string) =>
     apiClient<PriceSearchResult>(`/prices/lookup/search?query=${encodeURIComponent(query)}`),
-  
-  getWhitelist: (signal?: AbortSignal) => {
-    return apiClient<string[]>('/prices/whitelist', { signal });
-  },
-
-  addToWhitelist: (domain: string) => {
-    return apiClient<void>('/prices/whitelist', {
-      method: 'POST',
-      body: JSON.stringify({ url: domain }),
-    });
-  },
-
-  removeFromWhitelist: (domain: string) => {
-    return apiClient<void>(`/prices/whitelist?domain=${encodeURIComponent(domain)}`, {
-      method: 'DELETE',
-    });
-  },
 };
