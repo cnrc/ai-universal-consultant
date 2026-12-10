@@ -80,6 +80,7 @@ async def _integration_cleanup(
             "knowledge_chunk",
             "pipeline_outbox",
             "knowledge_document",
+            "price_import",
             "background_task",
             "user_invite",
             "user",

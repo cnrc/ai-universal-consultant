@@ -39,7 +39,7 @@ def _task(**over):
     t = MagicMock(spec=BackgroundTask)
     t.id = str(uuid4())
     t.type = "price_import"
-    t.resource_id = "https://s3.example.com/b/prices%20q3.xlsx?X-Amz-Signature=SECRET"
+    t.resource_id = str(uuid4())
     t.stage = "import_rows"
     t.progress = 40
     t.status = "processing"
@@ -89,11 +89,14 @@ class TestDocumentOperation:
 
 
 class TestTaskOperation:
-    def test_title_has_only_file_name_and_no_url_parts(self):
-        op = task_to_operation(_task())
+    def test_title_has_file_name_and_no_internal_id(self):
+        task = _task()
+        op = task_to_operation(task, "prices q3.xlsx")
         assert op.title == "Импорт прайса: prices q3.xlsx"
-        dumped = op.model_dump_json()
-        assert "SECRET" not in dumped and "s3.example.com" not in dumped
+        assert task.resource_id not in op.model_dump_json()
+
+    def test_title_without_file_name_is_plain(self):
+        assert task_to_operation(_task()).title == "Импорт прайса"
 
     def test_failed_import_error_is_sanitized(self):
         op = task_to_operation(
@@ -117,13 +120,18 @@ class TestRevision:
 
 class TestOverview:
     def _db(self, active_docs=(), recent_docs=(), active_tasks=(), recent_tasks=()):
-        """Порядок запросов: активные доки, недавние доки, активные задачи, недавние задачи."""
+        """Порядок запросов: активные доки, недавние доки, активные задачи, недавние задачи,
+        затем (если есть задачи) имена файлов импорта."""
         db = MagicMock()
         results = []
         for rows in (active_docs, recent_docs, active_tasks, recent_tasks):
             r = MagicMock()
             r.scalars.return_value.all.return_value = list(rows)
             results.append(r)
+        # 5-й запрос (только если есть задачи импорта): имена файлов.
+        names = MagicMock()
+        names.all.return_value = []
+        results.append(names)
         db.execute = AsyncMock(side_effect=results)
         return db
 
