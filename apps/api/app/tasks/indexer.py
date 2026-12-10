@@ -526,16 +526,22 @@ async def _run_chunking(
                 )
             await session.flush()
 
-            for idx, content in enumerate(chunks):
+            source = doc.source_url or doc.file_name
+            for chunk in chunks:
                 session.add(
                     KnowledgeChunk(
                         customer_id=cust_uuid,
                         document_id=doc_uuid,
-                        chunk_index=idx,
-                        content=content,
+                        chunk_index=chunk.chunk_index,
+                        content=chunk.content,
                         embedding=None,
                         embedding_version=None,
                         document_version=target_version,
+                        page=chunk.page,
+                        section=chunk.section,
+                        heading=chunk.heading,
+                        source=source,
+                        token_count=chunk.token_count,
                     )
                 )
 

@@ -538,6 +538,11 @@ class KnowledgeChunk(BaseModel):
         default=1,
         server_default=text("1"),
     )
+    page: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    section: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    heading: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    source: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
+    token_count: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
 
     __table_args__ = (
         ForeignKeyConstraint(

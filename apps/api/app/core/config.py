@@ -369,13 +369,15 @@ class Settings(BaseSettings):
     )
 
     KNOWLEDGE_CHUNK_SIZE: int = Field(
-        default=1000,
-        description="Максимальное количество символов в одном чанке",
+        default=400,
+        gt=0,
+        description="Максимальный размер чанка в токенах",
     )
 
     KNOWLEDGE_CHUNK_OVERLAP: int = Field(
-        default=200,
-        description="Перекрытие между соседними чанками в символах",
+        default=40,
+        ge=0,
+        description="Перекрытие между соседними чанками в токенах",
     )
 
     PRICING_IMPORT_MAX_FILE_SIZE: int = Field(
@@ -482,7 +484,7 @@ class Settings(BaseSettings):
     )
 
     CHUNKING_VERSION: str = Field(
-        default="v1",
+        default="v2",
         description="Версия алгоритма чанкинга",
     )
 
