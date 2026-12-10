@@ -56,6 +56,11 @@ _FRIENDLY: dict[str, str] = {
     "unknown_row_type": "В файле есть строки неизвестного типа.",
     "missing_field": "В файле не хватает обязательных полей.",
     "invalid_price": "В файле есть некорректные значения цены.",
+    "validation_failed": (
+        "Файл не прошёл проверку при импорте. Загрузите исправленный файл заново."
+    ),
+    "import_not_found": "Сессия импорта не найдена.",
+    "import_file_missing": "Загруженный файл импорта не найден. Загрузите его заново.",
     "notification_send_failed": "Не удалось отправить уведомление.",
     "task_stuck": "Обработка зависла и была остановлена по таймауту.",
     "tenant_slot_unavailable": (
@@ -75,6 +80,7 @@ _DETAIL_ALLOWED = frozenset(
         "invalid_price",
         "unsupported_format",
         "file_too_large",
+        "validation_failed",
     }
 )
 
