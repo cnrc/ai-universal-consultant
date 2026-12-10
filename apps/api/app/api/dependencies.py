@@ -22,6 +22,7 @@ from app.db.session import SessionLocal
 from app.models.phase2 import User, ApiKey, ApiKeyDomain
 from app.integrations.storage.factory import get_storage_client
 from app.services.knowledge import KnowledgeService
+from app.services.price_import.service import PriceImportService
 from app.core.security import verify_widget_api_key
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login")
@@ -123,6 +124,13 @@ def get_knowledge_service(
         max_file_size=settings.KNOWLEDGE_MAX_FILE_SIZE,
         allowed_extensions=settings.KNOWLEDGE_ALLOWED_EXTENSIONS,
     )
+
+
+def get_price_import_service(
+    db: AsyncSession = Depends(get_db), storage_client=Depends(get_storage_client)
+) -> PriceImportService:
+    """Фабрика сервиса импорта прайса из .xlsx."""
+    return PriceImportService(db=db, storage_client=storage_client)
 
 
 class WidgetAuthContext(BaseModel):
