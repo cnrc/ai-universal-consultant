@@ -1,13 +1,14 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { managersApi, type UpdateManagerDto } from '../api/managers-api';
 import { useTenant } from '@/providers/TenantProvider';
+import { queryKeys } from '@/shared/lib/query-keys';
 
-export const MANAGERS_QUERY_KEY = ['managers'];
+export const MANAGERS_QUERY_KEY = queryKeys.managers.root;
 
 export function useManagers(enabled = true) {
   const queryClient = useQueryClient();
   const { currentTenantId } = useTenant();
-  const queryKey = [...MANAGERS_QUERY_KEY, currentTenantId];
+  const queryKey = queryKeys.managers.list(currentTenantId);
 
   const managersQuery = useQuery({
     queryKey,
@@ -15,7 +16,7 @@ export function useManagers(enabled = true) {
     enabled: enabled && !!currentTenantId,
   });
 
-  const invalidate = () => queryClient.invalidateQueries({ queryKey: MANAGERS_QUERY_KEY });
+  const invalidate = () => queryClient.invalidateQueries({ queryKey: queryKeys.managers.root });
 
   const inviteManager = useMutation({
     mutationFn: managersApi.invite,

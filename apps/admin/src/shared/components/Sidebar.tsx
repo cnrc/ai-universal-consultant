@@ -8,8 +8,7 @@ import { useAuth } from '@/features/auth/hooks/use-auth';
 import { useTenant } from '@/providers/TenantProvider';
 import { Icon, type IconName } from '@/shared/components/ui/Icons';
 import { X } from 'lucide-react';
-import { useQuery } from '@tanstack/react-query';
-import { organizationsApi } from '@/features/organizations/api/organizations-api';
+import { useMyOrganization } from '@/features/organizations/hooks/use-organizations';
 import { useToast } from '@/shared/hooks/use-toast';
 import { CAPABILITIES, type Capability } from '@/shared/lib/capabilities';
 
@@ -58,11 +57,7 @@ export function Sidebar() {
   const { currentTenantId, clearTenant } = useTenant();
   const { success } = useToast();
 
-  const { data: myOrganization } = useQuery({
-    queryKey: ['my-organization'],
-    queryFn: ({ signal }) => organizationsApi.getMyOrganization(signal),
-    enabled: !isAdmin && !!user,
-  });
+  const { data: myOrganization } = useMyOrganization();
 
   const hasOrganization = (): boolean => {
     if (!isAdmin) return !!myOrganization;

@@ -1,7 +1,9 @@
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { settingsApi } from '../api/settings-api';
 import { useAuth } from '@/features/auth/hooks/use-auth';
 import { useTenant } from '@/providers/TenantProvider';
+import { useOrganizationDetail } from '@/features/organizations/hooks/use-organizations';
+import { queryKeys } from '@/shared/lib/query-keys';
 
 export interface UserProfile {
   id: string;
@@ -29,46 +31,39 @@ export interface TechnicalInfo {
   backendVersion: string;
 }
 
-export const SETTINGS_QUERY_KEY = ['settings'];
+export const SETTINGS_QUERY_KEY = queryKeys.organization.root;
 
 export function useSettings() {
   const queryClient = useQueryClient();
   const { user: authUser } = useAuth();
   const { currentTenantId } = useTenant();
 
-  const organizationQuery = useQuery({
-    queryKey: [...SETTINGS_QUERY_KEY, 'organization', currentTenantId],
-    queryFn: ({ signal }) => {
-      if (currentTenantId) {
-        return settingsApi.getOrganization(currentTenantId, signal);
-      }
-      return null;
-    },
-    enabled: !!currentTenantId,
-  });
+  // Тот же ключ и запрос /customers/{id}, что у Header и Dashboard.
+  const organizationQuery = useOrganizationDetail(
+    currentTenantId,
+    !!currentTenantId,
+  );
+
+  const invalidateOrganization = () => {
+    queryClient.invalidateQueries({ queryKey: queryKeys.organization.root });
+  };
 
   const updateOrganization = useMutation({
     mutationFn: ({ id, data }: { id: string; data: Parameters<typeof settingsApi.updateOrganization>[1] }) =>
       settingsApi.updateOrganization(id, data),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: [...SETTINGS_QUERY_KEY, 'organization'] });
-      queryClient.invalidateQueries({ queryKey: ['current-organization'] });
-    },
+    onSuccess: invalidateOrganization,
   });
 
   const archiveOrganization = useMutation({
     mutationFn: settingsApi.archiveOrganization,
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: [...SETTINGS_QUERY_KEY, 'organization'] });
-      queryClient.invalidateQueries({ queryKey: ['current-organization'] });
-    },
+    onSuccess: invalidateOrganization,
   });
 
   const deleteOrganization = useMutation({
     mutationFn: settingsApi.deleteOrganization,
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['organizations'] });
-      queryClient.invalidateQueries({ queryKey: [...SETTINGS_QUERY_KEY, 'organization'] });
+      queryClient.invalidateQueries({ queryKey: queryKeys.organizations.root });
+      invalidateOrganization();
     },
   });
 
