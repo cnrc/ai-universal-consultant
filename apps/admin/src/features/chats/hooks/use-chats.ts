@@ -1,8 +1,11 @@
-import { useQuery, useMutation} from '@tanstack/react-query';
-import { chatsApi, Dialog } from '../api/chats-api';
-import { agentsApi } from '@/features/agents/api/agents-api';
+import { useMemo } from 'react';
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import { chatsApi, Dialog, DialogMessage } from '../api/chats-api';
+import { useAgentsList } from '@/features/agents/hooks/use-agents';
 import { useTenant } from '@/providers/TenantProvider';
 import { useAuth } from '@/features/auth/hooks/use-auth';
+import { CAPABILITIES } from '@/shared/lib/capabilities';
+import { queryKeys } from '@/shared/lib/query-keys';
 
 export interface ChatMessage {
   id: string;
@@ -29,25 +32,48 @@ export interface Chat {
   updated_at: string;
 }
 
-export const CHATS_QUERY_KEY = ['chats'];
+export const CHATS_QUERY_KEY = queryKeys.dialogs.root;
+export const CHATS_PAGE_SIZE = 50;
+
+const STATUS_ORDER: Record<string, number> = {
+  active: 0,
+  escalated: 1,
+  closed: 2,
+};
 
 export function useChats() {
   const { currentTenantId } = useTenant();
-  const { isAdmin } = useAuth();
+  const { isAdmin, hasCapability } = useAuth();
+  const canReadAgents = isAdmin || hasCapability(CAPABILITIES.AGENTS_READ);
 
-  const dialogsQuery = useQuery({
-    queryKey: [...CHATS_QUERY_KEY, currentTenantId],
-    queryFn: async ({ signal }) => {
-      const response = await chatsApi.getDialogs({ limit: 100 }, signal);
+  // Список агентов — отдельный общий запрос из кэша. Он не блокирует
+  // показ диалогов: пока имена не пришли, показывается fallback.
+  const { agents } = useAgentsList(canReadAgents);
 
-      const agents = await agentsApi.getAll(undefined, signal);
-      const agentMap = new Map(
-        agents.map((a) => [a.id, a.name])
-      );
-      
-      const orgName = 'Организация';
-      
-      return response.items.map((dialog: Dialog) => ({
+  const dialogsQuery = useInfiniteQuery({
+    queryKey: queryKeys.dialogs.list(currentTenantId, CHATS_PAGE_SIZE),
+    queryFn: ({ pageParam, signal }) =>
+      chatsApi.getDialogs(
+        { skip: pageParam, limit: CHATS_PAGE_SIZE },
+        signal,
+      ),
+    initialPageParam: 0,
+    getNextPageParam: (lastPage, allPages) => {
+      const loaded = allPages.reduce((sum, page) => sum + page.items.length, 0);
+      return loaded < lastPage.total ? loaded : undefined;
+    },
+    enabled: !isAdmin || !!currentTenantId,
+    staleTime: 15_000,
+    refetchOnWindowFocus: true,
+  });
+
+  const chats = useMemo<Chat[]>(() => {
+    const agentMap = new Map(agents.map((a) => [a.id, a.name]));
+    const orgName = 'Организация';
+    const items = dialogsQuery.data?.pages.flatMap((page) => page.items) ?? [];
+
+    return items
+      .map((dialog: Dialog) => ({
         id: dialog.id,
         lead_id: dialog.lead_id,
         lead_name: dialog.lead?.name || 'Клиент',
@@ -63,33 +89,34 @@ export function useChats() {
         unread: 0,
         created_at: dialog.created_at,
         updated_at: dialog.updated_at,
-      }));
-    },
-    enabled: !isAdmin || !!currentTenantId,
-  });
-
-  const getMessages = useMutation({
-    mutationFn: (dialogId: string) => chatsApi.getMessages(dialogId),
-  });
-
-  const getDialog = useMutation({
-    mutationFn: (id: string) => chatsApi.getDialog(id),
-  });
-
-  const STATUS_ORDER = { active: 0, escalated: 1, closed: 2 };
-  
-  const sortedChats = [...(dialogsQuery.data || [])].sort(
-    (a, b) => (STATUS_ORDER[a.status] ?? 99) - (STATUS_ORDER[b.status] ?? 99)
-  );
+      }))
+      .sort(
+        (a, b) =>
+          (STATUS_ORDER[a.status] ?? 99) - (STATUS_ORDER[b.status] ?? 99),
+      );
+  }, [dialogsQuery.data, agents]);
 
   return {
-    chats: sortedChats,
+    chats,
     isLoading: dialogsQuery.isLoading,
     isError: dialogsQuery.isError,
     refetch: dialogsQuery.refetch,
-    getMessages,
-    getDialog,
-    getMessagesAsync: getMessages.mutateAsync,
-    getDialogAsync: getDialog.mutateAsync,
+    hasNextPage: dialogsQuery.hasNextPage,
+    fetchNextPage: dialogsQuery.fetchNextPage,
+    isFetchingNextPage: dialogsQuery.isFetchingNextPage,
   };
+}
+
+/**
+ * Сообщения выбранного диалога. Обычный query (а не mutation):
+ * кэшируется по dialogId, отменяется через AbortSignal и не перезапрашивается
+ * при повторном выборе чата в пределах staleTime.
+ */
+export function useChatMessages(dialogId: string | null) {
+  return useQuery<DialogMessage[]>({
+    queryKey: queryKeys.dialogs.messages(dialogId),
+    queryFn: ({ signal }) => chatsApi.getMessages(dialogId!, signal),
+    enabled: !!dialogId,
+    staleTime: 30_000,
+  });
 }
