@@ -63,9 +63,7 @@ async def get_dashboard_summary(
 
     if role_has_capability(role, Capability.PRICING_READ):
         result = await db.execute(
-            select(func.count(PriceItem.id)).where(
-                PriceItem.customer_id == customer_id
-            )
+            select(func.count(PriceItem.id)).where(PriceItem.customer_id == customer_id)
         )
         pricing_items = int(result.scalar_one())
 
@@ -79,9 +77,7 @@ async def get_dashboard_summary(
         result = await db.execute(
             select(
                 func.count(Dialog.id),
-                func.count(Dialog.id).filter(
-                    Dialog.status.in_(("active", "open"))
-                ),
+                func.count(Dialog.id).filter(Dialog.status.in_(("active", "open"))),
                 func.count(Dialog.id).filter(Dialog.status == "escalated"),
             ).where(Dialog.customer_id == customer_id)
         )
