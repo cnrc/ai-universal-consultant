@@ -10,7 +10,12 @@ interface SearchResult {
 }
 
 export function LookupTab() {
-  const { searchPrice } = usePricing();
+  const { searchPrice } = usePricing(undefined, {
+    products: false,
+    services: false,
+    prices: false,
+    whitelist: false,
+  });
   const [query, setQuery] = useState('');
   const [result, setResult] = useState<SearchResult | null>(null);
   const [isLoading, setIsLoading] = useState(false);
