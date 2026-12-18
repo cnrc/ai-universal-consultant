@@ -1,7 +1,7 @@
 'use client';
 
 import { Profiler, type ProfilerOnRenderCallback, type ReactNode } from 'react';
-import { recordRender } from '@/shared/lib/performance-metrics';
+import { isPerfMetricsEnabled, recordRender } from '@/shared/lib/performance-metrics';
 
 interface PagePerfProfilerProps {
   /** Идентификатор страницы — должен совпадать с именем в usePagePerformance. */
@@ -11,16 +11,15 @@ interface PagePerfProfilerProps {
 
 /**
  * Оборачивает содержимое страницы во встроенный React <Profiler>, чтобы
- * автоматически собирать статистику re-render (ТЗ: "проверить React
- * render/re-render на тяжёлых страницах") без ручной сессии в React
- * DevTools. Данные пишутся в тот же performance-metrics.ts и видны через
- * window.__perfMetrics.getRenderSummary() / printMetricsReport().
- *
- * Не заменяет визуальный flamegraph DevTools Profiler (не покажет, какой
- * именно дочерний компонент виноват), но даёт то же самое, что и для
- * API/страниц — количественный сигнал без ручной сессии профилирования.
+ * автоматически собирать статистику re-render. В production без явно
+ * включённых метрик Profiler не монтируется, чтобы не тратить время на
+ * колбэки на каждом рендере.
  */
 export function PagePerfProfiler({ id, children }: PagePerfProfilerProps) {
+  if (!isPerfMetricsEnabled()) {
+    return <>{children}</>;
+  }
+
   const handleRender: ProfilerOnRenderCallback = (profileId, phase, actualDuration, baseDuration) => {
     recordRender({
       page: profileId,
