@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Search, X } from 'lucide-react';
 import { useKnowledge, Document } from './hooks/use-knowledge';
 import { DocumentTable } from './components/DocumentTable';
@@ -24,6 +24,9 @@ export function KnowledgePage() {
     isLoading, 
     isError,
     refetch,
+    hasNextPage,
+    fetchNextPage,
+    isFetchingNextPage,
     uploadDocument, 
     deleteDocument,
     downloadDocument,
@@ -42,10 +45,12 @@ export function KnowledgePage() {
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState<Document[] | null>(null);
 
-  const filteredDocs = documents.filter(
-    (doc) =>
-      doc.file_name.toLowerCase().includes(searchQuery.toLowerCase())
-  );
+  const filteredDocs = useMemo(() => {
+    const query = searchQuery.toLowerCase();
+    return documents.filter((doc) =>
+      doc.file_name.toLowerCase().includes(query),
+    );
+  }, [documents, searchQuery]);
 
   const handleSearch = async () => {
     if (!searchQuery.trim()) {
@@ -224,18 +229,32 @@ export function KnowledgePage() {
           errorLabel="Не удалось загрузить список документов"
         />
       ) : (
-        <DocumentTable
-          documents={displayedDocs}
-          searchQuery={searchQuery}
-          isSearching={isSearching}
-          documentOps={documentOps}
-          canWrite={canWrite}
-          isActionPending={actions.isPending}
-          onAction={handlePipelineAction}
-          onDelete={handleDelete}
-          onViewContent={setContentDoc}
-          onDownload={handleDownload}
-        />
+        <>
+          <DocumentTable
+            documents={displayedDocs}
+            searchQuery={searchQuery}
+            isSearching={isSearching}
+            documentOps={documentOps}
+            canWrite={canWrite}
+            isActionPending={actions.isPending}
+            onAction={handlePipelineAction}
+            onDelete={handleDelete}
+            onViewContent={setContentDoc}
+            onDownload={handleDownload}
+          />
+          {searchResults === null && hasNextPage && (
+            <div className="flex justify-center">
+              <button
+                type="button"
+                onClick={() => void fetchNextPage()}
+                disabled={isFetchingNextPage}
+                className="px-4 py-2 text-sm rounded-lg border hover:bg-muted transition-colors disabled:opacity-50"
+              >
+                {isFetchingNextPage ? 'Загружаем…' : 'Показать ещё'}
+              </button>
+            </div>
+          )}
+        </>
       )}
       <DocumentContentModal
         documentId={contentDoc?.id ?? null}
