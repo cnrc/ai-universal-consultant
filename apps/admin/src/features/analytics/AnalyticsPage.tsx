@@ -46,13 +46,16 @@ export function AnalyticsPage() {
   const visibleTabs = TABS.filter((tab) => !tab.capability || isAdmin || hasCapability(tab.capability));
 
   const [activeTab, setActiveTab] = useState<TabType>('overview');
-  const { overview, dailyData, agentsStats, isLoading, isError, refetch } = useAnalytics();
-
-  usePagePerformance('analytics', isLoading);
 
   // Защита на случай, если activeTab указывает на скрытую вкладку
   // (например, capabilities обновились между рендерами).
   const effectiveTab = visibleTabs.some((tab) => tab.id === activeTab) ? activeTab : 'overview';
+
+  const { overview, dailyData, agentsStats, isLoading, isError, refetch } = useAnalytics({
+    agentsEnabled: effectiveTab === 'agents',
+  });
+
+  usePagePerformance('analytics', isLoading);
 
   const renderTab = () => {
     switch (effectiveTab) {

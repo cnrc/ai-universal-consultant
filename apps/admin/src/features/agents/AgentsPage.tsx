@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Plus, Search, Bot } from 'lucide-react';
 import { useAgents, Agent } from './hooks/use-agents';
 import { AgentCard } from './components/AgentCard';
@@ -24,11 +24,14 @@ export function AgentsPage() {
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [editingAgent, setEditingAgent] = useState<Agent | null>(null);
 
-  const filtered = agents.filter(
-    (agent) =>
-      agent.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      agent.organization_name.toLowerCase().includes(searchQuery.toLowerCase())
-  );
+  const filtered = useMemo(() => {
+    const query = searchQuery.toLowerCase();
+    return agents.filter(
+      (agent) =>
+        agent.name.toLowerCase().includes(query) ||
+        agent.organization_name.toLowerCase().includes(query)
+    );
+  }, [agents, searchQuery]);
 
   const handleToggle = async (id: string) => {
     const agent = agents.find((a) => a.id === id);
@@ -125,11 +128,13 @@ export function AgentsPage() {
         </div>
       )}
 
-      <AgentFormModal
-        open={isCreateOpen}
-        onOpenChange={setIsCreateOpen}
-        mode="create"
-      />
+      {isCreateOpen && (
+        <AgentFormModal
+          open
+          onOpenChange={setIsCreateOpen}
+          mode="create"
+        />
+      )}
 
       {editingAgent && (
         <AgentFormModal

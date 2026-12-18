@@ -25,6 +25,9 @@ export function SettingsPage() {
         </p>
       </div>
 
+      {/* Профиль и технические данные не зависят от загрузки организации. */}
+      <ProfileSection />
+
       {isLoading || isError ? (
         <DataState
           isLoading={isLoading}
@@ -34,14 +37,12 @@ export function SettingsPage() {
           errorLabel="Не удалось загрузить настройки организации"
         />
       ) : (
-        <>
-          <ProfileSection />
-          <OrganizationSection />
-          <ManagersSection />
-          <TechnicalSection />
-          <DangerZone />
-        </>
+        <OrganizationSection />
       )}
+
+      <ManagersSection />
+      <TechnicalSection />
+      {!isLoading && !isError && <DangerZone />}
     </div>
     </PagePerfProfiler>
   );

@@ -1,5 +1,6 @@
 'use client';
 
+import { memo } from 'react';
 import { Card, CardContent } from '@/shared/components/ui';
 import { Icon, type IconName } from '@/shared/components/ui/Icons';
 
@@ -18,7 +19,7 @@ const ICON_MAP: Record<string, IconName> = {
   'API-ключей': 'Key',
 };
 
-export function StatsGrid({ items }: StatsGridProps) {
+function StatsGridComponent({ items }: StatsGridProps) {
   return (
     <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
       {items.map((item) => {
@@ -41,3 +42,5 @@ export function StatsGrid({ items }: StatsGridProps) {
     </div>
   );
 }
+
+export const StatsGrid = memo(StatsGridComponent);

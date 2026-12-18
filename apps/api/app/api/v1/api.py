@@ -6,6 +6,7 @@
 from fastapi import APIRouter
 
 from app.api.v1.routers import health
+from app.api.v1.routers import dashboard
 from app.api.v1.routers.auth import login
 from app.api.v1.routers.auth import me
 from app.api.v1.routers.auth import invite
@@ -30,6 +31,7 @@ from app.api.v1.routers import tasks
 api_router = APIRouter()
 
 api_router.include_router(health.router)
+api_router.include_router(dashboard.router)
 
 api_router.include_router(login.router, prefix="/auth")
 api_router.include_router(me.router, prefix="/auth")

@@ -90,8 +90,19 @@ export const knowledgeApi = {
     });
   },
 
-  getDocuments: (signal?: AbortSignal) =>
-    apiClient<KnowledgeDocument[]>("/knowledge/documents", { signal }),
+  getDocuments: (
+    params?: { skip?: number; limit?: number },
+    signal?: AbortSignal,
+  ) => {
+    const searchParams = new URLSearchParams();
+    if (params?.skip !== undefined) searchParams.append("skip", String(params.skip));
+    if (params?.limit !== undefined) searchParams.append("limit", String(params.limit));
+    const query = searchParams.toString();
+    return apiClient<KnowledgeDocument[]>(
+      `/knowledge/documents${query ? `?${query}` : ""}`,
+      { signal },
+    );
+  },
   getDocument: (id: string, signal?: AbortSignal) =>
     apiClient<KnowledgeDocument>(`/knowledge/documents/${id}`, { signal }),
   deleteDocument: (id: string) =>

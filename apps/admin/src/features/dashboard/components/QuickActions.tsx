@@ -1,6 +1,7 @@
 // src/features/dashboard/components/QuickActions.tsx
 'use client';
 
+import { memo } from 'react';
 import Link from 'next/link';
 import { Card, CardContent, CardHeader, CardTitle } from '@/shared/components/ui';
 import { Icon, type IconName } from '@/shared/components/ui/Icons';
@@ -16,7 +17,7 @@ interface QuickActionsProps {
   items: QuickAction[];
 }
 
-export function QuickActions({ items }: QuickActionsProps) {
+function QuickActionsComponent({ items }: QuickActionsProps) {
   return (
     <Card>
       <CardHeader>
@@ -44,3 +45,5 @@ export function QuickActions({ items }: QuickActionsProps) {
     </Card>
   );
 }
+
+export const QuickActions = memo(QuickActionsComponent);

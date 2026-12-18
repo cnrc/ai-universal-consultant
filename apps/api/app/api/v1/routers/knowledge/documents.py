@@ -147,11 +147,22 @@ async def upload_document(
     status_code=status.HTTP_200_OK,
 )
 async def list_documents(
+    skip: int = Query(0, ge=0, description="Сколько записей пропустить"),
+    limit: Optional[int] = Query(
+        None,
+        ge=1,
+        le=500,
+        description="Сколько записей вернуть (без limit — весь список)",
+    ),
     customer_id: UUID = Depends(get_effective_customer_id),
     _=Depends(require_capability(Capability.KNOWLEDGE_READ)),
     service: KnowledgeService = Depends(get_knowledge_service),
 ):
-    return await service.get_documents(customer_id=customer_id)
+    return await service.get_documents(
+        customer_id=customer_id,
+        skip=skip,
+        limit=limit,
+    )
 
 
 @router.get(

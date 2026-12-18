@@ -36,6 +36,10 @@ class CustomerAccountResponse(BaseModel):
     allowed_import_urls: Optional[List[str]] = Field(
         default_factory=list, description="Список разрешенных URL для импорта"
     )
+    agents_count: Optional[int] = Field(
+        default=None,
+        description="Число агентов организации (заполняется в списке организаций)",
+    )
 
     model_config = ConfigDict(from_attributes=True)
 

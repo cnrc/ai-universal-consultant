@@ -1,11 +1,16 @@
 'use client';
 
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
+import dynamic from 'next/dynamic';
 import { Plus, Search } from 'lucide-react';
 import { usePrompts, Prompt } from './hooks/use-prompts';
 import { PromptCard } from './components/PromptCard';
-import { PromptFormModal } from './components/PromptFormModal';
 import { useToast } from '@/shared/hooks/use-toast';
+
+const PromptFormModal = dynamic(
+  () => import('./components/PromptFormModal').then((mod) => mod.PromptFormModal),
+  { ssr: false }
+);
 
 export function PromptsPage() {
   const { success, error } = useToast();
@@ -14,11 +19,14 @@ export function PromptsPage() {
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [editingPrompt, setEditingPrompt] = useState<Prompt | null>(null);
 
-  const filtered = prompts.filter(
-    (prompt) =>
-      prompt.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      prompt.template_text.toLowerCase().includes(searchQuery.toLowerCase())
-  );
+  const filtered = useMemo(() => {
+    const query = searchQuery.toLowerCase();
+    return prompts.filter(
+      (prompt) =>
+        prompt.name.toLowerCase().includes(query) ||
+        prompt.template_text.toLowerCase().includes(query)
+    );
+  }, [prompts, searchQuery]);
 
   const handleEdit = (prompt: Prompt) => {
     setEditingPrompt(prompt);
@@ -90,11 +98,13 @@ export function PromptsPage() {
         </div>
       )}
 
-      <PromptFormModal
-        open={isCreateOpen}
-        onOpenChange={setIsCreateOpen}
-        mode="create"
-      />
+      {isCreateOpen && (
+        <PromptFormModal
+          open
+          onOpenChange={setIsCreateOpen}
+          mode="create"
+        />
+      )}
 
       {editingPrompt && (
         <PromptFormModal

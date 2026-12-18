@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { Upload, Plus, X } from 'lucide-react';
 import { Card, CardContent, Button } from '@/shared/components/ui';
 import { useToast } from '@/shared/hooks/use-toast';
@@ -15,7 +15,12 @@ export function ImportTab() {
     addToWhitelist,
     removeFromWhitelist,
     refetchWhitelist,
-  } = usePricing();
+  } = usePricing(undefined, {
+    products: false,
+    services: false,
+    prices: false,
+    whitelist: true,
+  });
   
   const { error: toastError, success: toastSuccess } = useToast();
   
@@ -26,9 +31,15 @@ export function ImportTab() {
   const [statusMessage, setStatusMessage] = useState('');
   const [isAddingDomain, setIsAddingDomain] = useState(false);
   const [isRemovingDomain, setIsRemovingDomain] = useState(false);
+  const pollIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const pollTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     refetchWhitelist();
+    return () => {
+      if (pollIntervalRef.current) clearInterval(pollIntervalRef.current);
+      if (pollTimeoutRef.current) clearTimeout(pollTimeoutRef.current);
+    };
   }, []);
 
   const addDomain = async () => {
@@ -109,8 +120,22 @@ export function ImportTab() {
     }
   };
 
+  const stopPolling = () => {
+    if (pollIntervalRef.current) {
+      clearInterval(pollIntervalRef.current);
+      pollIntervalRef.current = null;
+    }
+    if (pollTimeoutRef.current) {
+      clearTimeout(pollTimeoutRef.current);
+      pollTimeoutRef.current = null;
+    }
+  };
+
   const pollStatus = async (taskId: string) => {
+    stopPolling();
     const interval = setInterval(async () => {
+      // Скрытая вкладка не создаёт лишних запросов.
+      if (typeof document !== 'undefined' && document.hidden) return;
       try {
         const result = await getImportStatus.mutateAsync(taskId);
         
@@ -119,11 +144,11 @@ export function ImportTab() {
         
         if (currentStatus === 'completed') {
           setStatusMessage('Импорт успешно завершен!');
-          clearInterval(interval);
+          stopPolling();
           toastSuccess?.('Импорт завершен');
         } else if (currentStatus === 'failed') {
           setStatusMessage(`Ошибка: ${result.error || 'Неизвестная ошибка'}`);
-          clearInterval(interval);
+          stopPolling();
           toastError?.('Импорт завершился с ошибкой');
         } else if (currentStatus === 'processing') {
           setStatusMessage('Обработка файла...');
@@ -132,11 +157,11 @@ export function ImportTab() {
         }
       } catch (error) {
         console.error('Status check error:', error);
-        clearInterval(interval);
+        stopPolling();
       }
     }, 3000);
-
-    setTimeout(() => clearInterval(interval), 300000);
+    pollIntervalRef.current = interval;
+    pollTimeoutRef.current = setTimeout(stopPolling, 300000);
   };
 
   const getStatusBadge = () => {

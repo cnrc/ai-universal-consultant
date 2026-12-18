@@ -7,8 +7,10 @@ import { useTenant } from '@/providers/TenantProvider';
 import { Button } from '@/shared/components/ui';
 import { Icon } from '@/shared/components/ui/Icons';
 import { Menu, ArrowLeft } from 'lucide-react';
-import { useQuery } from '@tanstack/react-query';
-import { organizationsApi } from '@/features/organizations/api/organizations-api';
+import {
+  useMyOrganization,
+  useOrganizationDetail,
+} from '@/features/organizations/hooks/use-organizations';
 import { useToast } from '@/shared/hooks/use-toast';
 import { TaskCenter } from '@/features/tasks/components/TaskCenter';
 
@@ -20,22 +22,11 @@ export function Header() {
   const { currentTenantId, clearTenant } = useTenant();
   const { success } = useToast();
 
-  const { data: myOrganization } = useQuery({
-    queryKey: ['my-organization'],
-    queryFn: ({ signal }) => organizationsApi.getMyOrganization(signal),
-    enabled: !isAdmin && !!user,
-  });
-
-  const { data: adminOrganization } = useQuery({
-    queryKey: ['admin-organization', currentTenantId],
-    queryFn: ({ signal }) => {
-      if (currentTenantId) {
-        return organizationsApi.getById(currentTenantId, signal);
-      }
-      return null;
-    },
-    enabled: isAdmin && !!currentTenantId,
-  });
+  const { data: myOrganization } = useMyOrganization();
+  const { data: adminOrganization } = useOrganizationDetail(
+    currentTenantId,
+    isAdmin,
+  );
 
   const getCurrentOrgName = (): string | null => {
     if (!isAdmin && myOrganization) {

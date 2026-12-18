@@ -73,6 +73,10 @@ const isDev = process.env.NODE_ENV !== 'production';
  */
 const metricsEnabled = isDev || process.env.NEXT_PUBLIC_ENABLE_PERF_METRICS === 'true';
 
+export function isPerfMetricsEnabled(): boolean {
+  return metricsEnabled;
+}
+
 const apiTimings: ApiTimingEntry[] = [];
 const pageLoads: PageLoadEntry[] = [];
 const renders: RenderEntry[] = [];

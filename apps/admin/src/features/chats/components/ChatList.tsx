@@ -5,9 +5,19 @@ interface ChatListProps {
   chats: Chat[];
   selectedId: string | null;
   onSelect: (chat: Chat) => void;
+  hasNextPage?: boolean;
+  isLoadingMore?: boolean;
+  onLoadMore?: () => void;
 }
 
-export function ChatList({ chats, selectedId, onSelect }: ChatListProps) {
+export function ChatList({
+  chats,
+  selectedId,
+  onSelect,
+  hasNextPage = false,
+  isLoadingMore = false,
+  onLoadMore,
+}: ChatListProps) {
   const formatTime = (date: string) => {
     return new Date(date).toLocaleTimeString('ru-RU', {
       hour: '2-digit',
@@ -73,6 +83,18 @@ export function ChatList({ chats, selectedId, onSelect }: ChatListProps) {
           </div>
         </button>
       ))}
+      {hasNextPage && onLoadMore && (
+        <div className="p-2">
+          <button
+            type="button"
+            onClick={onLoadMore}
+            disabled={isLoadingMore}
+            className="w-full px-3 py-2 text-sm rounded-md border hover:bg-muted transition-colors disabled:opacity-50"
+          >
+            {isLoadingMore ? 'Загружаем…' : 'Показать ещё'}
+          </button>
+        </div>
+      )}
     </div>
   );
 }

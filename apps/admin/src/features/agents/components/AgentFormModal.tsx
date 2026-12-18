@@ -4,7 +4,7 @@ import { useEffect } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { X } from 'lucide-react';
-import { useAgents, Agent } from '../hooks/use-agents';
+import { useAgentsList, Agent } from '../hooks/use-agents';
 import { useLLM } from '@/features/llm/hooks/use-llm';
 import { usePrompts } from '@/features/prompts/hooks/use-prompts';
 import { useToast } from '@/shared/hooks/use-toast';
@@ -25,7 +25,7 @@ export function AgentFormModal({
   mode,
   initialData,
 }: AgentFormModalProps) {
-  const { createAgent, updateAgent, isCreating, isUpdating } = useAgents();
+  const { createAgent, updateAgent, isCreating, isUpdating } = useAgentsList();
   const { providers: llmProviders, isLoading: llmLoading } = useLLM();
   const { prompts, isLoading: promptsLoading } = usePrompts();
   const { success, error } = useToast();
