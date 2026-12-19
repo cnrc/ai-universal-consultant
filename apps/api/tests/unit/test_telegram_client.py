@@ -208,3 +208,213 @@ class TestTokenNeverLeaks:
         setup_logging()
         assert logging.getLogger("httpx").getEffectiveLevel() >= logging.WARNING
         assert logging.getLogger("httpcore").getEffectiveLevel() >= logging.WARNING
+
+
+class TestErrorMappingOrderAndClassification:
+    @pytest.mark.parametrize(
+        "status,description,code",
+        [
+            (
+                500,
+                "Bad Request: bad webhook: HTTPS url must be provided",
+                "telegram_unavailable",
+            ),
+            (502, "HTTPS url must be provided", "telegram_unavailable"),
+            (503, "port 1234 is not supported", "telegram_unavailable"),
+            (429, "HTTPS url must be provided", "rate_limited"),
+            (409, "SSL error / port", "conflict"),
+            (401, "HTTPS url must be provided", "invalid_token"),
+            (403, "Forbidden", "invalid_token"),
+            (
+                400,
+                "Bad Request: bad webhook: HTTPS url must be provided",
+                "webhook_https_required",
+            ),
+        ],
+    )
+    async def test_transport_and_auth_errors_win_over_setwebhook_text(
+        self, client, mock_http_client, status, description, code
+    ):
+        mock_http_client.post.return_value = _resp(
+            status, {"ok": False, "error_code": status, "description": description}
+        )
+        with pytest.raises(TelegramApiError) as exc:
+            await client.set_webhook_checked("https://example.com/hook", "secret")
+        assert exc.value.code == code
+        assert description not in exc.value.user_message
+
+    @pytest.mark.parametrize(
+        "code,status,description,temporary",
+        [
+            ("telegram_unavailable", 500, "HTTPS url", True),
+            ("rate_limited", 429, "HTTPS url", True),
+            ("telegram_unavailable", 503, "port 80", True),
+            ("invalid_token", 401, "HTTPS url", False),
+            ("conflict", 409, "SSL error", False),
+            ("webhook_https_required", 400, "HTTPS url must be provided", False),
+            ("webhook_host_unreachable", 400, "Failed to resolve host", False),
+            ("webhook_certificate_invalid", 400, "SSL error", False),
+            ("webhook_port_unsupported", 400, "port 8080", False),
+            ("webhook_rejected", 400, "something else", False),
+        ],
+    )
+    async def test_temporary_flag_and_setwebhook_400_mapping(
+        self, client, mock_http_client, code, status, description, temporary
+    ):
+        mock_http_client.post.return_value = _resp(
+            status, {"ok": False, "description": description}
+        )
+        with pytest.raises(TelegramApiError) as exc:
+            await client.set_webhook_checked("https://example.com/hook", "secret")
+        assert exc.value.code == code
+        assert exc.value.temporary is temporary
+
+    async def test_network_errors_are_temporary(self, client, mock_http_client):
+        mock_http_client.post.side_effect = httpx.ReadTimeout("timeout")
+        with pytest.raises(TelegramApiError) as exc:
+            await client.get_webhook_info()
+        assert exc.value.code == "network_timeout"
+        assert exc.value.temporary is True
+        mock_http_client.post.side_effect = httpx.ConnectError("boom")
+        with pytest.raises(TelegramApiError) as exc:
+            await client.get_webhook_info()
+        assert exc.value.code == "network_error"
+        assert exc.value.temporary is True
+
+
+class TestStrictResultValidation:
+    @pytest.mark.parametrize("result", [False, None, "ok", 1, {}])
+    async def test_set_webhook_checked_requires_result_true(
+        self, client, mock_http_client, result
+    ):
+        mock_http_client.post.return_value = _resp(200, {"ok": True, "result": result})
+        with pytest.raises(TelegramApiError) as exc:
+            await client.set_webhook_checked("https://example.com/hook", "secret")
+        assert exc.value.code == "telegram_unexpected_response"
+        assert exc.value.temporary is False
+        assert "example.com" not in exc.value.user_message
+
+    @pytest.mark.parametrize("result", [False, None, "ok", {}])
+    async def test_delete_webhook_requires_result_true(
+        self, client, mock_http_client, result
+    ):
+        mock_http_client.post.return_value = _resp(200, {"ok": True, "result": result})
+        with pytest.raises(TelegramApiError) as exc:
+            await client.delete_webhook()
+        assert exc.value.code == "telegram_unexpected_response"
+
+    async def test_set_webhook_legacy_bool_checks_result_true(
+        self, client, mock_http_client
+    ):
+        mock_http_client.post.return_value = _resp(200, {"ok": True, "result": False})
+        assert await client.set_webhook(url="https://example.com/hook") is False
+        mock_http_client.post.return_value = _resp(200, {"ok": True, "result": True})
+        assert await client.set_webhook(url="https://example.com/hook") is True
+
+    @pytest.mark.parametrize(
+        "result",
+        [
+            None,
+            [],
+            "text",
+            {},
+            {"id": 1},
+            {"id": 1, "is_bot": "true"},
+            {"id": 1, "is_bot": 1},
+            {"id": 1, "is_bot": True, "first_name": 5},
+            {"id": 1, "is_bot": True, "username": 5},
+            {"id": "1", "is_bot": True, "first_name": "x"},
+            {"id": True, "is_bot": True, "first_name": "x"},
+            {"id": 0, "is_bot": True, "first_name": "x"},
+            {"id": -5, "is_bot": True, "first_name": "x"},
+        ],
+    )
+    async def test_get_me_rejects_malformed_results(
+        self, client, mock_http_client, result
+    ):
+        mock_http_client.post.return_value = _resp(200, {"ok": True, "result": result})
+        with pytest.raises(TelegramApiError) as exc:
+            await client.get_me()
+        assert exc.value.code == "telegram_unexpected_response"
+
+    async def test_get_me_missing_is_bot_is_not_silently_true(
+        self, client, mock_http_client
+    ):
+        # Раньше is_bot default=True пропускал ответ без is_bot.
+        mock_http_client.post.return_value = _resp(
+            200, {"ok": True, "result": {"id": 123, "first_name": "Bot"}}
+        )
+        with pytest.raises(TelegramApiError) as exc:
+            await client.get_me()
+        assert exc.value.code == "telegram_unexpected_response"
+
+    async def test_get_me_accepts_minimal_valid_bot_without_first_name(
+        self, client, mock_http_client
+    ):
+        mock_http_client.post.return_value = _resp(
+            200, {"ok": True, "result": {"id": 123, "is_bot": True}}
+        )
+        info = await client.get_me()
+        assert info.bot_id == 123
+        assert info.first_name == ""
+        assert info.username is None
+
+    @pytest.mark.parametrize(
+        "body",
+        [
+            "not-json",
+            "<html>ok</html>",
+            {"ok": False, "description": "Bad"},
+            {"ok": "true", "result": {}},
+            [],
+        ],
+    )
+    async def test_malformed_200_response_is_unexpected_error(
+        self, client, mock_http_client, body
+    ):
+        mock_http_client.post.return_value = _resp(200, body)
+        with pytest.raises(TelegramApiError) as exc:
+            await client.get_me()
+        assert exc.value.code == "telegram_unexpected_response"
+
+    async def test_ok_true_with_non_200_is_unexpected(self, client, mock_http_client):
+        mock_http_client.post.return_value = _resp(202, {"ok": True, "result": {}})
+        with pytest.raises(TelegramApiError) as exc:
+            await client.get_me()
+        assert exc.value.code == "telegram_unexpected_response"
+
+    async def test_get_webhook_info_success_and_malformed(
+        self, client, mock_http_client
+    ):
+        mock_http_client.post.return_value = _resp(
+            200,
+            {
+                "ok": True,
+                "result": {
+                    "url": "https://example.com/hook",
+                    "pending_update_count": 3,
+                    "last_error_message": "raw telegram text",
+                },
+            },
+        )
+        info = await client.get_webhook_info()
+        assert info.url == "https://example.com/hook"
+        assert info.pending_update_count == 3
+        assert mock_http_client.post.call_args[0][0].endswith("/getWebhookInfo")
+
+        mock_http_client.post.return_value = _resp(
+            200, {"ok": True, "result": {"url": ""}}
+        )
+        empty = await client.get_webhook_info()
+        assert empty.url == ""
+        assert empty.pending_update_count == 0
+
+        for bad in (None, {}, {"url": 123}, {"url": None}, "x"):
+            mock_http_client.post.return_value = _resp(200, {"ok": True, "result": bad})
+            with pytest.raises(TelegramApiError) as exc:
+                await client.get_webhook_info()
+            assert exc.value.code == "telegram_unexpected_response"
+
+    async def test_send_message_requires_dict_result(self, client, mock_http_client):
+        mock_http_client.post.return_value = _resp(200, {"ok": True, "result": True})
+        assert await client.send_message(123, "hi") is False
