@@ -1,5 +1,6 @@
 """Reparse / Revectorize / просмотр извлечённого содержимого."""
 
+from datetime import UTC
 from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
@@ -133,7 +134,10 @@ class TestResetChunksForRevectorize:
         doc.document_version = 3
         service = make_service()
         source = MagicMock()
-        source.all.return_value = [(0, "alpha"), (1, "beta")]
+        source.all.return_value = [
+            (0, "alpha", 1, "Intro", "Intro", "https://example.com/doc", 2),
+            (1, "beta", 2, "Part > Sub", "Sub", "doc.pdf", 3),
+        ]
         service.db.execute = AsyncMock(side_effect=[source, MagicMock()])
         service.db.add = MagicMock()
 
@@ -143,9 +147,21 @@ class TestResetChunksForRevectorize:
         assert doc.document_version == 4  # действующая версия (3) не затронута
         assert doc.active_document_version == 3
         added = [c.args[0] for c in service.db.add.call_args_list]
-        assert [(c.chunk_index, c.content, c.document_version) for c in added] == [
-            (0, "alpha", 4),
-            (1, "beta", 4),
+        assert [
+            (
+                c.chunk_index,
+                c.content,
+                c.document_version,
+                c.page,
+                c.section,
+                c.heading,
+                c.source,
+                c.token_count,
+            )
+            for c in added
+        ] == [
+            (0, "alpha", 4, 1, "Intro", "Intro", "https://example.com/doc", 2),
+            (1, "beta", 4, 2, "Part > Sub", "Sub", "doc.pdf", 3),
         ]
         assert all(c.embedding is None and c.embedding_version is None for c in added)
 
@@ -204,6 +220,30 @@ class TestExtractedContent:
             False,
         )
 
+    async def test_structured_artifact_preview_has_no_page_markers(self):
+        from app.tasks.document_blocks import (
+            ExtractedBlock,
+            ExtractedDocument,
+            serialize_extracted_document,
+        )
+
+        doc = self._ready_doc()
+        service = _service_for(doc)
+        artifact = serialize_extracted_document(
+            ExtractedDocument(
+                blocks=(
+                    ExtractedBlock(kind="paragraph", text="Первая", page=1),
+                    ExtractedBlock(kind="paragraph", text="Вторая", page=2),
+                )
+            )
+        ).encode("utf-8")
+        service.storage_client.get_bytes = MagicMock(return_value=artifact)
+
+        text, truncated = await service.get_extracted_content(doc.customer_id, doc.id)
+
+        assert (text, truncated) == ("Первая\n\nВторая", False)
+        assert "\ue000PAGE:" not in text
+
     async def test_max_chars_is_capped(self):
         doc = self._ready_doc()
         service = _service_for(doc)
@@ -243,27 +283,27 @@ class TestExtractedContent:
 
 class TestResponseSchema:
     def _orm(self, **over):
-        from datetime import datetime, timezone
+        from datetime import datetime
 
-        base = dict(
-            id=uuid4(),
-            customer_id=uuid4(),
-            file_name="price.pdf",
-            file_path="customers/x/knowledge/y/price.pdf",
-            source_url=None,
-            status="failed",
-            progress=50,
-            chunk_count=248,
-            embedded_chunk_count=173,
-            created_at=datetime.now(timezone.utc),
-            updated_at=datetime.now(timezone.utc),
-            started_at=None,
-            finished_at=None,
-            parsed_at=datetime.now(timezone.utc),
-            error_code="embedding_failed",
-            error_message="HTTPSConnectionPool https://api.x.io/v1?key=SECRET: timeout",
-            parsed_artifact_path="customers/x/knowledge/y/price.pdf.parsed.txt",
-        )
+        base = {
+            "id": uuid4(),
+            "customer_id": uuid4(),
+            "file_name": "price.pdf",
+            "file_path": "customers/x/knowledge/y/price.pdf",
+            "source_url": None,
+            "status": "failed",
+            "progress": 50,
+            "chunk_count": 248,
+            "embedded_chunk_count": 173,
+            "created_at": datetime.now(UTC),
+            "updated_at": datetime.now(UTC),
+            "started_at": None,
+            "finished_at": None,
+            "parsed_at": datetime.now(UTC),
+            "error_code": "embedding_failed",
+            "error_message": "HTTPSConnectionPool https://api.x.io/v1?key=SECRET: timeout",
+            "parsed_artifact_path": "customers/x/knowledge/y/price.pdf.parsed.txt",
+        }
         base.update(over)
         return MagicMock(**base)
 

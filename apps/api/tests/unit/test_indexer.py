@@ -9,8 +9,10 @@ from celery.exceptions import MaxRetriesExceededError, Retry
 
 from app.core.config import settings
 from app.core.enums import DocumentStatus, TaskStage
+from app.integrations.storage.paths import PARSED_ARTIFACT_SUFFIX
 from app.models.phase2 import KnowledgeChunk, KnowledgeDocument, PipelineOutbox
 from app.tasks.chunker import get_chunking_version
+from app.tasks.extractor import get_parser_version
 from app.tasks.indexer import (
     _compute_content_hash,
     _is_document_cancellable,
@@ -25,8 +27,6 @@ from app.tasks.indexer import (
     parse_document,
 )
 from app.tasks.outbox import STAGE_TASK_CHUNK, STAGE_TASK_EMBED, STAGE_TASK_INDEX
-from app.integrations.storage.paths import PARSED_ARTIFACT_SUFFIX
-from app.tasks.extractor import get_parser_version
 
 
 @pytest.fixture
@@ -46,9 +46,10 @@ def make_doc(doc_id: str, cust_id: str, status: str) -> MagicMock:
     doc.status = status
     doc.file_path = f"customers/{cust_id}/knowledge/{doc_id}/test.txt"
     doc.file_name = "test.txt"
+    doc.source_url = None
     doc.parsed_artifact_path = None
     doc.parser_version = None
-    doc.chunk_count = 0
+    doc.chunk_count = 1
     doc.embedded_chunk_count = 0
     doc.progress = 0
     doc.started_at = None
@@ -439,6 +440,9 @@ class TestChunkingTask:
         fake = FakeSession(doc)
         mock_session_local.return_value = fake.session
         mock_is_cancellable.return_value = True
+        mock_storage = MagicMock()
+        mock_storage.get_bytes.return_value = b"text content"
+        mock_get_storage.return_value = mock_storage
 
         asyncio.run(_run_chunking(document_id, customer_id, parent_task_id="parent-1"))
 
@@ -551,7 +555,7 @@ class TestEmbeddingTask:
             assert mock_embed.call_args.kwargs.get("budget") is budget
 
     @patch("app.tasks.indexer.SessionLocal")
-    def test_embed_no_chunks_left_triggers_index_directly(
+    def test_embed_fails_when_document_has_no_chunks(
         self,
         mock_session_local,
         document_id,
@@ -562,12 +566,13 @@ class TestEmbeddingTask:
         fake = self._build_session(doc, [])
         mock_session_local.return_value = fake.session
 
-        asyncio.run(_run_embedding(document_id, customer_id, parent_task_id="parent-1"))
+        with pytest.raises(ValueError, match="не содержит фрагментов"):
+            asyncio.run(
+                _run_embedding(document_id, customer_id, parent_task_id="parent-1")
+            )
 
-        assert doc.progress == 75
-        assert doc.embedded_chunk_count == 0
-        assert len(fake.outbox_entries) == 1
-        assert fake.outbox_entries[0].task_name == STAGE_TASK_INDEX
+        assert fake.outbox_entries == []
+        assert doc.status != DocumentStatus.EMBEDDED
 
     @patch("app.tasks.indexer.create_embedding_adapter")
     @patch("app.tasks.indexer.SessionLocal")
@@ -646,7 +651,6 @@ class TestEmbeddingTask:
 
         def never_iter(texts, budget=None):
             called["n"] += 1
-            return
 
         mock_adapter.iter_embed_batches = never_iter
         mock_create_adapter.return_value = mock_adapter
@@ -1497,11 +1501,13 @@ class TestVersionedReindex:
         mock_adapter.iter_embed_batches = flaky_iter
         mock_create_adapter.return_value = mock_adapter
 
-        with patch.object(settings, "EMBEDDING_BATCH_SIZE", 2):
-            with pytest.raises(RuntimeError, match="batch 2 failed"):
-                asyncio.run(
-                    _run_embedding(document_id, customer_id, parent_task_id="parent-1")
-                )
+        with (
+            patch.object(settings, "EMBEDDING_BATCH_SIZE", 2),
+            pytest.raises(RuntimeError, match="batch 2 failed"),
+        ):
+            asyncio.run(
+                _run_embedding(document_id, customer_id, parent_task_id="parent-1")
+            )
 
         assert chunks[0].embedding == [0.1] * 1536
         assert chunks[1].embedding == [0.2] * 1536
