@@ -1,17 +1,27 @@
+from __future__ import annotations
+
 import logging
 import re
 from dataclasses import dataclass
 
 from app.core.config import settings
+from app.tasks.document_blocks import (
+    ExtractedBlock,
+    ExtractedDocument,
+    escape_table_cell,
+    parse_plain_text_blocks,
+)
+from app.tasks.tokenizer import count_tokens as _count_tokens
+from app.tasks.tokenizer import get_tokenizer_info, split_text_by_tokens
 
 logger = logging.getLogger(__name__)
 
-_HEADING_RE = re.compile(r"^(#{1,6})\s+(.+)$")
-_PAGE_MARKER_RE = re.compile(r"^\[Страница\s+(\d+)\]\s*$")
-_LIST_ITEM_RE = re.compile(r"^(\s*(?:[-*+•]|\d+[.)])\s+)\S")
-_TABLE_ROW_RE = re.compile(r"^.+\s\|\s.+$")
-_TOKEN_RE = re.compile(r"\w+|[^\w\s]", re.UNICODE)
+# Регулярные выражения для plain-text fallback (ExtractedDocument приходит
+# уже структурированным, поэтому пользовательский текст с '#'/'|' не
+# переинтерпретируется).
 _SENTENCE_END_RE = re.compile(r"(?<=[.!?])\s+")
+_LIST_MARKER_RE = re.compile(r"^([ \t]*)(?:[-*+•]|\d+[.)])[ \t]+\S")
+_LEADING_WS_RE = re.compile(r"^[ \t]*")
 
 
 @dataclass(frozen=True, slots=True)
@@ -25,580 +35,793 @@ class TextChunk:
 
 
 @dataclass(slots=True)
-class _Block:
+class _Unit:
     text: str
+    separator: str
     page: int | None
     section: str | None
     heading: str | None
-    kind: str  # paragraph | heading | list | table | page_marker
+    context_id: tuple[int, ...]
+    kind: str  # heading | paragraph | list | table | token
+    overlap_allowed: bool = True
+    standalone: bool = False
 
 
-def count_tokens(text: str) -> int:
-    if not text:
-        return 0
-    tokens = _TOKEN_RE.findall(text)
-    if not tokens:
-        return max(1, (len(text) + 3) // 4)
-    total = 0
-    for tok in tokens:
-        # Длинные непрерывные токены (base64/хэши/URL) считаем по символам,
-        # иначе занижаем размер и рискуем превысить лимит embedding.
-        if len(tok) > 12:
-            total += max(1, (len(tok) + 3) // 4)
-        else:
-            total += 1
-    return total
+@dataclass(slots=True)
+class _Piece:
+    text: str
+    separator: str
+    kind: str
+
+
+@dataclass(frozen=True, slots=True)
+class _BlockContext:
+    page: int | None
+    section: str | None
+    heading: str | None
+    context_id: tuple[int, ...]
+
+
+def count_tokens(text: str, model: str | None = None) -> int:
+    return _count_tokens(text, model)
+
+
+def _resolve_chunk_params(
+    chunk_size: int | None, overlap: int | None
+) -> tuple[int, int]:
+    cs = settings.KNOWLEDGE_CHUNK_SIZE if chunk_size is None else chunk_size
+    ov = settings.KNOWLEDGE_CHUNK_OVERLAP if overlap is None else overlap
+    return cs, ov
 
 
 def get_chunking_version(
     chunk_size: int | None = None, overlap: int | None = None
 ) -> str:
-    cs = chunk_size or settings.KNOWLEDGE_CHUNK_SIZE
-    ov = overlap or settings.KNOWLEDGE_CHUNK_OVERLAP
-    return f"{settings.CHUNKING_VERSION}-cs{cs}-ov{ov}-tok"
+    cs, ov = _resolve_chunk_params(chunk_size, overlap)
+    tokenizer = get_tokenizer_info(settings.EMBEDDING_MODEL)
+    return f"{settings.CHUNKING_VERSION}-cs{cs}-ov{ov}-tok-{tokenizer.version}"
 
 
 def chunk_text(
-    text: str,
+    text: str | ExtractedDocument,
     chunk_size: int | None = None,
     overlap: int | None = None,
 ) -> list[TextChunk]:
-    """Разбивает текст на чанки с учётом структуры и лимита токенов.
+    """Разбить документ на чанки по структуре и реальному лимиту токенов.
 
-    chunk_size/overlap задаются в токенах.
+    ``chunk_size`` и ``overlap`` задаются в токенах embedding-модели.
+    Для ``str`` поддерживается markdown-подобная разметка (заголовки 1–9,
+    списки, pipe-таблицы, однозначно экранированные маркеры страниц).
     """
-    if not text:
-        return []
+    cs, ov = _resolve_chunk_params(chunk_size, overlap)
+    _validate_chunk_params(cs, ov)
 
-    cs = chunk_size if chunk_size is not None else settings.KNOWLEDGE_CHUNK_SIZE
-    ov = overlap if overlap is not None else settings.KNOWLEDGE_CHUNK_OVERLAP
-    if cs <= 0:
-        raise ValueError("chunk_size должен быть положительным")
-    if ov < 0:
-        raise ValueError("overlap не может быть отрицательным")
-    if ov >= cs:
-        raise ValueError("overlap должен быть меньше chunk_size")
-
-    blocks = _split_into_blocks(text)
+    if isinstance(text, ExtractedDocument):
+        blocks = list(text.blocks)
+    else:
+        if not text or not text.strip():
+            return []
+        blocks = parse_plain_text_blocks(text, allow_page_markers=True)
     if not blocks:
         return []
 
     units = _blocks_to_units(blocks, cs)
+    if not units:
+        return []
     return _pack_units(units, cs, ov)
 
 
-def _split_into_blocks(text: str) -> list[_Block]:
-    lines = text.split("\n")
-    blocks: list[_Block] = []
-    paragraph_lines: list[str] = []
-    table_lines: list[str] = []
-    list_lines: list[str] = []
-
-    current_page: int | None = None
-    active_headings: dict[int, str] = {}
-
-    def flush_paragraph() -> None:
-        nonlocal paragraph_lines
-        if not paragraph_lines:
-            return
-        content = "\n".join(paragraph_lines).strip()
-        paragraph_lines = []
-        if not content:
-            return
-        section, heading = _current_section_heading(active_headings)
-        blocks.append(
-            _Block(
-                text=content,
-                page=current_page,
-                section=section,
-                heading=heading,
-                kind="paragraph",
-            )
-        )
-
-    def flush_table() -> None:
-        nonlocal table_lines
-        if not table_lines:
-            return
-        content = "\n".join(table_lines).strip()
-        table_lines = []
-        if not content:
-            return
-        section, heading = _current_section_heading(active_headings)
-        blocks.append(
-            _Block(
-                text=content,
-                page=current_page,
-                section=section,
-                heading=heading,
-                kind="table",
-            )
-        )
-
-    def flush_list() -> None:
-        nonlocal list_lines
-        if not list_lines:
-            return
-        content = "\n".join(list_lines).strip()
-        list_lines = []
-        if not content:
-            return
-        section, heading = _current_section_heading(active_headings)
-        blocks.append(
-            _Block(
-                text=content,
-                page=current_page,
-                section=section,
-                heading=heading,
-                kind="list",
-            )
-        )
-
-    def flush_all() -> None:
-        flush_paragraph()
-        flush_table()
-        flush_list()
-
-    for raw_line in lines:
-        line = raw_line.rstrip()
-        stripped = line.strip()
-
-        if not stripped:
-            flush_all()
-            continue
-
-        page_match = _PAGE_MARKER_RE.match(stripped)
-        if page_match:
-            flush_all()
-            current_page = int(page_match.group(1))
-            # Маркер страницы сохраняем как контекстный блок нулевой длины по смыслу,
-            # но не добавляем в контент чанков отдельно.
-            continue
-
-        heading_match = _HEADING_RE.match(stripped)
-        if heading_match:
-            flush_all()
-            level = len(heading_match.group(1))
-            heading_text = heading_match.group(2).strip()
-            active_headings[level] = heading_text
-            for deeper in [key for key in active_headings if key > level]:
-                del active_headings[deeper]
-            section, heading = _current_section_heading(active_headings)
-            blocks.append(
-                _Block(
-                    text=stripped,
-                    page=current_page,
-                    section=section,
-                    heading=heading,
-                    kind="heading",
-                )
-            )
-            continue
-
-        if _TABLE_ROW_RE.match(stripped):
-            flush_paragraph()
-            flush_list()
-            table_lines.append(stripped)
-            continue
-
-        if _LIST_ITEM_RE.match(line):
-            flush_paragraph()
-            flush_table()
-            list_lines.append(stripped)
-            continue
-
-        flush_table()
-        flush_list()
-        paragraph_lines.append(stripped)
-
-    flush_all()
-    return blocks
+def _validate_chunk_params(chunk_size: int, overlap: int) -> None:
+    if chunk_size <= 0:
+        raise ValueError("chunk_size должен быть положительным")
+    if overlap < 0:
+        raise ValueError("overlap не может быть отрицательным")
+    if overlap >= chunk_size:
+        raise ValueError("overlap должен быть меньше chunk_size")
+    limit_getter = getattr(settings, "embedding_input_token_limit", None)
+    limit = (
+        limit_getter()
+        if callable(limit_getter)
+        else settings.EMBEDDING_MAX_INPUT_TOKENS
+    )
+    if chunk_size > limit:
+        raise ValueError("chunk_size не должен превышать лимит входа embedding-модели")
 
 
-def _current_section_heading(
-    active_headings: dict[int, str],
-) -> tuple[str | None, str | None]:
-    if not active_headings:
-        return None, None
-    ordered = [active_headings[level] for level in sorted(active_headings)]
-    heading = ordered[-1]
-    section = " > ".join(ordered)
-    return section, heading
-
-
-def _blocks_to_units(blocks: list[_Block], chunk_size: int) -> list[_Block]:
-    units: list[_Block] = []
+def _assign_contexts(
+    blocks: list[ExtractedBlock],
+) -> list[tuple[ExtractedBlock, _BlockContext]]:
+    active: dict[int, tuple[int, str]] = {}
+    next_node_id = 0
+    assigned: list[tuple[ExtractedBlock, _BlockContext]] = []
     for block in blocks:
-        if count_tokens(block.text) <= chunk_size:
-            units.append(block)
+        page = block.page
+        if block.kind == "heading":
+            next_node_id += 1
+            level = min(9, max(1, block.level or 1))
+            title = block.text.strip()
+            active[level] = (next_node_id, title)
+            for deeper in [key for key in active if key > level]:
+                del active[deeper]
+            ordered_levels = sorted(active)
+            heading_section = " > ".join(active[key][1] for key in ordered_levels)
+            context_id = tuple(active[key][0] for key in ordered_levels)
+            ctx = _BlockContext(
+                page=page,
+                section=heading_section or None,
+                heading=title or None,
+                context_id=context_id,
+            )
+            assigned.append((block, ctx))
             continue
-        units.extend(_split_large_block(block, chunk_size))
-    return units
-
-
-def _split_large_block(block: _Block, chunk_size: int) -> list[_Block]:
-    parts = _split_text_to_fit(block.text, chunk_size)
-    return [
-        _Block(
-            text=part,
-            page=block.page,
-            section=block.section,
-            heading=block.heading,
-            kind=block.kind,
+        ordered_levels = sorted(active)
+        body_section: str | None = (
+            " > ".join(active[key][1] for key in ordered_levels) if active else None
         )
-        for part in parts
-        if part.strip()
-    ]
+        heading = active[ordered_levels[-1]][1] if ordered_levels else None
+        context_id = tuple(active[key][0] for key in ordered_levels)
+        ctx = _BlockContext(
+            page=page,
+            section=body_section,
+            heading=heading,
+            context_id=context_id,
+        )
+        assigned.append((block, ctx))
+    return assigned
 
 
-def _split_text_to_fit(text: str, chunk_size: int) -> list[str]:
-    # Сначала пытаемся сохранить абзацы/строки, затем предложения, затем слова.
-    candidates = _split_by_paragraphs_and_lines(text)
-    pieces: list[str] = []
-    for candidate in candidates:
-        if count_tokens(candidate) <= chunk_size:
-            pieces.append(candidate)
-        else:
-            pieces.extend(_split_by_sentences(candidate, chunk_size))
-    if not pieces:
-        pieces = [text]
-    return _merge_small_pieces(pieces, chunk_size)
+def _blocks_to_units(blocks: list[ExtractedBlock], chunk_size: int) -> list[_Unit]:
+    units: list[_Unit] = []
+    for block, ctx in _assign_contexts(blocks):
+        units.extend(_block_to_units(block, ctx, chunk_size))
+    return [unit for unit in units if unit.text.strip()]
 
 
-def _split_by_paragraphs_and_lines(text: str) -> list[str]:
-    result: list[str] = []
-    for paragraph in re.split(r"\n\n+", text):
-        paragraph = paragraph.strip()
-        if not paragraph:
-            continue
-        lines = [line.strip() for line in paragraph.split("\n") if line.strip()]
-        if len(lines) > 1:
-            result.extend(lines)
-        else:
-            result.append(paragraph)
-    return result or [text.strip()]
-
-
-def _split_by_sentences(text: str, chunk_size: int) -> list[str]:
-    sentences = [s.strip() for s in _SENTENCE_END_RE.split(text) if s.strip()]
-    if len(sentences) <= 1:
-        return _split_by_words(text, chunk_size)
-    out: list[str] = []
-    for sentence in sentences:
-        if count_tokens(sentence) <= chunk_size:
-            out.append(sentence)
-        else:
-            out.extend(_split_by_words(sentence, chunk_size))
-    return out
-
-
-def _split_by_words(text: str, chunk_size: int) -> list[str]:
-    words = text.split()
-    if not words:
-        return [text]
-    chunks: list[str] = []
-    current: list[str] = []
-    current_tokens = 0
-    for word in words:
-        word_tokens = count_tokens(word)
-        if current and current_tokens + word_tokens > chunk_size:
-            chunks.append(" ".join(current))
-            current = [word]
-            current_tokens = word_tokens
-            continue
-        if not current and word_tokens > chunk_size:
-            # Крайний случай: одно "слово" больше лимита. Режем по символам
-            # детерминированно, чтобы не потерять контент и не зациклиться.
-            chunks.extend(_split_long_token(word, chunk_size))
-            current = []
-            current_tokens = 0
-            continue
-        current.append(word)
-        current_tokens += word_tokens
-    if current:
-        chunks.append(" ".join(current))
-    return chunks or [text]
-
-
-def _split_unit_by_tokens(unit: _Block, max_tokens: int) -> tuple[_Block | None, _Block | None]:
-    words = unit.text.split()
-    if len(words) <= 1:
-        return None, None
-    head_words: list[str] = []
-    total = 0
-    for word in words:
-        wt = count_tokens(word)
-        if head_words and total + wt > max_tokens:
-            break
-        head_words.append(word)
-        total += wt
-        if total >= max_tokens:
-            break
-    if not head_words or len(head_words) == len(words):
-        return None, None
-    head = " ".join(head_words).strip()
-    tail = " ".join(words[len(head_words):]).strip()
-    if not head or not tail:
-        return None, None
-    return (
-        _Block(text=head, page=unit.page, section=unit.section, heading=unit.heading, kind=unit.kind),
-        _Block(text=tail, page=unit.page, section=unit.section, heading=unit.heading, kind=unit.kind),
+def _make_unit(
+    piece: _Piece,
+    ctx: _BlockContext,
+    *,
+    kind: str | None = None,
+    overlap_allowed: bool | None = None,
+    standalone: bool = False,
+) -> _Unit:
+    unit_kind = kind or (piece.kind if piece.kind != "token" else "token")
+    if overlap_allowed is None:
+        overlap_allowed = unit_kind != "token"
+    return _Unit(
+        text=piece.text,
+        separator=piece.separator,
+        page=ctx.page,
+        section=ctx.section,
+        heading=ctx.heading,
+        context_id=ctx.context_id,
+        kind=unit_kind,
+        overlap_allowed=overlap_allowed,
+        standalone=standalone,
     )
 
 
-def _split_long_token(token: str, chunk_size: int) -> list[str]:
-    # Режем длинный непрерывный токен так, чтобы каждая часть укладывалась в лимит.
-    parts: list[str] = []
-    start = 0
-    while start < len(token):
-        # Грубая верхняя граница, затем ужимаем по фактическому count_tokens.
-        end = min(len(token), start + max(1, chunk_size * 4))
-        piece = token[start:end]
-        while piece and count_tokens(piece) > chunk_size:
-            end -= max(1, (end - start) // 4)
-            piece = token[start:end]
-        if not piece:
-            piece = token[start : start + 1]
-            end = start + 1
-        # Пытаемся расширить, если осталось место.
-        while end < len(token):
-            nxt = token[start : end + 1]
-            if count_tokens(nxt) > chunk_size:
-                break
-            end += 1
-            piece = nxt
-        parts.append(piece)
-        start = end
-    return parts or [token]
+def _block_to_units(
+    block: ExtractedBlock, ctx: _BlockContext, chunk_size: int
+) -> list[_Unit]:
+    if not block.has_content():
+        return []
+
+    if block.kind == "heading":
+        display = f"{'#' * min(9, max(1, block.level or 1))} {block.text.strip()}"
+        if count_tokens(display) <= chunk_size:
+            return [
+                _make_unit(
+                    _Piece(display, "\n\n", "heading"),
+                    ctx,
+                    kind="heading",
+                    overlap_allowed=False,
+                )
+            ]
+        pieces = _split_large_block(display, chunk_size, kind="heading")
+        units: list[_Unit] = []
+        for index, piece in enumerate(pieces):
+            piece.separator = "\n\n" if index == 0 else piece.separator
+            piece.kind = "heading"
+            units.append(
+                _make_unit(
+                    piece,
+                    ctx,
+                    kind="heading",
+                    overlap_allowed=False,
+                )
+            )
+        return units
+
+    if block.kind == "table":
+        rendered_chunks = _split_table_to_chunks(block, chunk_size)
+        units = []
+        for rendered in rendered_chunks:
+            if not rendered.strip():
+                continue
+            units.append(
+                _make_unit(
+                    _Piece(rendered, "\n\n", "table"),
+                    ctx,
+                    kind="table",
+                    overlap_allowed=False,
+                    standalone=True,
+                )
+            )
+        return units
+
+    if block.kind == "list":
+        if count_tokens(block.text) <= chunk_size:
+            return [_make_unit(_Piece(block.text, "\n\n", "list"), ctx, kind="list")]
+        return _split_list_block(block.text, ctx, chunk_size)
+
+    # paragraph
+    if count_tokens(block.text) <= chunk_size:
+        return [
+            _make_unit(_Piece(block.text, "\n\n", "paragraph"), ctx, kind="paragraph")
+        ]
+    return _split_paragraph_block(block.text, ctx, chunk_size)
 
 
-def _merge_small_pieces(pieces: list[str], chunk_size: int) -> list[str]:
-    merged: list[str] = []
-    current = ""
-    for piece in pieces:
-        piece = piece.strip()
-        if not piece:
+def _split_large_block(
+    text: str, chunk_size: int, *, kind: str = "paragraph"
+) -> list[_Piece]:
+    return _split_text_pieces(
+        text,
+        chunk_size,
+        kind=kind,
+        first_separator="\n\n",
+    )
+
+
+def _split_paragraph_block(
+    text: str, ctx: _BlockContext, chunk_size: int
+) -> list[_Unit]:
+    pieces = _split_text_pieces(
+        text, chunk_size, kind="paragraph", first_separator="\n\n"
+    )
+    return [_make_unit(piece, ctx) for piece in pieces if piece.text.strip()]
+
+
+def _split_list_block(text: str, ctx: _BlockContext, chunk_size: int) -> list[_Unit]:
+    groups: list[str] = []
+    current: list[str] = []
+    base_indent: int | None = None
+    for line in text.split("\n"):
+        if not line.strip():
             continue
-        candidate = f"{current}\n{piece}" if current else piece
-        if current and count_tokens(candidate) > chunk_size:
-            merged.append(current)
-            current = piece
+        match = _LIST_MARKER_RE.match(line)
+        if match is not None:
+            indent = len(match.group(1).replace("\t", "  "))
+            if base_indent is None:
+                base_indent = indent
+            if indent <= base_indent and current:
+                groups.append("\n".join(current))
+                current = [line.rstrip()]
+            else:
+                current.append(line.rstrip())
+        elif current:
+            current.append(line.rstrip())
         else:
-            current = candidate
+            current = [line.rstrip()]
     if current:
-        merged.append(current)
-    return merged
+        groups.append("\n".join(current))
+    if len(groups) <= 1:
+        pieces = _split_text_pieces(
+            text, chunk_size, kind="list", first_separator="\n\n"
+        )
+        return [_make_unit(piece, ctx) for piece in pieces if piece.text.strip()]
+
+    units: list[_Unit] = []
+    for index, group in enumerate(groups):
+        separator = "\n\n" if index == 0 else "\n"
+        if count_tokens(group) <= chunk_size:
+            units.append(_make_unit(_Piece(group, separator, "list"), ctx, kind="list"))
+            continue
+        pieces = _split_text_pieces(
+            group, chunk_size, kind="list", first_separator=separator
+        )
+        for piece in pieces:
+            if piece.text.strip():
+                units.append(_make_unit(piece, ctx))
+    return units
 
 
-def _pack_units(units: list[_Block], chunk_size: int, overlap: int) -> list[TextChunk]:
-    chunks: list[TextChunk] = []
-    current: list[_Block] = []
-    current_tokens = 0
-    index = 0
-    last_flushed: list[_Block] = []
+def _split_sentences(text: str) -> list[str]:
+    leading_match = _LEADING_WS_RE.match(text)
+    leading = leading_match.group(0) if leading_match else ""
+    body = text[len(leading) :]
+    parts = [part.strip() for part in _SENTENCE_END_RE.split(body) if part.strip()]
+    if len(parts) <= 1:
+        return [text]
+    parts[0] = leading + parts[0]
+    return parts
 
-    def flush() -> None:
-        nonlocal current, current_tokens, index, last_flushed
-        if not current:
-            return
-        prev = list(current)
-        content = _render_units(current)
-        token_count = count_tokens(content)
-        # Гарантируем ограничение размера итогового чанка.
-        if token_count > chunk_size:
-            for part in _split_text_to_fit(content, chunk_size):
-                part = part.strip()
-                if not part:
-                    continue
-                meta = _chunk_meta(current)
-                chunks.append(
-                    TextChunk(
-                        content=part,
-                        chunk_index=index,
-                        page=meta.page,
-                        section=meta.section,
-                        heading=meta.heading,
-                        token_count=count_tokens(part),
+
+def _split_long_token(token: str, chunk_size: int) -> list[str]:
+    return split_text_by_tokens(token, chunk_size)
+
+
+def _split_text_pieces(
+    text: str,
+    chunk_size: int,
+    *,
+    kind: str,
+    first_separator: str,
+) -> list[_Piece]:
+    if not text or not text.strip():
+        return []
+    if count_tokens(text) <= chunk_size:
+        return [_Piece(text, first_separator, kind)]
+
+    if "\n\n" in text:
+        segments = [segment for segment in re.split(r"\n\n+", text) if segment.strip()]
+        if len(segments) > 1:
+            out: list[_Piece] = []
+            for index, segment in enumerate(segments):
+                sep = first_separator if index == 0 else "\n\n"
+                out.extend(
+                    _split_text_pieces(
+                        segment, chunk_size, kind=kind, first_separator=sep
                     )
                 )
-                index += 1
-            last_flushed = prev
-            current = []
-            current_tokens = 0
+            if out:
+                return out
+
+    if "\n" in text:
+        lines = [line for line in text.split("\n") if line.strip()]
+        if len(lines) > 1:
+            out = []
+            for index, line in enumerate(lines):
+                sep = first_separator if index == 0 else "\n"
+                out.extend(
+                    _split_text_pieces(line, chunk_size, kind=kind, first_separator=sep)
+                )
+            if out:
+                return out
+
+    sentences = _split_sentences(text)
+    if len(sentences) > 1:
+        out = []
+        for index, sentence in enumerate(sentences):
+            sep = first_separator if index == 0 else " "
+            out.extend(
+                _split_text_pieces(sentence, chunk_size, kind=kind, first_separator=sep)
+            )
+        if out:
+            return out
+
+    words = text.split()
+    if len(words) > 1:
+        leading_match = _LEADING_WS_RE.match(text)
+        leading = leading_match.group(0) if leading_match else ""
+        if leading:
+            words[0] = leading + words[0]
+        if kind == "heading" and not words[0].strip("#") and len(words) >= 2:
+            # Не отрываем markdown-префикс заголовка от первого слова/токена.
+            words = [f"{words[0]} {words[1]}", *words[2:]]
+        out = []
+        first = True
+        for word in words:
+            word_sep = first_separator if first else " "
+            if count_tokens(word) > chunk_size:
+                long_parts = _split_long_token(word, chunk_size)
+                for part_index, part in enumerate(long_parts):
+                    part_sep = word_sep if part_index == 0 else ""
+                    part_kind = "token" if len(long_parts) > 1 else kind
+                    out.append(_Piece(part, part_sep, part_kind))
+            else:
+                out.append(_Piece(word, word_sep, kind))
+            first = False
+        if out:
+            return out
+
+    stripped = text.strip()
+    parts = _split_long_token(stripped, chunk_size)
+    if len(parts) == 1 and count_tokens(parts[0]) > chunk_size:
+        # Контракт split_text_by_tokens нарушен быть не должен; страхуемся
+        # принудительным разбиением по символам с проверкой токенов.
+        parts = _fallback_char_split(stripped, chunk_size)
+    return [
+        _Piece(
+            part,
+            first_separator if index == 0 else "",
+            "token" if len(parts) > 1 else kind,
+        )
+        for index, part in enumerate(parts)
+        if part
+    ]
+
+
+def _fallback_char_split(text: str, chunk_size: int) -> list[str]:
+    parts: list[str] = []
+    start = 0
+    while start < len(text):
+        end = start + 1
+        last_good = start + 1
+        while end <= len(text):
+            if count_tokens(text[start:end]) <= chunk_size:
+                last_good = end
+                end += 1
+            else:
+                break
+        parts.append(text[start:last_good])
+        start = last_good
+    return parts
+
+
+def _split_by_words(text: str, chunk_size: int) -> list[str]:
+    """Разбить текст по словам, корректно обрабатывая длинные токены.
+
+    Контракт: каждая возвращаемая часть <= chunk_size токенов независимо от
+    того, находится ли длинное слово в начале, середине или конце текста.
+    """
+    result: list[str] = []
+    current: list[str] = []
+    for word in text.split():
+        word_tokens = count_tokens(word)
+        if word_tokens > chunk_size:
+            if current:
+                result.append(" ".join(current))
+                current = []
+            result.extend(_split_long_token(word, chunk_size))
+            continue
+        candidate = " ".join([*current, word])
+        if current and count_tokens(candidate) > chunk_size:
+            result.append(" ".join(current))
+            current = [word]
+        else:
+            current.append(word)
+    if current:
+        result.append(" ".join(current))
+    if not result:
+        return _split_long_token(text.strip(), chunk_size) if text.strip() else []
+    return result
+
+
+def _render_table_rows(
+    rows: list[tuple[str, ...]] | tuple[tuple[str, ...], ...],
+) -> str:
+    rendered: list[str] = []
+    for row in rows:
+        cells = [escape_table_cell(cell) for cell in row]
+        rendered.append("| " + " | ".join(cells) + " |")
+    return "\n".join(rendered)
+
+
+def _split_table_to_chunks(block: ExtractedBlock, chunk_size: int) -> list[str]:
+    rows = [tuple(row) for row in block.rows]
+    if not rows or not any(cell.strip() for row in rows for cell in row):
+        return []
+    whole = _render_table_rows(rows)
+    if count_tokens(whole) <= chunk_size:
+        return [whole]
+
+    header_count = max(0, block.header_rows)
+    if header_count == 0 and len(rows) > 1:
+        header_count = 1
+    header_count = min(header_count, len(rows))
+    header_rows = rows[:header_count]
+    header_text = _render_table_rows(header_rows) if header_rows else ""
+    if header_text and count_tokens(header_text) > chunk_size:
+        header_rows = []
+        header_text = ""
+    body = rows[header_count:] if header_rows else rows
+    if not body:
+        # Таблица состоит только из слишком большой шапки — режем как текст.
+        return [
+            piece.text
+            for piece in _split_text_pieces(
+                whole, chunk_size, kind="table", first_separator="\n\n"
+            )
+            if piece.text.strip()
+        ]
+
+    chunks: list[str] = []
+    current_rows: list[tuple[str, ...]] = []
+    header_emitted = False
+
+    def render_current(extra: list[tuple[str, ...]] | None = None) -> str:
+        current_render = _render_table_rows(current_rows + (extra or []))
+        if header_rows:
+            return f"{header_text}\n{current_render}"
+        return current_render
+
+    def flush_current() -> None:
+        nonlocal current_rows, header_emitted
+        if not current_rows:
             return
-        meta = _chunk_meta(current)
+        chunks.append(render_current())
+        if header_rows:
+            header_emitted = True
+        current_rows = []
+
+    for row in body:
+        row_text = _render_table_rows([row])
+        if count_tokens(row_text) > chunk_size:
+            flush_current()
+            pieces = _split_text_pieces(
+                row_text, chunk_size, kind="table", first_separator="\n"
+            )
+            for piece in pieces:
+                if not piece.text.strip():
+                    continue
+                if header_rows:
+                    candidate = f"{header_text}\n{piece.text}"
+                    if count_tokens(candidate) <= chunk_size:
+                        chunks.append(candidate)
+                        header_emitted = True
+                        continue
+                    if not header_emitted:
+                        chunks.append(header_text)
+                        header_emitted = True
+                chunks.append(piece.text)
+            continue
+
+        if current_rows:
+            if count_tokens(render_current([row])) <= chunk_size:
+                current_rows.append(row)
+                continue
+            flush_current()
+
+        # current_rows пуст
+        if header_rows:
+            if count_tokens(f"{header_text}\n{row_text}") <= chunk_size:
+                current_rows = [row]
+                continue
+            if not header_emitted:
+                chunks.append(header_text)
+                header_emitted = True
+            chunks.append(row_text)
+            continue
+        current_rows = [row]
+
+    flush_current()
+    if header_rows and not header_emitted and header_text:
+        # Шапка не попала ни в один чанк (например, пустое тело).
+        if count_tokens(header_text) <= chunk_size:
+            chunks.insert(0, header_text)
+        else:
+            chunks.insert(
+                0,
+                "\n".join(
+                    piece.text
+                    for piece in _split_text_pieces(
+                        header_text,
+                        chunk_size,
+                        kind="table",
+                        first_separator="\n",
+                    )
+                    if piece.text.strip()
+                ),
+            )
+    return [chunk for chunk in chunks if chunk.strip()]
+
+
+def _render_units(units: list[_Unit]) -> str:
+    if not units:
+        return ""
+    parts = [units[0].text]
+    for unit in units[1:]:
+        parts.append(unit.separator)
+        parts.append(unit.text)
+    return "".join(parts)
+
+
+def _same_context(a: _Unit, b: _Unit) -> bool:
+    return (
+        a.page == b.page
+        and a.context_id == b.context_id
+        and a.section == b.section
+        and a.heading == b.heading
+    )
+
+
+def _take_overlap_units(
+    previous_units: list[_Unit],
+    next_unit: _Unit,
+    chunk_size: int,
+    overlap: int,
+) -> list[_Unit]:
+    """Подобрать непрерывный хвост предыдущего чанка из целых блоков.
+
+    Overlap никогда не разрывает семантический блок и не пересекает границы
+    разделов/страниц; при нехватке бюджета перекрытие уменьшается вплоть до
+    нуля.
+    """
+    if (
+        overlap <= 0
+        or not previous_units
+        or next_unit.kind in {"heading", "table"}
+        or next_unit.standalone
+        or not next_unit.overlap_allowed
+    ):
+        return []
+    if not _same_context(previous_units[-1], next_unit):
+        return []
+    selected: list[_Unit] = []
+    for unit in reversed(previous_units):
+        if (
+            unit.kind in {"heading", "table"}
+            or unit.standalone
+            or not unit.overlap_allowed
+            or not _same_context(unit, next_unit)
+        ):
+            break
+        trial = [unit, *selected]
+        overlap_text = _render_units(trial)
+        if count_tokens(overlap_text) > overlap:
+            # Целый блок не помещается в бюджет перекрытия — не режем его.
+            break
+        if count_tokens(_render_units([*trial, next_unit])) > chunk_size:
+            break
+        selected = trial
+    return selected
+
+
+def _split_oversized_chunk(
+    content: str, chunk_size: int, meta: _Unit
+) -> list[TextChunk]:
+    parts = split_text_by_tokens(content, chunk_size)
+    chunks: list[TextChunk] = []
+    for part in parts:
+        if not part.strip():
+            continue
+        chunks.append(
+            TextChunk(
+                content=part,
+                chunk_index=0,
+                page=meta.page,
+                section=meta.section,
+                heading=meta.heading,
+                token_count=count_tokens(part),
+            )
+        )
+    return chunks
+
+
+def _pack_units(units: list[_Unit], chunk_size: int, overlap: int) -> list[TextChunk]:
+    chunks: list[TextChunk] = []
+    current: list[_Unit] = []
+    last_units: list[_Unit] = []
+
+    def emit(units_to_emit: list[_Unit]) -> None:
+        nonlocal last_units
+        if not units_to_emit:
+            return
+        meta = units_to_emit[0]
+        content = _render_units(units_to_emit)
+        if not content.strip():
+            return
+        token_count = count_tokens(content)
+        if token_count > chunk_size:
+            # Страховка: контракт размера уже проверялся при нарезке, но
+            # финальный размер обязан соответствовать реальному токенизатору.
+            chunks.extend(_split_oversized_chunk(content, chunk_size, meta))
+            last_units = []
+            return
         chunks.append(
             TextChunk(
                 content=content,
-                chunk_index=index,
+                chunk_index=0,
                 page=meta.page,
                 section=meta.section,
                 heading=meta.heading,
                 token_count=token_count,
             )
         )
-        index += 1
-        last_flushed = prev
-        current = []
-        current_tokens = 0
+        last_units = list(units_to_emit)
 
-    def preload_overlap(next_page: int | None) -> None:
-        nonlocal current, current_tokens
-        if overlap <= 0 or not last_flushed:
-            current = []
-            current_tokens = 0
+    def flush() -> None:
+        nonlocal current
+        if not current:
             return
-        overlap_units = _take_overlap_units(last_flushed, overlap)
-        overlap_units = [
-            u
-            for u in overlap_units
-            if next_page is None or u.page is None or u.page == next_page
-        ]
-        current = overlap_units
-        current_tokens = count_tokens(_render_units(current)) if current else 0
-        if current_tokens >= chunk_size:
-            current = []
-            current_tokens = 0
+        emit(current)
+        current = []
 
-    i = 0
-    while i < len(units):
-        unit = units[i]
-        unit_tokens = count_tokens(unit.text)
+    index = 0
+    iterations = 0
+    max_iterations = len(units) * 4 + 10
+    while index < len(units):
+        iterations += 1
+        if iterations > max_iterations:
+            raise RuntimeError(
+                "Упаковка чанков не завершилась за ожидаемое число шагов"
+            )
+        unit = units[index]
 
-        # Не смешиваем страницы в одном чанке: иначе теряем происхождение.
-        if current:
-            current_page = _chunk_meta(current).page
-            if (
-                unit.page is not None
-                and current_page is not None
-                and unit.page != current_page
-            ):
-                flush()
-                continue
+        if current and not _same_context(current[-1], unit):
+            flush()
+            continue
+
+        if current and (unit.standalone or current[0].standalone):
+            flush()
+            continue
 
         if not current:
-            preload_overlap(unit.page)
-            if current:
-                separator_tokens = 1
-                candidate_tokens = current_tokens + separator_tokens + unit_tokens
-                if candidate_tokens <= chunk_size:
-                    current.append(unit)
-                    current_tokens = candidate_tokens
-                    i += 1
-                    if current_tokens >= chunk_size:
-                        flush()
-                    continue
-                # overlap + unit не помещается целиком — берём часть unit, остаток вернём.
-                available = chunk_size - current_tokens - separator_tokens
-                if available > 0:
-                    head, tail = _split_unit_by_tokens(unit, available)
-                    if head is not None and tail is not None:
-                        current.append(head)
-                        current_tokens = count_tokens(_render_units(current))
-                        units[i] = tail
-                        flush()
-                        continue
-                # overlap слишком большой — сбрасываем overlap.
-                current = []
-                current_tokens = 0
-            current = [unit]
-            current_tokens = unit_tokens
-            i += 1
-            if current_tokens >= chunk_size:
-                flush()
+            if unit.standalone:
+                emit([unit])
+                index += 1
+                continue
+            overlap_units = _take_overlap_units(last_units, unit, chunk_size, overlap)
+            candidate = [*overlap_units, unit]
+            if count_tokens(_render_units(candidate)) > chunk_size:
+                # Уменьшаем перекрытие по целым блокам, не трогая новый блок.
+                while overlap_units:
+                    overlap_units = overlap_units[1:]
+                    candidate = [*overlap_units, unit]
+                    if count_tokens(_render_units(candidate)) <= chunk_size:
+                        break
+                else:
+                    candidate = [unit]
+            if count_tokens(unit.text) > chunk_size:
+                # Не должно случаться после _blocks_to_units; страхуемся.
+                pieces = _split_long_token(unit.text, chunk_size)
+                for piece in pieces:
+                    if piece.strip():
+                        chunks.append(
+                            TextChunk(
+                                content=piece,
+                                chunk_index=0,
+                                page=unit.page,
+                                section=unit.section,
+                                heading=unit.heading,
+                                token_count=count_tokens(piece),
+                            )
+                        )
+                last_units = []
+                index += 1
+                continue
+            current = candidate
+            index += 1
             continue
 
-        separator_tokens = 1  # перенос строки между блоками
-        if current_tokens + separator_tokens + unit_tokens <= chunk_size:
-            current.append(unit)
-            current_tokens += separator_tokens + unit_tokens
-            i += 1
+        candidate = [*current, unit]
+        if count_tokens(_render_units(candidate)) <= chunk_size:
+            current = candidate
+            index += 1
             continue
-
-        # Закрываем текущий чанк; overlap подхватится на следующей итерации.
         flush()
-        continue
+        # Повторная попытка для того же unit (с overlap) на следующей итерации.
 
     flush()
-    # Перенумеруем на случай flush-разбиения.
-    return [
-        TextChunk(
-            content=c.content,
-            chunk_index=i,
-            page=c.page,
-            section=c.section,
-            heading=c.heading,
-            token_count=c.token_count,
-        )
-        for i, c in enumerate(chunks)
-    ]
 
-
-def _take_overlap_units(units: list[_Block], overlap_tokens: int) -> list[_Block]:
-    selected: list[_Block] = []
-    total = 0
-    for unit in reversed(units):
-        # Не тащим heading как overlap-контекст отдельно; он и так будет в section.
-        if unit.kind == "heading":
+    # Финальная проверка контракта: каждый чанк не пуст, token_count точен
+    # и не превышает chunk_size; нумерация последовательная.
+    final: list[TextChunk] = []
+    for chunk in chunks:
+        if not chunk.content.strip():
             continue
-        unit_tokens = count_tokens(unit.text)
-        if selected and total + unit_tokens > overlap_tokens:
-            break
-        selected.insert(0, unit)
-        total += unit_tokens
-        if total >= overlap_tokens:
-            break
-
-    # Если последний добавленный блок превысил бюджет overlap, берём только его хвост.
-    if selected and total > overlap_tokens:
-        tail = _tail_by_tokens(selected[0].text, overlap_tokens)
-        if tail:
-            selected[0] = _Block(
-                text=tail,
-                page=selected[0].page,
-                section=selected[0].section,
-                heading=selected[0].heading,
-                kind=selected[0].kind,
+        if chunk.token_count > chunk_size:
+            meta = _Unit(
+                text="",
+                separator="",
+                page=chunk.page,
+                section=chunk.section,
+                heading=chunk.heading,
+                context_id=(),
+                kind="paragraph",
             )
+            split_chunks = _split_oversized_chunk(chunk.content, chunk_size, meta)
         else:
-            selected = []
-    return selected
-
-
-def _tail_by_tokens(text: str, max_tokens: int) -> str:
-    words = text.split()
-    if not words:
-        return ""
-    selected: list[str] = []
-    total = 0
-    for word in reversed(words):
-        wt = count_tokens(word)
-        if selected and total + wt > max_tokens:
-            break
-        selected.insert(0, word)
-        total += wt
-        if total >= max_tokens:
-            break
-    return " ".join(selected).strip()
-
-
-def _render_units(units: list[_Block]) -> str:
-    parts: list[str] = []
-    seen_headings: set[str] = set()
-    for unit in units:
-        text = unit.text.strip()
-        if not text:
-            continue
-        if unit.kind == "heading":
-            if text in seen_headings:
+            split_chunks = [chunk]
+        for split_chunk in split_chunks:
+            actual_tokens = count_tokens(split_chunk.content)
+            if actual_tokens <= 0:
                 continue
-            seen_headings.add(text)
-        parts.append(text)
-    return "\n\n".join(parts).strip()
+            final.append(
+                TextChunk(
+                    content=split_chunk.content,
+                    chunk_index=len(final),
+                    page=chunk.page,
+                    section=chunk.section,
+                    heading=chunk.heading,
+                    token_count=actual_tokens,
+                )
+            )
+    return final
 
 
-def _chunk_meta(units: list[_Block]) -> _Block:
-    for unit in units:
-        if unit.kind != "heading":
-            return unit
+def _chunk_meta(units: list[_Unit]) -> _Unit:
+    """Метаданные чанка (все unit'ы в чанке имеют один контекст)."""
     return units[0]

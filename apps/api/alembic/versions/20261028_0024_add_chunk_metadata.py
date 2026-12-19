@@ -19,9 +19,7 @@ def upgrade() -> None:
     op.add_column("knowledge_chunk", sa.Column("page", sa.Integer(), nullable=True))
     op.add_column("knowledge_chunk", sa.Column("section", sa.Text(), nullable=True))
     op.add_column("knowledge_chunk", sa.Column("heading", sa.Text(), nullable=True))
-    op.add_column(
-        "knowledge_chunk", sa.Column("source", sa.String(length=500), nullable=True)
-    )
+    op.add_column("knowledge_chunk", sa.Column("source", sa.Text(), nullable=True))
     op.add_column(
         "knowledge_chunk", sa.Column("token_count", sa.Integer(), nullable=True)
     )

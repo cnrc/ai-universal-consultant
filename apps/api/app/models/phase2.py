@@ -7,23 +7,23 @@ from datetime import datetime
 from typing import Optional
 from uuid import UUID
 
+from pgvector.sqlalchemy import Vector
 from sqlalchemy import (
+    BigInteger,
     Boolean,
+    CheckConstraint,
     DateTime,
     ForeignKey,
+    ForeignKeyConstraint,
     Index,
+    Integer,
     String,
     Text,
     UniqueConstraint,
     text,
-    ForeignKeyConstraint,
-    Integer,
-    BigInteger,
-    CheckConstraint,
 )
 from sqlalchemy.dialects.postgresql import BYTEA, JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
-from pgvector.sqlalchemy import Vector
 
 from app.core.enums import TelegramLinkStatus, UserStatus
 from app.db.base import BaseModel, BaseModelNoUpdate
@@ -35,7 +35,7 @@ class CustomerAccount(BaseModelNoUpdate):
     __tablename__ = "customer_account"
 
     name: Mapped[str] = mapped_column(String(255), nullable=False)
-    description: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
     status: Mapped[str] = mapped_column(
         String(50), nullable=False, default="active", server_default=text("'active'")
     )
@@ -80,7 +80,7 @@ class CustomerAccount(BaseModelNoUpdate):
         back_populates="customer_account",
         passive_deletes=True,
     )
-    allowed_import_urls: Mapped[Optional[list[str]]] = mapped_column(
+    allowed_import_urls: Mapped[list[str] | None] = mapped_column(
         JSONB, nullable=True, default=list
     )
 
@@ -98,8 +98,8 @@ class User(BaseModel):
     email: Mapped[str] = mapped_column(String(255), nullable=False)
     # NULL, пока приглашённый сотрудник не принял приглашение и не задал
     # пароль. Постоянный сгенерированный пароль не выдаётся никогда.
-    password_hash: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
-    full_name: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    password_hash: Mapped[str | None] = mapped_column(Text, nullable=True)
+    full_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     role: Mapped[str] = mapped_column(String(50), nullable=False)
     status: Mapped[str] = mapped_column(
         String(20),
@@ -107,22 +107,22 @@ class User(BaseModel):
         default=UserStatus.ACTIVE.value,
         server_default=text("'active'"),
     )
-    last_login: Mapped[Optional[datetime]] = mapped_column(
+    last_login: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
-    telegram_user_id: Mapped[Optional[int]] = mapped_column(
+    telegram_user_id: Mapped[int | None] = mapped_column(
         BigInteger, nullable=True, index=True
     )
     # Подготовка к Telegram linking: контакт, состояние привязки и момент
     # подтверждения. Сама привязка через бота реализуется отдельной задачей.
-    telegram_username: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    telegram_username: Mapped[str | None] = mapped_column(String(32), nullable=True)
     telegram_link_status: Mapped[str] = mapped_column(
         String(20),
         nullable=False,
         default=TelegramLinkStatus.UNLINKED.value,
         server_default=text("'unlinked'"),
     )
-    telegram_linked_at: Mapped[Optional[datetime]] = mapped_column(
+    telegram_linked_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
 
@@ -184,16 +184,16 @@ class UserInvite(BaseModel):
     expires_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False
     )
-    used_at: Mapped[Optional[datetime]] = mapped_column(
+    used_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
-    revoked_at: Mapped[Optional[datetime]] = mapped_column(
+    revoked_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
     # Кто выдал приглашение. Обычный FK (без customer_id): admin платформы
     # может работать с чужим tenant через X-Tenant-ID, поэтому его user
     # принадлежит другому customer_id.
-    created_by_user_id: Mapped[Optional[UUID]] = mapped_column(
+    created_by_user_id: Mapped[UUID | None] = mapped_column(
         ForeignKey("user.id", ondelete="SET NULL"), nullable=True
     )
 
@@ -228,7 +228,7 @@ class LlmProviderConfig(BaseModel):
     provider_type: Mapped[str] = mapped_column(String(50), nullable=False)
     model_name: Mapped[str] = mapped_column(String(100), nullable=False)
     api_key_encrypted: Mapped[bytes] = mapped_column(BYTEA, nullable=False)
-    settings: Mapped[Optional[dict]] = mapped_column(JSONB, nullable=True)
+    settings: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
 
     __table_args__ = (
         UniqueConstraint(
@@ -286,17 +286,17 @@ class Agent(BaseModel):
         nullable=False,
         index=True,
     )
-    provider_config_id: Mapped[Optional[UUID]] = mapped_column(
+    provider_config_id: Mapped[UUID | None] = mapped_column(
         ForeignKey("llm_provider_config.id"), nullable=True
     )
-    prompt_template_id: Mapped[Optional[UUID]] = mapped_column(
+    prompt_template_id: Mapped[UUID | None] = mapped_column(
         ForeignKey("prompt_template.id"), nullable=True
     )
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     is_active: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=True, server_default=text("true")
     )
-    tone_of_voice: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    tone_of_voice: Mapped[str | None] = mapped_column(String(100), nullable=True)
 
     __table_args__ = (
         UniqueConstraint("customer_id", "name", name="uq_agent_customer_name"),
@@ -398,7 +398,7 @@ class KnowledgeDocument(BaseModel):
         Text,
         nullable=False,
     )
-    source_url: Mapped[Optional[str]] = mapped_column(
+    source_url: Mapped[str | None] = mapped_column(
         Text,
         nullable=True,
     )
@@ -429,29 +429,29 @@ class KnowledgeDocument(BaseModel):
         server_default=text("0"),
     )
 
-    started_at: Mapped[Optional[datetime]] = mapped_column(
+    started_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True),
         nullable=True,
     )
-    finished_at: Mapped[Optional[datetime]] = mapped_column(
+    finished_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True),
         nullable=True,
     )
-    parsed_at: Mapped[Optional[datetime]] = mapped_column(
+    parsed_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True),
         nullable=True,
     )
 
-    error_code: Mapped[Optional[str]] = mapped_column(
+    error_code: Mapped[str | None] = mapped_column(
         String(50),
         nullable=True,
     )
-    error_message: Mapped[Optional[str]] = mapped_column(
+    error_message: Mapped[str | None] = mapped_column(
         Text,
         nullable=True,
     )
 
-    parsed_artifact_path: Mapped[Optional[str]] = mapped_column(
+    parsed_artifact_path: Mapped[str | None] = mapped_column(
         Text,
         nullable=True,
     )
@@ -530,7 +530,7 @@ class KnowledgeChunk(BaseModel):
 
     chunk_index: Mapped[int] = mapped_column(Integer, nullable=False)
     content: Mapped[str] = mapped_column(Text, nullable=False)
-    embedding: Mapped[Optional[Vector]] = mapped_column(Vector(1536), nullable=True)
+    embedding: Mapped[Vector | None] = mapped_column(Vector(1536), nullable=True)
     embedding_version: Mapped[str | None] = mapped_column(String(50), nullable=True)
     document_version: Mapped[int] = mapped_column(
         Integer,
@@ -538,11 +538,11 @@ class KnowledgeChunk(BaseModel):
         default=1,
         server_default=text("1"),
     )
-    page: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
-    section: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
-    heading: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
-    source: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
-    token_count: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    page: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    section: Mapped[str | None] = mapped_column(Text, nullable=True)
+    heading: Mapped[str | None] = mapped_column(Text, nullable=True)
+    source: Mapped[str | None] = mapped_column(Text, nullable=True)
+    token_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
     __table_args__ = (
         ForeignKeyConstraint(
@@ -599,7 +599,7 @@ class PipelineOutbox(BaseModel):
     attempts: Mapped[int] = mapped_column(
         Integer, nullable=False, default=0, server_default=text("0")
     )
-    last_error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     __table_args__ = (
         ForeignKeyConstraint(

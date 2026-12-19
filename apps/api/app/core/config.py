@@ -10,14 +10,20 @@ import binascii
 import json
 from typing import Literal
 
-from pydantic import Field, field_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
-
 from kombu import Queue
+from pydantic import Field, field_validator, model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
 
 APP_ENCRYPTION_KEY_LENGTH = 32
 DEFAULT_APP_ENCRYPTION_KEY = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
 DEFAULT_APP_ENCRYPTION_KEYS = '{"v1": "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="}'
+
+# Известные входные лимиты embedding-моделей (в токенах).
+KNOWN_EMBEDDING_MODEL_INPUT_LIMITS: dict[str, int] = {
+    "text-embedding-ada-002": 8191,
+    "text-embedding-3-small": 8191,
+    "text-embedding-3-large": 8191,
+}
 
 
 def _decode_app_encryption_key(value: str) -> bytes:
@@ -269,7 +275,9 @@ class Settings(BaseSettings):
 
         for version, key_str in keys_dict.items():
             if not isinstance(version, str) or not isinstance(key_str, str):
-                raise ValueError("Keys and values in JSON must be strings")
+                raise ValueError(  # noqa: TRY004
+                    "Keys and values in JSON must be strings"
+                )
             _decode_app_encryption_key(key_str)
 
         return v
@@ -288,7 +296,7 @@ class Settings(BaseSettings):
         keys_json = info.data.get("APP_ENCRYPTION_KEYS", DEFAULT_APP_ENCRYPTION_KEYS)
         try:
             keys_dict = json.loads(keys_json)
-        except Exception:
+        except (json.JSONDecodeError, TypeError):
             return v
 
         if v not in keys_dict:
@@ -380,6 +388,12 @@ class Settings(BaseSettings):
         description="Перекрытие между соседними чанками в токенах",
     )
 
+    EMBEDDING_MAX_INPUT_TOKENS: int = Field(
+        default=8191,
+        gt=0,
+        description="Максимальный лимит токенов на один вход embedding-модели",
+    )
+
     PRICING_IMPORT_MAX_FILE_SIZE: int = Field(
         default=50 * 1024 * 1024,
         description="Максимальный размер импортируемого файла прайс-листа в байтах (по умолчанию 50 МБ)",
@@ -422,6 +436,15 @@ class Settings(BaseSettings):
     EMBEDDING_MODEL: str = Field(
         default="text-embedding-ada-002",
         description="Модель эмбеддингов",
+    )
+
+    EMBEDDING_TOKENIZER_ENCODING: str | None = Field(
+        default=None,
+        description=(
+            "Явное имя tiktoken-кодировки для моделей, которых нет в маппинге "
+            "tiktoken (например, cl100k_base). Если не задано и модель "
+            "неизвестна, используется консервативный fallback по UTF-8 байтам."
+        ),
     )
 
     EMBEDDING_API_URL: str | None = Field(
@@ -484,9 +507,30 @@ class Settings(BaseSettings):
     )
 
     CHUNKING_VERSION: str = Field(
-        default="v2",
+        default="v3",
         description="Версия алгоритма чанкинга",
     )
+
+    @model_validator(mode="after")
+    def validate_chunking_settings(self) -> "Settings":
+        if self.KNOWLEDGE_CHUNK_OVERLAP >= self.KNOWLEDGE_CHUNK_SIZE:
+            raise ValueError(
+                "KNOWLEDGE_CHUNK_OVERLAP must be less than KNOWLEDGE_CHUNK_SIZE"
+            )
+        limit = self.embedding_input_token_limit()
+        if self.KNOWLEDGE_CHUNK_SIZE > limit:
+            raise ValueError(
+                "KNOWLEDGE_CHUNK_SIZE must not exceed the embedding model "
+                f"input limit ({limit} tokens)"
+            )
+        return self
+
+    def embedding_input_token_limit(self) -> int:
+        """Эффективный лимит входа embedding-модели в токенах."""
+        known = KNOWN_EMBEDDING_MODEL_INPUT_LIMITS.get(self.EMBEDDING_MODEL)
+        if known is not None:
+            return min(self.EMBEDDING_MAX_INPUT_TOKENS, known)
+        return self.EMBEDDING_MAX_INPUT_TOKENS
 
     EMBEDDING_REQUEST_TIMEOUT_SECONDS: float | None = Field(
         default=None,

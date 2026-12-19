@@ -1,12 +1,12 @@
 import asyncio
 import hashlib
 import logging
+import re
 import time
-from datetime import datetime, timezone
-from typing import NoReturn, Optional
+from datetime import UTC, datetime
+from typing import Any, NoReturn
 from uuid import UUID
 
-from app.integrations.storage.paths import PARSED_ARTIFACT_SUFFIX
 from celery import shared_task
 from celery.exceptions import MaxRetriesExceededError, Retry
 from sqlalchemy import delete, func, select
@@ -22,10 +22,20 @@ from app.core.enums import (
 from app.core.request_context import TimeBudget
 from app.db.session import SessionLocal
 from app.integrations.storage.factory import get_storage_client
+from app.integrations.storage.paths import PARSED_ARTIFACT_SUFFIX
 from app.models.phase2 import KnowledgeChunk, KnowledgeDocument
 from app.tasks.chunker import chunk_text, get_chunking_version
+from app.tasks.document_blocks import (
+    ExtractedDocument,
+    deserialize_extracted_document,
+    serialize_extracted_document,
+)
 from app.tasks.embeddings import create_embedding_adapter
-from app.tasks.extractor import get_extractor, get_parser_version
+from app.tasks.extractor import (
+    EmptyDocumentError,
+    get_extractor,
+    get_parser_version,
+)
 from app.tasks.outbox import (
     STAGE_TASK_CHUNK,
     STAGE_TASK_EMBED,
@@ -38,9 +48,77 @@ from app.tasks.tracker import TaskTracker
 
 logger = logging.getLogger(__name__)
 
+# Legacy plain-text артефакты PDF могли содержать только служебные маркеры
+# страниц. Для структурированных артефактов такие строки — обычный
+# пользовательский текст (TXT/DOCX), поэтому проверка применяется только к
+# legacy plain-text представлению.
+_LEGACY_SERVICE_MARKER_LINES = (
+    re.compile(r"^\[Страница\s+\d+\]$"),
+    re.compile(r"^\ue000PAGE:\d+\ue001$"),
+)
+
+
+def _is_service_marker_only_artifact(raw: str) -> bool:
+    lines = [line.strip() for line in raw.splitlines() if line.strip()]
+    return bool(lines) and all(
+        any(pattern.match(line) for pattern in _LEGACY_SERVICE_MARKER_LINES)
+        for line in lines
+    )
+
 
 def _compute_content_hash(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8", errors="replace")).hexdigest()
+
+
+def _extract_document_content(extractor, file_bytes: bytes) -> ExtractedDocument | str:
+    """Извлечь структурированный документ; поддержать legacy test-double'ы.
+
+    Реальные экстракторы реализуют ``extract_document``. Если тестовая
+    заглушка настроена только на ``extract`` (или вернула не наш тип),
+    используем совместимый plain-text путь.
+    """
+    extract_document = getattr(extractor, "extract_document", None)
+    if callable(extract_document):
+        result = extract_document(file_bytes)
+        if isinstance(result, (ExtractedDocument, str)):
+            return result
+    legacy_result = extractor.extract(file_bytes)
+    if not isinstance(legacy_result, (ExtractedDocument, str)):
+        raise TypeError("Экстрактор вернул неподдерживаемый тип результата")
+    return legacy_result
+
+
+def _serialize_extraction_result(result: ExtractedDocument | str) -> str:
+    """Проверить наличие содержимого и сериализовать parsed-артефакт."""
+    if isinstance(result, ExtractedDocument):
+        if not result.has_indexable_content():
+            raise EmptyDocumentError(
+                "Документ не содержит извлекаемого текста для индексации"
+            )
+        return serialize_extracted_document(result)
+    if not result.strip():
+        raise EmptyDocumentError(
+            "Документ не содержит извлекаемого текста для индексации"
+        )
+    return result
+
+
+def _prepare_artifact_for_chunking(
+    raw_artifact: str,
+) -> tuple[ExtractedDocument | str, str]:
+    """Вернуть источник для chunk_text и канонический текст для content_hash."""
+    extracted = deserialize_extracted_document(raw_artifact)
+    if extracted is not None:
+        if not extracted.has_indexable_content():
+            raise EmptyDocumentError(
+                "Документ не содержит извлекаемого текста для индексации"
+            )
+        return extracted, serialize_extracted_document(extracted)
+    if _is_service_marker_only_artifact(raw_artifact):
+        raise EmptyDocumentError(
+            "Документ не содержит извлекаемого текста для индексации"
+        )
+    return raw_artifact, raw_artifact
 
 
 def _current_embedding_meta() -> dict:
@@ -101,9 +179,7 @@ async def _is_document_cancellable(
     doc = await session.get(KnowledgeDocument, doc_uuid, populate_existing=True)
     if doc is None or doc.customer_id != cust_uuid:
         return True
-    if doc.status not in expected_statuses:
-        return True
-    return False
+    return doc.status not in expected_statuses
 
 
 async def _mark_parent_terminal_failure(
@@ -122,7 +198,7 @@ async def _mark_parent_terminal_failure(
             doc.status = DocumentStatus.FAILED.value
             doc.error_code = _STAGE_TO_CODE[stage]
             doc.error_message = message
-            doc.finished_at = datetime.now(timezone.utc)
+            doc.finished_at = datetime.now(UTC)
         tracker = TaskTracker(
             session=session,
             task_id=task_id,
@@ -251,7 +327,7 @@ def parse_document(self, document_id: str, customer_id: str) -> str:
             )
         )
         raise
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         _retry_or_mark_terminal_failure(
             self,
             exc,
@@ -282,7 +358,7 @@ async def _run_parsing(document_id: str, customer_id: str, task_id: str) -> None
             return
 
         doc.status = DocumentStatus.PARSING
-        doc.started_at = doc.started_at or datetime.now(timezone.utc)
+        doc.started_at = doc.started_at or datetime.now(UTC)
         await session.commit()
 
         tracker = TaskTracker(
@@ -308,18 +384,19 @@ async def _run_parsing(document_id: str, customer_id: str, task_id: str) -> None
             storage = get_storage_client()
             file_bytes = storage.get_bytes(doc.file_path)
             extractor = get_extractor(doc.file_name)
-            raw_text = extractor.extract(file_bytes)
+            extraction_result = _extract_document_content(extractor, file_bytes)
+            artifact_text = _serialize_extraction_result(extraction_result)
 
             artifact_key = doc.file_path + PARSED_ARTIFACT_SUFFIX
             storage.put_bytes(
                 key=artifact_key,
-                data=raw_text.encode("utf-8"),
+                data=artifact_text.encode("utf-8"),
                 content_type="text/plain; charset=utf-8",
             )
 
             doc.parsed_artifact_path = artifact_key
             doc.parser_version = get_parser_version()
-            doc.parsed_at = datetime.now(timezone.utc)
+            doc.parsed_at = datetime.now(UTC)
             doc.status = DocumentStatus.PARSED
             doc.progress = 25
             await tracker.progress(percent=25, stage=TaskStage.PARSE)
@@ -341,7 +418,7 @@ async def _run_parsing(document_id: str, customer_id: str, task_id: str) -> None
 
             # Fast path: публикуем сразу, не дожидаясь тика beat.
             await dispatch_entries(session, [entry_id])
-        except Exception:
+        except Exception:  # noqa: TRY203
             raise
 
 
@@ -354,7 +431,7 @@ async def _run_parsing(document_id: str, customer_id: str, task_id: str) -> None
     soft_time_limit=540,
 )
 def chunk_document(
-    self, document_id: str, customer_id: str, parent_task_id: Optional[str] = None
+    self, document_id: str, customer_id: str, parent_task_id: str | None = None
 ) -> str:
     child_id: str = self.request.id
     tid: str = parent_task_id or child_id
@@ -386,7 +463,7 @@ def chunk_document(
             )
         )
         raise
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         _retry_or_mark_terminal_failure(
             self,
             exc,
@@ -442,17 +519,24 @@ async def _run_chunking(
             # issue #72: reuse artifact только при неизменном parser_version
             parser_version = get_parser_version()
             if doc.parsed_artifact_path and doc.parser_version == parser_version:
-                raw_text = storage.get_bytes(doc.parsed_artifact_path).decode("utf-8")
+                raw_artifact = storage.get_bytes(doc.parsed_artifact_path).decode(
+                    "utf-8"
+                )
             else:
                 file_bytes = storage.get_bytes(doc.file_path)
-                raw_text = get_extractor(doc.file_name).extract(file_bytes)
+                extraction_result = _extract_document_content(
+                    get_extractor(doc.file_name), file_bytes
+                )
+                raw_artifact = _serialize_extraction_result(extraction_result)
                 if doc.parsed_artifact_path:
                     storage.put_bytes(
                         key=doc.parsed_artifact_path,
-                        data=raw_text.encode("utf-8"),
+                        data=raw_artifact.encode("utf-8"),
                         content_type="text/plain; charset=utf-8",
                     )
                     doc.parser_version = parser_version
+
+            chunk_source, hash_source = _prepare_artifact_for_chunking(raw_artifact)
 
             if await _is_document_cancellable(
                 session, doc_uuid, cust_uuid, (DocumentStatus.CHUNKING,)
@@ -465,7 +549,7 @@ async def _run_chunking(
 
             embed_meta = _current_embedding_meta()
             chunk_meta = _current_chunking_meta()
-            new_content_hash = _compute_content_hash(raw_text)
+            new_content_hash = _compute_content_hash(hash_source)
 
             if _is_vectorization_up_to_date(
                 doc, embed_meta, chunk_meta, expected_content_hash=new_content_hash
@@ -494,10 +578,15 @@ async def _run_chunking(
                 return
 
             chunks = chunk_text(
-                text=raw_text,
+                text=chunk_source,
                 chunk_size=settings.KNOWLEDGE_CHUNK_SIZE,
                 overlap=settings.KNOWLEDGE_CHUNK_OVERLAP,
             )
+
+            if not chunks:
+                raise ValueError(
+                    "Документ не содержит извлекаемого текста для индексации"
+                )
 
             chunk_ver = chunk_meta["version"]
 
@@ -527,21 +616,37 @@ async def _run_chunking(
             await session.flush()
 
             source = doc.source_url or doc.file_name
-            for chunk in chunks:
+            raw_chunks: list[Any] = list(chunks)
+            for position, chunk in enumerate(raw_chunks):
+                if isinstance(chunk, str):
+                    # Совместимость с legacy-заглушками chunk_text в тестах.
+                    chunk_index = position
+                    content = chunk
+                    page = None
+                    section = None
+                    heading = None
+                    token_count = None
+                else:
+                    chunk_index = chunk.chunk_index
+                    content = chunk.content
+                    page = chunk.page
+                    section = chunk.section
+                    heading = chunk.heading
+                    token_count = chunk.token_count
                 session.add(
                     KnowledgeChunk(
                         customer_id=cust_uuid,
                         document_id=doc_uuid,
-                        chunk_index=chunk.chunk_index,
-                        content=chunk.content,
+                        chunk_index=chunk_index,
+                        content=content,
                         embedding=None,
                         embedding_version=None,
                         document_version=target_version,
-                        page=chunk.page,
-                        section=chunk.section,
-                        heading=chunk.heading,
+                        page=page,
+                        section=section,
+                        heading=heading,
                         source=source,
-                        token_count=chunk.token_count,
+                        token_count=token_count,
                     )
                 )
 
@@ -571,7 +676,7 @@ async def _run_chunking(
             # Fast path: публикуем сразу, не дожидаясь тика beat.
             await dispatch_entries(session, [entry_id])
 
-        except Exception:
+        except Exception:  # noqa: TRY203
             raise
 
 
@@ -587,7 +692,7 @@ def embed_document(
     self,
     document_id: str,
     customer_id: str,
-    parent_task_id: Optional[str] = None,
+    parent_task_id: str | None = None,
 ) -> str:
     child_id: str = self.request.id
     tid: str = parent_task_id or child_id
@@ -619,7 +724,7 @@ def embed_document(
             )
         )
         raise
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         _retry_or_mark_terminal_failure(
             self,
             exc,
@@ -721,7 +826,6 @@ async def _run_embedding(
                 )
                 or 0
             )
-
             adapter = create_embedding_adapter()
             started_at = time.monotonic()
 
@@ -738,6 +842,8 @@ async def _run_embedding(
             chunks = list(pending.scalars().all())
 
             if not chunks:
+                if total_chunks <= 0:
+                    raise ValueError("Документ не содержит фрагментов для векторизации")
                 doc.status = DocumentStatus.EMBEDDED
                 doc.embedded_chunk_count = total_chunks
                 doc.progress = 75
@@ -825,7 +931,7 @@ async def _run_embedding(
             # Fast path: публикуем сразу, не дожидаясь тика beat.
             await dispatch_entries(session, [entry_id])
 
-        except Exception:
+        except Exception:  # noqa: TRY203
             raise
 
 
@@ -838,7 +944,7 @@ async def _run_embedding(
     soft_time_limit=240,
 )
 def index_document(
-    self, document_id: str, customer_id: str, parent_task_id: Optional[str] = None
+    self, document_id: str, customer_id: str, parent_task_id: str | None = None
 ) -> str:
     child_id: str = self.request.id
     tid: str = parent_task_id or child_id
@@ -870,7 +976,7 @@ def index_document(
             )
         )
         raise
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         _retry_or_mark_terminal_failure(
             self,
             exc,
@@ -935,6 +1041,10 @@ async def _run_indexing(
             unembedded = result.scalar() or 0
             if unembedded:
                 raise RuntimeError(f"{unembedded} chunks without embeddings")
+            if not doc.chunk_count:
+                raise RuntimeError(
+                    "Document has no indexable chunks and cannot become ready"
+                )
 
             if await _is_document_cancellable(
                 session, doc_uuid, cust_uuid, (DocumentStatus.INDEXING,)
@@ -948,7 +1058,7 @@ async def _run_indexing(
             doc.active_document_version = target_version
             doc.status = DocumentStatus.READY
             doc.progress = 100
-            doc.finished_at = datetime.now(timezone.utc)
+            doc.finished_at = datetime.now(UTC)
             await tracker.complete(TaskStage.INDEX)
             await session.commit()
 
@@ -960,5 +1070,5 @@ async def _run_indexing(
                 )
             )
             await session.commit()
-        except Exception:
+        except Exception:  # noqa: TRY203
             raise
