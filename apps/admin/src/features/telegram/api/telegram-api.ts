@@ -5,8 +5,18 @@ import { apiClient } from '@/api/client';
  * Ответы содержат masked state — полного токена и webhook secret в них нет.
  */
 
-export type TelegramConnectionStatus = 'not_connected' | 'active' | 'webhook_error';
-export type TelegramWebhookStatus = 'not_configured' | 'configured' | 'error';
+export type TelegramConnectionStatus =
+  | 'not_connected'
+  | 'active'
+  | 'webhook_error'
+  | 'legacy_unverified'
+  | 'pending';
+export type TelegramWebhookStatus =
+  | 'not_configured'
+  | 'pending'
+  | 'configured'
+  | 'error'
+  | 'legacy_unverified';
 
 export interface TelegramBotInfo {
   bot_id: number;
@@ -18,6 +28,9 @@ export interface TelegramWebhookState {
   status: TelegramWebhookStatus;
   configured_at: string | null;
   last_error: string | null;
+  verified_at?: string | null;
+  verified?: boolean;
+  cleanup_pending?: boolean;
 }
 
 export interface TelegramConnectionState {
@@ -28,6 +41,7 @@ export interface TelegramConnectionState {
   token_masked: string | null;
   verified_at: string | null;
   webhook: TelegramWebhookState;
+  last_error?: string | null;
 }
 
 export interface TelegramTokenCheck {
@@ -42,21 +56,35 @@ export const telegramApi = {
   getState: (agentId: string, signal?: AbortSignal) =>
     apiClient<TelegramConnectionState>(base(agentId), { signal }),
 
-  checkToken: (agentId: string, botToken: string) =>
+  checkToken: (agentId: string, botToken: string, signal?: AbortSignal) =>
     apiClient<TelegramTokenCheck>(`${base(agentId)}/check`, {
       method: 'POST',
       body: JSON.stringify({ bot_token: botToken }),
+      signal,
     }),
 
-  connect: (agentId: string, botToken: string) =>
+  connect: (agentId: string, botToken: string, signal?: AbortSignal) =>
     apiClient<TelegramConnectionState>(base(agentId), {
       method: 'PUT',
       body: JSON.stringify({ bot_token: botToken }),
+      signal,
     }),
 
-  retryWebhook: (agentId: string) =>
-    apiClient<TelegramConnectionState>(`${base(agentId)}/webhook`, { method: 'POST' }),
+  retryWebhook: (agentId: string, signal?: AbortSignal) =>
+    apiClient<TelegramConnectionState>(`${base(agentId)}/webhook`, {
+      method: 'POST',
+      signal,
+    }),
 
-  disconnect: (agentId: string) =>
-    apiClient<TelegramConnectionState>(base(agentId), { method: 'DELETE' }),
+  verifyWebhook: (agentId: string, signal?: AbortSignal) =>
+    apiClient<TelegramConnectionState>(`${base(agentId)}/webhook/verify`, {
+      method: 'POST',
+      signal,
+    }),
+
+  disconnect: (agentId: string, signal?: AbortSignal) =>
+    apiClient<TelegramConnectionState>(base(agentId), {
+      method: 'DELETE',
+      signal,
+    }),
 };

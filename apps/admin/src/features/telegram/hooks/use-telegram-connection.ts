@@ -1,4 +1,5 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useCallback, useRef } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTenant } from '@/providers/TenantProvider';
 import { telegramApi, type TelegramConnectionState } from '../api/telegram-api';
 
@@ -6,16 +7,19 @@ export const telegramConnectionKey = (agentId: string, tenantId?: string | null)
   ['telegram-connection', tenantId ?? null, agentId] as const;
 
 /**
- * Состояние подключения Telegram-бота агента + мутации.
+ * Состояние подключения Telegram-бота агента + некэшируемые операции.
  *
- * Мутации, принимающие Bot Token, создаются с gcTime: 0, а вызывающий код
- * обязан вызвать reset() после завершения: иначе react-query хранит
- * `variables` (то есть токен) в кэше мутаций.
+ * ВАЖНО: здесь намеренно нет useMutation для операций с Bot Token/состоянием.
+ * React Query mutation cache хранит `variables` (а значит и токен) в памяти
+ * devtools; вместо этого хуки возвращают обычные async-функции, а результат
+ * явно кладётся в кэш состояния (только masked state) через onState.
  */
 export function useTelegramConnection(agentId: string, enabled = true) {
   const queryClient = useQueryClient();
   const { currentTenantId } = useTenant();
   const key = telegramConnectionKey(agentId, currentTenantId);
+  const keyRef = useRef(key);
+  keyRef.current = key;
 
   const stateQuery = useQuery({
     queryKey: key,
@@ -24,30 +28,53 @@ export function useTelegramConnection(agentId: string, enabled = true) {
     // Состояние может поменять другой администратор — не держим его в кэше долго.
     staleTime: 0,
     gcTime: 30_000,
+    refetchOnWindowFocus: false,
   });
 
-  const setState = (state: TelegramConnectionState) => queryClient.setQueryData(key, state);
+  const applyState = useCallback((state: TelegramConnectionState) => {
+    queryClient.setQueryData(keyRef.current, state);
+  }, [queryClient]);
 
-  const checkToken = useMutation({
-    mutationFn: (botToken: string) => telegramApi.checkToken(agentId, botToken),
-    gcTime: 0,
-  });
+  const fetchConnectionState = useCallback(async () => {
+    const result = await stateQuery.refetch();
+    return result.data ?? null;
+  }, [stateQuery]);
 
-  const connect = useMutation({
-    mutationFn: (botToken: string) => telegramApi.connect(agentId, botToken),
-    gcTime: 0,
-    onSuccess: setState,
-  });
+  const checkToken = useCallback(
+    (token: string, signal?: AbortSignal) =>
+      telegramApi.checkToken(agentId, token, signal),
+    [agentId]
+  );
 
-  const retryWebhook = useMutation({
-    mutationFn: () => telegramApi.retryWebhook(agentId),
-    onSuccess: setState,
-  });
+  const connectToken = useCallback(
+    (token: string, signal?: AbortSignal) =>
+      telegramApi.connect(agentId, token, signal),
+    [agentId]
+  );
 
-  const disconnect = useMutation({
-    mutationFn: () => telegramApi.disconnect(agentId),
-    onSuccess: setState,
-  });
+  const retryWebhook = useCallback(
+    (signal?: AbortSignal) => telegramApi.retryWebhook(agentId, signal),
+    [agentId]
+  );
 
-  return { stateQuery, checkToken, connect, retryWebhook, disconnect };
+  const verifyWebhook = useCallback(
+    (signal?: AbortSignal) => telegramApi.verifyWebhook(agentId, signal),
+    [agentId]
+  );
+
+  const disconnect = useCallback(
+    (signal?: AbortSignal) => telegramApi.disconnect(agentId, signal),
+    [agentId]
+  );
+
+  return {
+    stateQuery,
+    applyState,
+    fetchConnectionState,
+    checkToken,
+    connectToken,
+    retryWebhook,
+    verifyWebhook,
+    disconnect,
+  };
 }
