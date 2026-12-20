@@ -5,6 +5,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.repositories.customer_account import CustomerAccountRepository
+from app.repositories.telegram import list_bot_configs_for_customer
 from app.schemas.customer_account import (
     CustomerAccountCreate,
     CustomerAccountCreateWithManager,
@@ -13,6 +14,12 @@ from app.schemas.customer_account import (
 from app.models.phase2 import CustomerAccount, User
 from app.services.audit import AuditAction, AuditEvent, record_audit_events
 from app.services.managers import IssuedInvite, ManagerService
+from app.services.telegram_connection import (
+    TelegramWebhookRemovalError,
+    config_known_bot_ids,
+)
+from app.services.telegram_lifecycle import cleanup_single_config_webhook
+from app.services.telegram_locks import acquire_telegram_locks, collect_lock_names
 
 
 class OrganizationNameTakenError(Exception):
@@ -92,10 +99,48 @@ class CustomerAccountService:
         return instance
 
     async def delete(self, id: UUID) -> bool:
-        result = await self._repo.delete(id)
-        if result:
-            await self._session.commit()
-        return result
+        # При удалении организации каскад БД удалил бы telegram_bot_config,
+        # не сняв webhook в Telegram. Снимаем подтверждённо под locks; при
+        # временной ошибке удаление не выполняем, credentials остаются для
+        # повтора.
+        for _ in range(4):
+            await self._session.rollback()
+            pre_configs = await list_bot_configs_for_customer(self._session, id)
+            pre_signature = [
+                (cfg.id, tuple(config_known_bot_ids(cfg))) for cfg in pre_configs
+            ]
+            bot_ids: list[int | None] = []
+            for cfg in pre_configs:
+                bot_ids.extend(config_known_bot_ids(cfg))
+            lock_names = collect_lock_names(
+                customer_id=id,
+                bot_ids=bot_ids,
+            )
+            for cfg in pre_configs:
+                lock_names.append(f"agent:{cfg.agent_id}")
+            restart = False
+            async with acquire_telegram_locks(self._session, *lock_names):
+                await self._session.rollback()
+                configs = await list_bot_configs_for_customer(self._session, id)
+                signature = [
+                    (cfg.id, tuple(config_known_bot_ids(cfg))) for cfg in configs
+                ]
+                if signature != pre_signature:
+                    restart = True
+                else:
+                    for cfg in configs:
+                        await cleanup_single_config_webhook(self._session, cfg)
+                    result = await self._repo.delete(id)
+                    if result:
+                        await self._session.commit()
+                    return result
+            if not restart:
+                break
+        raise TelegramWebhookRemovalError(
+            409,
+            "connection_changed",
+            "Состояние подключения изменилось во время удаления. Повторите попытку.",
+        )
 
     async def get_allowed_import_urls(self, customer_id: UUID) -> List[str]:
         """
