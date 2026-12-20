@@ -4,6 +4,7 @@ from uuid import UUID, uuid4
 import pytest
 
 from app.api.v1.routers.telegram import telegram_webhook
+from app.core.crypto import encrypt_value
 from app.models.telegram import TelegramBotConfig
 from app.schemas.agent import AgentReplyResponse
 from app.schemas.telegram import (
@@ -16,6 +17,8 @@ from app.schemas.telegram import (
 from app.services.telegram import TelegramService
 
 pytestmark = pytest.mark.unit
+
+UNIT_TOKEN = "123456789:AAH_unit_test_token_0123456789abcdef"
 
 
 @pytest.fixture
@@ -34,8 +37,17 @@ def bot_config(customer_id: UUID, agent_id: UUID) -> MagicMock:
     config.id = uuid4()
     config.customer_id = customer_id
     config.agent_id = agent_id
-    config.bot_token_encrypted = b"v1:encrypted_token"
+    config.bot_telegram_id = 123456789
+    config.pending_bot_telegram_id = None
+    config.pending_operation = None
+    config.pending_webhook_secret_token = None
+    config.pending_bot_token_encrypted = None
+    config.bot_username = "unit_bot"
+    config.bot_first_name = "Unit Bot"
+    # В router-тесте decrypt_value не патчится, поэтому шифртекст реальный.
+    config.bot_token_encrypted = encrypt_value(UNIT_TOKEN)
     config.is_active = True
+    config.webhook_status = "configured"
     config.webhook_secret_token = None
     return config
 
