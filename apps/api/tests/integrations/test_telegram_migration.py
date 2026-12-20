@@ -1,0 +1,281 @@
+"""Миграция 0024: legacy-подключения, уникальность бота, dedup и очередь снятия.
+
+Спускаем схему до 0023, вставляем legacy-строки (как после старого seed/.env),
+поднимаем 0024 и проверяем:
+- наличие webhook_secret_token НЕ делает legacy-подключение «настроенным»:
+  строки получают legacy_unverified, configured_at/verified_at = NULL;
+- is_active/секрет/токен сохраняются (рабочие legacy-подключения не теряются);
+- bot_telegram_id NULL допускается для нескольких legacy-строк, но
+  не-NULL значения уникальны глобально;
+- telegram_processed_update получает telegram_bot_id и уникальность
+  (telegram_bot_id, update_id), старый уникальный ключ по bot_id снят;
+- таблица telegram_webhook_removal создаётся;
+- downgrade возвращает старую схему.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+
+import alembic.command
+import alembic.config
+import pytest
+from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
+
+from app.core.config import settings
+from app.core.crypto import encrypt_value
+
+API_DIR = Path(__file__).resolve().parents[2]
+
+pytestmark = pytest.mark.integration
+
+
+def _alembic_config() -> alembic.config.Config:
+    cfg = alembic.config.Config(str(API_DIR / "alembic.ini"))
+    cfg.set_main_option("script_location", str(API_DIR / "alembic"))
+    cfg.cmd_opts = argparse.Namespace(x=["test=true"])
+    return cfg
+
+
+async def test_telegram_migration_handles_legacy_rows_and_constraints(
+    integration_session_factory,
+):
+    if "test" not in settings.TEST_DATABASE_URL:
+        pytest.fail("Migration tests must run only against test database. ")
+
+    cfg = _alembic_config()
+
+    def _downgrade() -> None:
+        alembic.command.downgrade(cfg, "0023")
+
+    def _upgrade() -> None:
+        alembic.command.upgrade(cfg, "head")
+
+    try:
+        await asyncio.to_thread(_downgrade)
+
+        org_id = uuid.uuid4()
+        agent1 = uuid.uuid4()
+        agent2 = uuid.uuid4()
+        legacy1 = uuid.uuid4()
+        legacy2 = uuid.uuid4()
+        secret_token = encrypt_value("111111111:AAH_legacy_0123456789abcdefghij")
+        now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+
+        async with integration_session_factory() as session:
+            await session.execute(
+                text("INSERT INTO customer_account (id, name) " "VALUES (:id, :name)"),
+                {"id": org_id, "name": f"Legacy Migration Org {org_id}"},
+            )
+            for idx, agent_id in enumerate((agent1, agent2)):
+                await session.execute(
+                    text(
+                        "INSERT INTO agent (id, customer_id, name) "
+                        "VALUES (:id, :cid, :name)"
+                    ),
+                    {"id": agent_id, "cid": org_id, "name": f"Legacy agent {idx}"},
+                )
+            # Две legacy-строки с секретом (как после старого setup-webhook):
+            # одна активная, одна выключенная.
+            for bot_id, agent_id, active in (
+                (legacy1, agent1, True),
+                (legacy2, agent2, False),
+            ):
+                await session.execute(
+                    text(
+                        "INSERT INTO telegram_bot_config "
+                        "(id, customer_id, agent_id, bot_token_encrypted, "
+                        " bot_username, webhook_secret_token, is_active, "
+                        " created_at, updated_at) "
+                        "VALUES (:id, :cid, :aid, :token, 'legacy_bot', "
+                        " 'legacy_secret', :active, :now, :now)"
+                    ),
+                    {
+                        "id": bot_id,
+                        "cid": org_id,
+                        "aid": agent_id,
+                        "token": secret_token,
+                        "active": active,
+                        "now": now,
+                    },
+                )
+            await session.execute(
+                text(
+                    "INSERT INTO telegram_processed_update "
+                    "(bot_id, update_id) VALUES (:bot_id, 42)"
+                ),
+                {"bot_id": legacy1},
+            )
+            await session.commit()
+
+        await asyncio.to_thread(_upgrade)
+
+        async with integration_session_factory() as session:
+            rows = (
+                await session.execute(
+                    text(
+                        "SELECT id, bot_telegram_id, webhook_status, "
+                        "webhook_configured_at, webhook_verified_at, "
+                        "webhook_last_error, is_active, webhook_secret_token, "
+                        "bot_token_encrypted, pending_operation "
+                        "FROM telegram_bot_config "
+                        "WHERE id IN (:l1, :l2)"
+                    ),
+                    {"l1": legacy1, "l2": legacy2},
+                )
+            ).all()
+            by_id = {row.id: row for row in rows}
+            first, second = by_id[legacy1], by_id[legacy2]
+            assert first.webhook_status == "legacy_unverified"
+            assert second.webhook_status == "legacy_unverified"
+            assert first.webhook_configured_at is None
+            assert first.webhook_verified_at is None
+            assert first.webhook_last_error is None
+            assert first.is_active is True
+            assert second.is_active is False
+            assert first.webhook_secret_token == "legacy_secret"
+            assert bytes(first.bot_token_encrypted) == secret_token
+            assert first.bot_telegram_id is None
+            assert second.bot_telegram_id is None
+            assert first.pending_operation is None
+
+            processed = (
+                await session.execute(
+                    text(
+                        "SELECT bot_id, telegram_bot_id, update_id "
+                        "FROM telegram_processed_update WHERE bot_id = :b"
+                    ),
+                    {"b": legacy1},
+                )
+            ).one()
+            assert processed.bot_id == legacy1
+            assert processed.telegram_bot_id is None
+            assert processed.update_id == 42
+
+            # Таблица очереди снятия webhook создана.
+            await session.execute(
+                text(
+                    "INSERT INTO telegram_webhook_removal "
+                    "(customer_id, source_config_id, bot_telegram_id, "
+                    " bot_token_encrypted, reason, attempts) "
+                    "VALUES (:cid, :cfg, 111111111, :token, 'replace', 1)"
+                ),
+                {"cid": org_id, "cfg": legacy1, "token": secret_token},
+            )
+            await session.commit()
+
+            # Глобальная уникальность не-NULL bot_telegram_id.
+            await session.execute(
+                text(
+                    "UPDATE telegram_bot_config SET bot_telegram_id = 777001 "
+                    "WHERE id = :id"
+                ),
+                {"id": legacy1},
+            )
+            await session.commit()
+            with pytest.raises(IntegrityError):
+                await session.execute(
+                    text(
+                        "UPDATE telegram_bot_config SET bot_telegram_id = 777001 "
+                        "WHERE id = :id"
+                    ),
+                    {"id": legacy2},
+                )
+            await session.rollback()
+            # Несколько NULL всё ещё допустимы; возвращаем legacy1 в NULL.
+            await session.execute(
+                text(
+                    "UPDATE telegram_bot_config SET bot_telegram_id = NULL "
+                    "WHERE id = :id"
+                ),
+                {"id": legacy1},
+            )
+            await session.commit()
+
+            # Новый ключ дедупликации: (telegram_bot_id, update_id).
+            await session.execute(
+                text(
+                    "UPDATE telegram_processed_update "
+                    "SET telegram_bot_id = 777002 WHERE bot_id = :b"
+                ),
+                {"b": legacy1},
+            )
+            await session.execute(
+                text(
+                    "INSERT INTO telegram_processed_update "
+                    "(bot_id, telegram_bot_id, update_id) "
+                    "VALUES (:b, 777003, 42)"
+                ),
+                {"b": legacy2},
+            )
+            await session.commit()
+            with pytest.raises(IntegrityError):
+                await session.execute(
+                    text(
+                        "INSERT INTO telegram_processed_update "
+                        "(bot_id, telegram_bot_id, update_id) "
+                        "VALUES (:b, 777002, 42)"
+                    ),
+                    {"b": legacy2},
+                )
+            await session.rollback()
+
+            # Чистим тестовые данные, чтобы проверить downgrade без конфликтов.
+            await session.execute(
+                text("DELETE FROM telegram_webhook_removal WHERE customer_id = :cid"),
+                {"cid": org_id},
+            )
+            await session.execute(
+                text("DELETE FROM telegram_processed_update WHERE bot_id IN (:a, :b)"),
+                {"a": legacy1, "b": legacy2},
+            )
+            await session.execute(
+                text("DELETE FROM telegram_bot_config WHERE id IN (:a, :b)"),
+                {"a": legacy1, "b": legacy2},
+            )
+            await session.execute(
+                text("DELETE FROM agent WHERE id IN (:a, :b)"),
+                {"a": agent1, "b": agent2},
+            )
+            await session.execute(
+                text("DELETE FROM customer_account WHERE id = :cid"),
+                {"cid": org_id},
+            )
+            await session.commit()
+
+        await asyncio.to_thread(_downgrade)
+        async with integration_session_factory() as session:
+            columns = (
+                (
+                    await session.execute(
+                        text(
+                            "SELECT column_name FROM information_schema.columns "
+                            "WHERE table_name = 'telegram_bot_config'"
+                        )
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            assert "bot_telegram_id" not in columns
+            assert "webhook_status" not in columns
+            tables = (
+                (
+                    await session.execute(
+                        text(
+                            "SELECT table_name FROM information_schema.tables "
+                            "WHERE table_name = 'telegram_webhook_removal'"
+                        )
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            assert tables == []
+    finally:
+        await asyncio.to_thread(_upgrade)

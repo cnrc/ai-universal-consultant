@@ -49,6 +49,8 @@ class AuditAction(StrEnum):
     TELEGRAM_BOT_REPLACED = "telegram_bot.replaced"
     TELEGRAM_BOT_DISCONNECTED = "telegram_bot.disconnected"
     TELEGRAM_WEBHOOK_CONFIGURED = "telegram_bot.webhook_configured"
+    TELEGRAM_WEBHOOK_VERIFIED = "telegram_bot.webhook_verified"
+    TELEGRAM_WEBHOOK_CLEANUP_PENDING = "telegram_bot.webhook_cleanup_pending"
 
 
 @dataclass(frozen=True)

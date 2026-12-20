@@ -11,6 +11,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    text,
 )
 from sqlalchemy.dialects.postgresql import BYTEA
 from sqlalchemy.orm import Mapped, mapped_column
@@ -20,6 +21,24 @@ from app.db.base import BaseModel, BaseModelNoUpdate
 
 
 class TelegramBotConfig(BaseModel):
+    """Подключение Telegram-бота к агенту.
+
+    В строке хранится только одно активное подключение (один агент — один
+    бот). Замена бота выполняется в два этапа: новые credentials сначала
+    складываются в ``pending_*`` и фиксируются в БД (durable intent), затем
+    вызывается Telegram ``setWebhook`` и только после успеха pending
+    становится активным. Старое рабочее подключение остаётся нетронутым,
+    пока новый webhook не подтверждён.
+
+    webhook_status:
+      * ``not_configured`` — webhook не настроен;
+      * ``pending`` — настройка начата/подтверждение не завершено;
+      * ``configured`` — webhook подтверждён Telegram (setWebhook/getWebhookInfo);
+      * ``error`` — последняя настройка/проверка завершилась ошибкой;
+      * ``legacy_unverified`` — строка из старой установки (.env/seed),
+        credentials и webhook сохранены, но состояние webhook не проверялось.
+    """
+
     __tablename__ = "telegram_bot_config"
 
     customer_id: Mapped[UUID] = mapped_column(
@@ -44,7 +63,7 @@ class TelegramBotConfig(BaseModel):
     verified_at: Mapped[Optional[datetime]] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
-    # not_configured | configured | error
+    # not_configured | pending | configured | error | legacy_unverified
     webhook_status: Mapped[str] = mapped_column(
         String(32),
         nullable=False,
@@ -54,9 +73,40 @@ class TelegramBotConfig(BaseModel):
     webhook_configured_at: Mapped[Optional[datetime]] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    # Время последней ВНЕШНЕЙ проверки/подтверждения webhook (setWebhook или
+    # getWebhookInfo). Отделено от webhook_status: последний известный статус
+    # может быть устаревшим, verified_at показывает, когда он подтверждался.
+    webhook_verified_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     # Безопасный (без токена/URL) текст последней ошибки настройки webhook.
     webhook_last_error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    # Безопасный текст последней ошибки операции (замена/отключение/проверка).
+    last_operation_error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     is_active: Mapped[bool] = mapped_column(nullable=False, default=True)
+
+    # --- Durable intent для замены/переподключения бота -----------------
+    # Активные поля выше не меняются, пока новый setWebhook не подтверждён.
+    pending_bot_token_encrypted: Mapped[Optional[bytes]] = mapped_column(
+        BYTEA, nullable=True
+    )
+    pending_bot_telegram_id: Mapped[Optional[int]] = mapped_column(
+        BigInteger, nullable=True
+    )
+    pending_bot_username: Mapped[Optional[str]] = mapped_column(
+        String(255), nullable=True
+    )
+    pending_bot_first_name: Mapped[Optional[str]] = mapped_column(
+        String(255), nullable=True
+    )
+    pending_webhook_secret_token: Mapped[Optional[str]] = mapped_column(
+        String(64), nullable=True
+    )
+    # replace (другой бот) | reconnect (тот же бот, новый токен)
+    pending_operation: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    pending_started_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
 
     __table_args__ = (
         UniqueConstraint(
@@ -68,10 +118,19 @@ class TelegramBotConfig(BaseModel):
         Index("ix_telegram_bot_config_agent", "agent_id"),
         # Один Telegram-бот может иметь только один webhook, поэтому его нельзя
         # подключить к двум агентам (в том числе разных организаций).
+        # Legacy-строки с неразрешённой идентичностью (NULL) не блокируют
+        # индекс; их уникальность обеспечивает recovery/проверка сервиса.
         Index(
             "uq_telegram_bot_config_bot_telegram_id",
             "bot_telegram_id",
             unique=True,
+            postgresql_where=text("bot_telegram_id IS NOT NULL"),
+        ),
+        Index(
+            "uq_telegram_bot_config_pending_bot_telegram_id",
+            "pending_bot_telegram_id",
+            unique=True,
+            postgresql_where=text("pending_bot_telegram_id IS NOT NULL"),
         ),
     )
 
@@ -87,6 +146,11 @@ class TelegramProcessedUpdate(BaseModelNoUpdate):
     bot_id: Mapped[UUID] = mapped_column(
         ForeignKey("telegram_bot_config.id", ondelete="CASCADE"), nullable=False
     )
+    # Реальный Telegram id бота. Дедупликация идёт по (telegram_bot_id,
+    # update_id), а не по внутреннему UUID конфигурации: при замене бота
+    # UUID сохраняется, а update_id нового бота может совпасть со старым.
+    # Для legacy-строк, обработанных до миграции, значение может быть NULL.
+    telegram_bot_id: Mapped[Optional[int]] = mapped_column(BigInteger, nullable=True)
     update_id: Mapped[int] = mapped_column(Integer, nullable=False)
     processed_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
@@ -96,8 +160,33 @@ class TelegramProcessedUpdate(BaseModelNoUpdate):
 
     __table_args__ = (
         UniqueConstraint(
-            "bot_id",
+            "telegram_bot_id",
             "update_id",
-            name="uq_telegram_processed_update",
+            name="uq_telegram_processed_update_telegram_bot_update",
         ),
+    )
+
+
+class TelegramWebhookRemoval(BaseModel):
+    """Durable задание на снятие webhook старого/заменённого бота.
+
+    Создаётся, когда Telegram временно недоступен при удалении webhook
+    (например, после замены бота на другого). Токен хранится зашифрованным и
+    никогда не логируется. Нет FK на telegram_bot_config: задание должно
+    пережить удаление агента/организации.
+    """
+
+    __tablename__ = "telegram_webhook_removal"
+
+    customer_id: Mapped[UUID] = mapped_column(nullable=False)
+    source_config_id: Mapped[Optional[UUID]] = mapped_column(nullable=True)
+    bot_telegram_id: Mapped[Optional[int]] = mapped_column(BigInteger, nullable=True)
+    bot_token_encrypted: Mapped[bytes] = mapped_column(BYTEA, nullable=False)
+    reason: Mapped[str] = mapped_column(String(32), nullable=False)
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    last_error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+
+    __table_args__ = (
+        Index("ix_telegram_webhook_removal_bot", "bot_telegram_id"),
+        Index("ix_telegram_webhook_removal_source_config", "source_config_id"),
     )

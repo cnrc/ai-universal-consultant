@@ -3,7 +3,8 @@
 В ответах нет ни Bot Token, ни webhook secret — только masked state.
 Bot Token принимается как ``SecretStr``: он не попадает в ``repr`` модели,
 а формат проверяется в сервисе (а не в Pydantic), чтобы стандартный ответ
-422 FastAPI не эхом возвращал введённый токен в поле ``input``.
+422 FastAPI не эхом возвращал введённый токен в поле ``input`` (дополнительно
+глобальный обработчик RequestValidationError удаляет input/ctx).
 """
 
 from datetime import datetime
@@ -18,12 +19,16 @@ class TelegramConnectionStatus(StrEnum):
     NOT_CONNECTED = "not_connected"
     ACTIVE = "active"
     WEBHOOK_ERROR = "webhook_error"
+    LEGACY_UNVERIFIED = "legacy_unverified"
+    PENDING = "pending"
 
 
 class TelegramWebhookStatus(StrEnum):
     NOT_CONFIGURED = "not_configured"
+    PENDING = "pending"
     CONFIGURED = "configured"
     ERROR = "error"
+    LEGACY_UNVERIFIED = "legacy_unverified"
 
 
 class TelegramTokenRequest(BaseModel):
@@ -50,6 +55,12 @@ class TelegramWebhookState(BaseModel):
     status: TelegramWebhookStatus = TelegramWebhookStatus.NOT_CONFIGURED
     configured_at: Optional[datetime] = None
     last_error: Optional[str] = None
+    # Когда webhook последний раз подтверждался внешним вызовом Telegram
+    # (setWebhook/getWebhookInfo). None у legacy-строк и после ошибки.
+    verified_at: Optional[datetime] = None
+    verified: bool = False
+    # Есть ли незавершённое снятие webhook старого бота после замены.
+    cleanup_pending: bool = False
 
 
 class TelegramConnectionState(BaseModel):
@@ -63,3 +74,6 @@ class TelegramConnectionState(BaseModel):
     token_masked: Optional[str] = None
     verified_at: Optional[datetime] = None
     webhook: TelegramWebhookState = TelegramWebhookState()
+    # Безопасный текст последней неуспешной операции (например, неудачной
+    # замены: прежний бот при этом остался подключён).
+    last_error: Optional[str] = None
