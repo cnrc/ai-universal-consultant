@@ -167,8 +167,13 @@ class TxtExtractor(TextExtractor):
     def _extract_blocks(self, content: bytes) -> list[ExtractedBlock]:
         decoded = content.decode("utf-8-sig", errors="replace")
         normalized = _normalize_text(decoded)
-        # В TXT нет страниц: PUA-маркеры считаются пользовательским текстом.
-        return parse_plain_text_blocks(normalized, allow_page_markers=False)
+        # В TXT нет страниц и служебного экранирования: PUA-последовательности
+        # (включая LIT-префиксы и удвоенные маркеры) — пользовательский текст.
+        return parse_plain_text_blocks(
+            normalized,
+            allow_page_markers=False,
+            interpret_service_markers=False,
+        )
 
 
 @dataclass(frozen=True, slots=True)

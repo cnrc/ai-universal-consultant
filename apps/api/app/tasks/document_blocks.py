@@ -25,6 +25,8 @@ _RESERVED_CHAR = "\ue000"
 _PAGE_MARKER_PREFIX = "\ue000PAGE:"
 _PAGE_MARKER_SUFFIX = "\ue001"
 _PAGE_MARKER_RE = re.compile(r"^\ue000PAGE:(\d+)\ue001$")
+_TABLE_HEADER_MARKER_PREFIX = "\ue000TABLE_HEADER:"
+_TABLE_HEADER_MARKER_RE = re.compile(r"^\ue000TABLE_HEADER:(\d+)\ue001$")
 _LITERAL_LINE_PREFIX = "\ue000LIT:"
 
 _HEADING_LINE_RE = re.compile(r"^(#{1,9})[ \t]+(.+)$")
@@ -141,6 +143,11 @@ def _render_block(block: ExtractedBlock, *, escape_for_reparse: bool) -> str:
             if escape_for_reparse:
                 cells = [escape_reserved(cell) for cell in cells]
             rendered_rows.append("| " + " | ".join(cells) + " |")
+        header_count = min(max(block.header_rows, 0), len(block.rows))
+        if escape_for_reparse and header_count > 0:
+            rendered_rows.insert(
+                0, f"{_TABLE_HEADER_MARKER_PREFIX}{header_count}\ue001"
+            )
         return "\n".join(rendered_rows)
 
     lines = block.text.splitlines()
@@ -218,19 +225,25 @@ def _decode_table_cell(cell: str) -> str:
     return unescape_table_cell(cell)
 
 
-def parse_table_row(line: str) -> tuple[str, ...]:
+def parse_table_row(
+    line: str, *, decode_service_markers: bool = True
+) -> tuple[str, ...]:
     """Разобрать строку markdown-подобной таблицы.
 
     Поддерживаются JSON-кодированные ячейки (``"a | b"``) и legacy
-    экранирование ``\\|``; пустые ячейки сохраняются.
+    экранирование ``\\|``; пустые ячейки сохраняются. При
+    ``decode_service_markers=False`` пользовательские PUA-последовательности
+    не декодируются.
     """
     stripped = line.strip()
+
+    def decode_cell(value: str) -> str:
+        decoded = _decode_table_cell(value)
+        return unescape_reserved(decoded) if decode_service_markers else decoded
+
     if not stripped.startswith("|") or not stripped.endswith("|"):
         # На всякий случай не теряем содержимое.
-        return tuple(
-            unescape_reserved(_decode_table_cell(part.strip()))
-            for part in stripped.split("|")
-        )
+        return tuple(decode_cell(part.strip()) for part in stripped.split("|"))
     inner = stripped[1:-1]
     cells: list[str] = []
     current: list[str] = []
@@ -262,7 +275,7 @@ def parse_table_row(line: str) -> tuple[str, ...]:
     for cell in cells:
         cell = cell.removeprefix(" ")
         cell = cell.removesuffix(" ")
-        cleaned.append(unescape_reserved(_decode_table_cell(cell)))
+        cleaned.append(decode_cell(cell))
     return tuple(cleaned)
 
 
@@ -273,20 +286,27 @@ def is_separator_row(row: tuple[str, ...]) -> bool:
 
 
 def parse_plain_text_blocks(
-    text: str, *, allow_page_markers: bool = True
+    text: str,
+    *,
+    allow_page_markers: bool = True,
+    interpret_service_markers: bool = True,
 ) -> list[ExtractedBlock]:
     """Разобрать plain-text в семантические блоки.
 
     Поддерживаются markdown-подобные заголовки ``#`` (уровни 1–9), списки,
-    pipe-таблицы с экранированием и абзацы.  Служебные PUA-маркеры страниц
-    распознаются только если ``allow_page_markers=True``; пользовательские
-    вхождения всегда экранируются экстракторами.
+    pipe-таблицы с экранированием и абзацы.
+
+    ``interpret_service_markers=True`` включает внутренний экранированный
+    формат (LIT-префиксы, удвоенные PUA-маркеры). Пользовательский TXT-текст
+    разбирается с ``False``, чтобы последовательности вида ``\\ue000LIT:``
+    или ``\\ue000\\ue000`` оставались его содержимым без изменений.
     """
     blocks: list[ExtractedBlock] = []
     paragraph_lines: list[str] = []
     list_lines: list[str] = []
     table_rows: list[tuple[str, ...]] = []
     current_page: int | None = None
+    pending_table_header_rows = 0
 
     def flush_paragraph() -> None:
         nonlocal paragraph_lines
@@ -309,17 +329,27 @@ def parse_plain_text_blocks(
             blocks.append(ExtractedBlock(kind="list", text=content, page=current_page))
 
     def flush_table() -> None:
-        nonlocal table_rows
+        nonlocal table_rows, pending_table_header_rows
         if not table_rows:
+            pending_table_header_rows = 0
             return
         rows = tuple(table_rows)
         table_rows = []
+        pending_header = pending_table_header_rows
+        pending_table_header_rows = 0
         if not any(cell.strip() for row in rows for cell in row):
             return
-        # Заголовок plain-text таблицы определяется только явной строкой-
-        # разделителем markdown (|---|---|). Иначе первая строка — данные и
-        # не должна повторяться при разбиении как шапка.
-        header_rows = 2 if len(rows) >= 2 and is_separator_row(rows[1]) else 0
+        # Явный служебный маркер (из внутренней сериализации) имеет приоритет.
+        # Иначе заголовок plain-text таблицы определяется только строкой-
+        # разделителем markdown (|---|---|). Без них первая строка — данные.
+        header_rows = 0
+        if pending_header > 0:
+            header_rows = min(pending_header, len(rows))
+        else:
+            for index, row in enumerate(rows):
+                if index >= 1 and is_separator_row(row):
+                    header_rows = index + 1
+                    break
         blocks.append(
             ExtractedBlock(
                 kind="table",
@@ -333,6 +363,9 @@ def parse_plain_text_blocks(
         flush_paragraph()
         flush_list()
         flush_table()
+
+    def decode_content(value: str) -> str:
+        return unescape_reserved(value) if interpret_service_markers else value
 
     for raw_line in text.split("\n"):
         line = raw_line.rstrip("\r")
@@ -349,7 +382,14 @@ def parse_plain_text_blocks(
                 current_page = int(page_match.group(1))
                 continue
 
-        if line.startswith(_LITERAL_LINE_PREFIX):
+        if interpret_service_markers:
+            header_match = _TABLE_HEADER_MARKER_RE.match(stripped)
+            if header_match:
+                flush_all()
+                pending_table_header_rows = int(header_match.group(1))
+                continue
+
+        if interpret_service_markers and line.startswith(_LITERAL_LINE_PREFIX):
             literal = unescape_reserved(line[len(_LITERAL_LINE_PREFIX) :])
             if list_lines and literal[:1] in {" ", "\t"}:
                 list_lines.append(literal)
@@ -365,7 +405,7 @@ def parse_plain_text_blocks(
             and (_LIST_LINE_RE.match(line) or not _looks_like_structural_line(line))
         ):
             # Продолжение или вложенный элемент текущего списка.
-            list_lines.append(unescape_reserved(line))
+            list_lines.append(decode_content(line))
             continue
 
         heading_match = _HEADING_LINE_RE.match(line)
@@ -374,7 +414,7 @@ def parse_plain_text_blocks(
             blocks.append(
                 ExtractedBlock(
                     kind="heading",
-                    text=unescape_reserved(heading_match.group(2).strip()),
+                    text=decode_content(heading_match.group(2).strip()),
                     level=len(heading_match.group(1)),
                     page=current_page,
                 )
@@ -384,19 +424,24 @@ def parse_plain_text_blocks(
         if _TABLE_ROW_RE.match(line):
             flush_paragraph()
             flush_list()
-            table_rows.append(parse_table_row(line))
+            table_rows.append(
+                parse_table_row(
+                    line,
+                    decode_service_markers=interpret_service_markers,
+                )
+            )
             continue
 
         list_match = _LIST_LINE_RE.match(line)
         if list_match:
             flush_paragraph()
             flush_table()
-            list_lines.append(unescape_reserved(line))
+            list_lines.append(decode_content(line))
             continue
 
         flush_table()
         flush_list()
-        paragraph_lines.append(unescape_reserved(line))
+        paragraph_lines.append(decode_content(line))
 
     flush_all()
     return blocks
