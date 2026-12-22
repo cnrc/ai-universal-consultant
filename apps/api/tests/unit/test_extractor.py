@@ -228,6 +228,35 @@ class TestTxtExtraction:
         assert chunks[0].page is None
         assert "[Страница 1]" in chunks[0].content
 
+    def test_txt_literal_service_like_sequences_are_not_decoded(self):
+        raw = (
+            "before\n"
+            "\ue000LIT:after\n"
+            "\ue000\ue000x\n"
+            "\ue000PAGE:42\ue001\n"
+            "[Страница 42]"
+        ).encode("utf-8")
+        extractor = TxtExtractor()
+        doc = extractor.extract_document(raw)
+
+        assert len(doc.blocks) == 1
+        assert doc.blocks[0].text == raw.decode("utf-8")
+        assert doc.blocks[0].text.count("\ue000") == 4
+        chunks = chunk_text(doc, chunk_size=200, overlap=0)
+        assert len(chunks) == 1
+        assert chunks[0].page is None
+        assert chunks[0].content == raw.decode("utf-8")
+
+        plain = extractor.extract(raw)
+        plain_chunks = chunk_text(plain, chunk_size=200, overlap=0)
+        assert len(plain_chunks) == 1
+        assert plain_chunks[0].page is None
+        assert plain_chunks[0].content == raw.decode("utf-8")
+        assert "\ue000LIT:after" in plain_chunks[0].content
+        assert "\ue000\ue000x" in plain_chunks[0].content
+        assert "\ue000PAGE:42\ue001" in plain_chunks[0].content
+        assert "[Страница 42]" in plain_chunks[0].content
+
     def test_empty_txt_has_no_indexable_content(self):
         doc = TxtExtractor().extract_document(b" \n\t\r\n")
         assert doc.blocks == ()
@@ -488,6 +517,42 @@ class TestDocxExtraction:
             for line in chunk.content.splitlines():
                 if line.startswith("| r"):
                     assert line.startswith("| r") and " | v" in line
+
+    def test_docx_table_header_survives_plain_text_extract_roundtrip(self):
+        doc = Document()
+        table = doc.add_table(rows=21, cols=2)
+        table.cell(0, 0).text = "H1"
+        table.cell(0, 1).text = "H2"
+        _mark_row_header(table.rows[0])
+        for index in range(1, 21):
+            table.cell(index, 0).text = f"r{index}"
+            table.cell(index, 1).text = f"v{index}"
+
+        plain = DocxExtractor().extract(_docx_bytes(doc))
+        assert "\ue000TABLE_HEADER:1\ue001" in plain
+        chunks = chunk_text(plain, chunk_size=35, overlap=0)
+        assert len(chunks) > 1
+        assert all("| H1 | H2 |" in chunk.content for chunk in chunks)
+        assert all("TABLE_HEADER" not in chunk.content for chunk in chunks)
+        combined = "\n".join(chunk.content for chunk in chunks)
+        assert "| --- |" not in combined
+        for index in range(1, 21):
+            assert combined.count(f"| r{index} | v{index} |") == 1
+
+    def test_docx_no_header_table_does_not_repeat_first_row_in_plain_cycle(self):
+        doc = Document()
+        table = doc.add_table(rows=21, cols=2)
+        for index in range(21):
+            table.cell(index, 0).text = f"r{index}"
+            table.cell(index, 1).text = f"v{index}"
+
+        plain = DocxExtractor().extract(_docx_bytes(doc))
+        assert "TABLE_HEADER" not in plain
+        chunks = chunk_text(plain, chunk_size=35, overlap=0)
+        assert len(chunks) > 1
+        combined = "\n".join(chunk.content for chunk in chunks)
+        for index in range(21):
+            assert combined.count(f"| r{index} | v{index} |") == 1
 
     def test_docx_user_service_markers_and_special_lines_preserved(self):
         doc = Document()
