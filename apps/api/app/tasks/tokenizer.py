@@ -102,12 +102,29 @@ def get_tokenizer_info(model: str | None = None) -> TokenizerInfo:
     return TokenizerInfo(name="tiktoken", version=str(name))
 
 
+def _encode_ordinary(encoding: Any, text: str) -> list[int]:
+    """Кодировать текст как обычные символы, не распознавая special tokens.
+
+    Строки вида ``<|endoftext|>`` являются обычным пользовательским текстом
+    документа. ``tiktoken.encode`` по умолчанию пытается трактовать их как
+    управляющие токены и бросает ValueError; ``encode_ordinary`` (или
+    ``disallowed_special=()``) отключает это поведение.
+    """
+    encode_ordinary = getattr(encoding, "encode_ordinary", None)
+    if callable(encode_ordinary):
+        return [int(token) for token in encode_ordinary(text)]
+    try:
+        return [int(token) for token in encoding.encode(text, disallowed_special=())]
+    except TypeError:
+        return [int(token) for token in encoding.encode(text)]
+
+
 def _count_with(encoding: Any, text: str) -> int:
     if not text:
         return 0
     if isinstance(encoding, _FallbackEncoding):
         return len(text.encode("utf-8"))
-    return len(encoding.encode(text))
+    return len(_encode_ordinary(encoding, text))
 
 
 def count_tokens(text: str, model: str | None = None) -> int:
@@ -131,7 +148,10 @@ def count_tokens(text: str, model: str | None = None) -> int:
 
 
 def _encode_bounded(encoding: Any, text: str, max_tokens: int) -> bool:
-    return _count_with(encoding, text) <= max_tokens
+    try:
+        return _count_with(encoding, text) <= max_tokens
+    except Exception:  # noqa: BLE001 - согласованный безопасный fallback
+        return len(text.encode("utf-8", errors="replace")) <= max_tokens
 
 
 def split_text_by_tokens(

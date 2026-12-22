@@ -316,12 +316,10 @@ def parse_plain_text_blocks(
         table_rows = []
         if not any(cell.strip() for row in rows for cell in row):
             return
-        header_rows = 0
-        if len(rows) >= 2:
-            if is_separator_row(rows[1]):
-                header_rows = 2
-            else:
-                header_rows = 1
+        # Заголовок plain-text таблицы определяется только явной строкой-
+        # разделителем markdown (|---|---|). Иначе первая строка — данные и
+        # не должна повторяться при разбиении как шапка.
+        header_rows = 2 if len(rows) >= 2 and is_separator_row(rows[1]) else 0
         blocks.append(
             ExtractedBlock(
                 kind="table",

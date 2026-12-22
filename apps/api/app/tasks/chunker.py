@@ -19,9 +19,13 @@ logger = logging.getLogger(__name__)
 # Регулярные выражения для plain-text fallback (ExtractedDocument приходит
 # уже структурированным, поэтому пользовательский текст с '#'/'|' не
 # переинтерпретируется).
-_SENTENCE_END_RE = re.compile(r"(?<=[.!?])\s+")
+_SENTENCE_END_RE = re.compile(r"(?<=[.!?])[ \t]+")
 _LIST_MARKER_RE = re.compile(r"^([ \t]*)(?:[-*+•]|\d+[.)])[ \t]+\S")
 _LEADING_WS_RE = re.compile(r"^[ \t]*")
+# Разбиваем слова/строки только по ASCII whitespace: NBSP (U+00A0),
+# narrow NBSP (U+202F) и другие значимые Unicode-пробелы остаются в тексте.
+_WORD_SPLIT_RE = re.compile(r"[ \t\n\r\f\v]+")
+_ASCII_WS_CHARS = " \t\n\r\f\v"
 
 
 @dataclass(frozen=True, slots=True)
@@ -139,7 +143,7 @@ def _assign_contexts(
         if block.kind == "heading":
             next_node_id += 1
             level = min(9, max(1, block.level or 1))
-            title = block.text.strip()
+            title = block.text.strip(" \t\n\r")
             active[level] = (next_node_id, title)
             for deeper in [key for key in active if key > level]:
                 del active[deeper]
@@ -208,7 +212,10 @@ def _block_to_units(
         return []
 
     if block.kind == "heading":
-        display = f"{'#' * min(9, max(1, block.level or 1))} {block.text.strip()}"
+        display = (
+            f"{'#' * min(9, max(1, block.level or 1))} "
+            f"{block.text.strip(' \t\n\r')}"
+        )
         if count_tokens(display) <= chunk_size:
             return [
                 _make_unit(
@@ -288,7 +295,7 @@ def _split_list_block(text: str, ctx: _BlockContext, chunk_size: int) -> list[_U
     current: list[str] = []
     base_indent: int | None = None
     for line in text.split("\n"):
-        if not line.strip():
+        if not line.strip(" \t"):
             continue
         match = _LIST_MARKER_RE.match(line)
         if match is not None:
@@ -297,13 +304,13 @@ def _split_list_block(text: str, ctx: _BlockContext, chunk_size: int) -> list[_U
                 base_indent = indent
             if indent <= base_indent and current:
                 groups.append("\n".join(current))
-                current = [line.rstrip()]
+                current = [line.rstrip(" \t")]
             else:
-                current.append(line.rstrip())
+                current.append(line.rstrip(" \t"))
         elif current:
-            current.append(line.rstrip())
+            current.append(line.rstrip(" \t"))
         else:
-            current = [line.rstrip()]
+            current = [line.rstrip(" \t")]
     if current:
         groups.append("\n".join(current))
     if len(groups) <= 1:
@@ -331,7 +338,9 @@ def _split_sentences(text: str) -> list[str]:
     leading_match = _LEADING_WS_RE.match(text)
     leading = leading_match.group(0) if leading_match else ""
     body = text[len(leading) :]
-    parts = [part.strip() for part in _SENTENCE_END_RE.split(body) if part.strip()]
+    parts = [
+        part.strip(" \t") for part in _SENTENCE_END_RE.split(body) if part.strip(" \t")
+    ]
     if len(parts) <= 1:
         return [text]
     parts[0] = leading + parts[0]
@@ -355,7 +364,9 @@ def _split_text_pieces(
         return [_Piece(text, first_separator, kind)]
 
     if "\n\n" in text:
-        segments = [segment for segment in re.split(r"\n\n+", text) if segment.strip()]
+        segments = [
+            segment for segment in re.split(r"\n\n+", text) if segment.strip(" \t\n")
+        ]
         if len(segments) > 1:
             out: list[_Piece] = []
             for index, segment in enumerate(segments):
@@ -369,7 +380,7 @@ def _split_text_pieces(
                 return out
 
     if "\n" in text:
-        lines = [line for line in text.split("\n") if line.strip()]
+        lines = [line for line in text.split("\n") if line.strip(" \t")]
         if len(lines) > 1:
             out = []
             for index, line in enumerate(lines):
@@ -391,7 +402,8 @@ def _split_text_pieces(
         if out:
             return out
 
-    words = text.split()
+    words_text = text.strip(_ASCII_WS_CHARS)
+    words = [word for word in _WORD_SPLIT_RE.split(words_text) if word]
     if len(words) > 1:
         leading_match = _LEADING_WS_RE.match(text)
         leading = leading_match.group(0) if leading_match else ""
@@ -416,7 +428,7 @@ def _split_text_pieces(
         if out:
             return out
 
-    stripped = text.strip()
+    stripped = text.strip(_ASCII_WS_CHARS)
     parts = _split_long_token(stripped, chunk_size)
     if len(parts) == 1 and count_tokens(parts[0]) > chunk_size:
         # Контракт split_text_by_tokens нарушен быть не должен; страхуемся
@@ -458,7 +470,9 @@ def _split_by_words(text: str, chunk_size: int) -> list[str]:
     """
     result: list[str] = []
     current: list[str] = []
-    for word in text.split():
+    stripped_text = text.strip(_ASCII_WS_CHARS)
+    words = [word for word in _WORD_SPLIT_RE.split(stripped_text) if word]
+    for word in words:
         word_tokens = count_tokens(word)
         if word_tokens > chunk_size:
             if current:
@@ -475,7 +489,7 @@ def _split_by_words(text: str, chunk_size: int) -> list[str]:
     if current:
         result.append(" ".join(current))
     if not result:
-        return _split_long_token(text.strip(), chunk_size) if text.strip() else []
+        return _split_long_token(stripped_text, chunk_size) if stripped_text else []
     return result
 
 
@@ -497,10 +511,7 @@ def _split_table_to_chunks(block: ExtractedBlock, chunk_size: int) -> list[str]:
     if count_tokens(whole) <= chunk_size:
         return [whole]
 
-    header_count = max(0, block.header_rows)
-    if header_count == 0 and len(rows) > 1:
-        header_count = 1
-    header_count = min(header_count, len(rows))
+    header_count = min(max(0, block.header_rows), len(rows))
     header_rows = rows[:header_count]
     header_text = _render_table_rows(header_rows) if header_rows else ""
     if header_text and count_tokens(header_text) > chunk_size:
@@ -579,22 +590,7 @@ def _split_table_to_chunks(block: ExtractedBlock, chunk_size: int) -> list[str]:
     flush_current()
     if header_rows and not header_emitted and header_text:
         # Шапка не попала ни в один чанк (например, пустое тело).
-        if count_tokens(header_text) <= chunk_size:
-            chunks.insert(0, header_text)
-        else:
-            chunks.insert(
-                0,
-                "\n".join(
-                    piece.text
-                    for piece in _split_text_pieces(
-                        header_text,
-                        chunk_size,
-                        kind="table",
-                        first_separator="\n",
-                    )
-                    if piece.text.strip()
-                ),
-            )
+        chunks.insert(0, header_text)
     return [chunk for chunk in chunks if chunk.strip()]
 
 

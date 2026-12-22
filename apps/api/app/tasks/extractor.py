@@ -26,7 +26,9 @@ _LINE_BREAKS = re.compile(r"\r\n?")
 _PAGE_BREAKS = re.compile(r"[\f\u2029]")
 _LINE_SEPARATORS = re.compile(r"[\v\u0085\u2028]")
 _CONTROLS = re.compile(r"[\x00-\x08\x0e-\x1f\x7f-\x9f]")
-_HORIZONTAL_WS = re.compile(r"[^\S\n]+")
+# Нормализуем только ASCII-пробелы и табы; U+00A0, U+202F, U+2000–U+200A
+# и другие пробельные Unicode-символы могут быть значимой частью текста.
+_HORIZONTAL_WS = re.compile(r"[ \t]+")
 _BLANK_LINES = re.compile(r"\n{3,}")
 _LEADING_BLANK_LINES = re.compile(r"^(?:[ \t]*\n)+")
 _TRAILING_BLANK_LINES = re.compile(r"(?:\n[ \t]*)+$")
@@ -90,7 +92,9 @@ def _normalize_block(block: ExtractedBlock) -> ExtractedBlock | None:
     page = _normalize_page(block.page)
     if block.kind == "heading":
         raw = _normalize_text(block.text)
-        title = " ".join(part.strip() for part in raw.splitlines() if part.strip())
+        title = " ".join(
+            part.strip(" \t") for part in raw.splitlines() if part.strip(" \t")
+        )
         if not title:
             return None
         return ExtractedBlock(
@@ -409,35 +413,55 @@ def _docx_numbering_format(doc: Any, num_id: int, level: int) -> tuple[str | Non
         return None, 1
 
     abstract_id: str | None = None
+    num_element = None
     for num in numbering.findall(qn("w:num")):
         if num.get(qn("w:numId")) != str(num_id):
             continue
+        num_element = num
         abstract_el = num.find(qn("w:abstractNumId"))
         if abstract_el is not None:
             abstract_id = abstract_el.get(qn("w:val"))
         break
-    if abstract_id is None:
+    if abstract_id is None or num_element is None:
         return None, 1
 
-    for abstract in numbering.findall(qn("w:abstractNum")):
-        if abstract.get(qn("w:abstractNumId")) != abstract_id:
+    override_lvl = None
+    override_start: int | None = None
+    for lvl_override in num_element.findall(qn("w:lvlOverride")):
+        if lvl_override.get(qn("w:ilvl")) != str(level):
             continue
-        levels = abstract.findall(qn("w:lvl"))
-        chosen = None
-        for lvl in levels:
-            if lvl.get(qn("w:ilvl")) == str(level):
-                chosen = lvl
-                break
-        if chosen is None and levels:
-            chosen = levels[0]
-        if chosen is None:
+        start_override = lvl_override.find(qn("w:startOverride"))
+        override_start = _xml_int_val(start_override, qn)
+        override_lvl = lvl_override.find(qn("w:lvl"))
+        break
+
+    base_level = override_lvl
+    if base_level is None:
+        for abstract in numbering.findall(qn("w:abstractNum")):
+            if abstract.get(qn("w:abstractNumId")) != abstract_id:
+                continue
+            levels = abstract.findall(qn("w:lvl"))
+            for lvl in levels:
+                if lvl.get(qn("w:ilvl")) == str(level):
+                    base_level = lvl
+                    break
+            if base_level is None and levels:
+                base_level = levels[0]
             break
-        fmt_el = chosen.find(qn("w:numFmt"))
-        start_el = chosen.find(qn("w:start"))
-        fmt = fmt_el.get(qn("w:val")) if fmt_el is not None else None
-        start = _xml_int_val(start_el, qn) if start_el is not None else 1
-        return fmt, start if start is not None and start > 0 else 1
-    return None, 1
+    if base_level is None:
+        return None, override_start if override_start and override_start > 0 else 1
+
+    fmt_el = base_level.find(qn("w:numFmt"))
+    start_el = base_level.find(qn("w:start"))
+    fmt = fmt_el.get(qn("w:val")) if fmt_el is not None else None
+    base_start = _xml_int_val(start_el, qn) if start_el is not None else 1
+    if override_start is not None and override_start > 0:
+        start = override_start
+    elif base_start is not None and base_start > 0:
+        start = base_start
+    else:
+        start = 1
+    return fmt, start
 
 
 @dataclass(frozen=True, slots=True)
@@ -522,12 +546,15 @@ def _docx_list_info(
     )
 
 
-def _docx_list_marker(info: _DocxListInfo, counters: dict[int, int]) -> str:
-    for level in [key for key in counters if key > info.level]:
-        del counters[level]
+def _docx_list_marker(info: _DocxListInfo, counters: dict[tuple[int, int], int]) -> str:
+    for key in [
+        key for key in counters if key[0] == info.num_id and key[1] > info.level
+    ]:
+        del counters[key]
     if info.ordered:
-        number = counters.get(info.level, info.start - 1) + 1
-        counters[info.level] = number
+        key = (info.num_id, info.level)
+        number = counters.get(key, info.start - 1) + 1
+        counters[key] = number
         return f"{number}. "
     return "- "
 
@@ -537,24 +564,56 @@ def _docx_cell_text(cell: Any) -> str:
     return "\n".join(parts)
 
 
-def _docx_table_rows(table: Any) -> list[tuple[str, ...]]:
+def _docx_row_is_header(row: Any, qn: Any) -> bool:
+    tr_pr = row._tr.trPr
+    if tr_pr is None:
+        return False
+    header = tr_pr.find(qn("w:tblHeader"))
+    if header is None:
+        return False
+    value = (header.get(qn("w:val")) or "true").casefold()
+    return value not in {"0", "false", "off"}
+
+
+def _docx_table_rows(table: Any) -> tuple[list[tuple[str, ...]], int]:
+    """Извлечь строки таблицы с учётом gridSpan/vMerge и w:tblHeader.
+
+    Объединённые ячейки дают пустые заполнители для занятых колонок/строк,
+    содержимое не дублируется. Заголовком считаются только ведущие строки с
+    явным ``w:tblHeader``; первая строка данных шапкой не объявляется.
+    """
+    from docx.oxml.ns import qn
+    from docx.table import _Cell
+
     rows: list[tuple[str, ...]] = []
-    seen_cells: set[int] = set()
+    header_rows = 0
+    leading_header = True
     for row in table.rows:
+        is_header = _docx_row_is_header(row, qn)
+        if leading_header and is_header:
+            header_rows += 1
+        else:
+            leading_header = False
         cells_out: list[str] = []
-        for cell in row.cells:
-            tc = getattr(cell, "_tc", None)
-            key = id(tc) if tc is not None else None
-            if key is not None:
-                if key in seen_cells:
-                    # Объединённая (горизонтально/вертикально) ячейка:
-                    # контент уже сохранён в первой позиции, дубли не нужны.
-                    cells_out.append("")
-                    continue
-                seen_cells.add(key)
-            cells_out.append(_docx_cell_text(cell))
+        for tc in row._tr.tc_lst:
+            tc_pr = tc.tcPr
+            span = 1
+            vmerge_continue = False
+            if tc_pr is not None:
+                span_el = tc_pr.find(qn("w:gridSpan"))
+                span = _xml_int_val(span_el, qn) or 1
+                vmerge_el = tc_pr.find(qn("w:vMerge"))
+                if vmerge_el is not None:
+                    vmerge_val = vmerge_el.get(qn("w:val")) or "continue"
+                    vmerge_continue = vmerge_val.casefold() == "continue"
+            if vmerge_continue:
+                cell_text = ""
+            else:
+                cell_text = _docx_cell_text(_Cell(tc, table))
+            cells_out.append(cell_text)
+            cells_out.extend([""] * (max(1, span) - 1))
         rows.append(tuple(cells_out))
-    return rows
+    return rows, header_rows
 
 
 class DocxExtractor(TextExtractor):
@@ -567,27 +626,26 @@ class DocxExtractor(TextExtractor):
         with io.BytesIO(content) as buf:
             doc = Document(buf)
             list_lines: list[str] = []
-            list_counters: dict[int, int] = {}
+            list_counters: dict[tuple[int, int], int] = {}
 
             def flush_list() -> None:
-                nonlocal list_lines, list_counters
+                nonlocal list_lines
                 if list_lines:
                     blocks.append(
                         ExtractedBlock(kind="list", text="\n".join(list_lines))
                     )
                     list_lines = []
-                    list_counters = {}
 
             for item in doc.iter_inner_content():
                 if isinstance(item, Table):
                     flush_list()
-                    rows = _docx_table_rows(item)
+                    rows, header_rows = _docx_table_rows(item)
                     if any(cell.strip() for row in rows for cell in row):
                         blocks.append(
                             ExtractedBlock(
                                 kind="table",
                                 rows=tuple(rows),
-                                header_rows=1 if len(rows) > 1 else 0,
+                                header_rows=header_rows,
                             )
                         )
                     continue

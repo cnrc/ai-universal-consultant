@@ -263,8 +263,10 @@ class MyTenantModel(BaseModel):
 ## Миграция метаданных чанков (0024)
 
 Миграция `20261028_0024_add_chunk_metadata` добавляет в `knowledge_chunk`
-nullable-колонки `page`, `section`, `heading`, `source`, `token_count` (тип
-`source` — `Text`, согласован с `knowledge_document.source_url`). Исторические
+nullable-колонки `page`, `section`, `heading`, `source`, `token_count`, а
+`20261223_0025_expand_chunk_source_text` приводит `source` к типу `Text`
+(согласован с `knowledge_document.source_url`) в том числе на базах, где `0024`
+уже была применена с `VARCHAR(500)`. Исторические
 документы остаются доступны на действующей версии чанков; миграция не делает
 backfill и не запускает массовую переиндексацию. После обновления конфигурации
 чанкинга документы переиндексируются через Reparse — см.
