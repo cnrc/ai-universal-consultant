@@ -123,6 +123,28 @@ class TestRealTokenizer:
             assert chunk.token_count == len(chunk.content.encode("utf-8"))
             assert chunk.token_count <= 20
 
+    def test_special_token_strings_are_treated_as_ordinary_text(self):
+        reset_tokenizer_cache()
+        text = "prefix " + "<|endoftext|>" * 10
+        expected_tokens = len(_CL100K.encode_ordinary(text))
+        assert count_tokens(text) == expected_tokens
+        assert get_tokenizer_info().version == "cl100k_base"
+
+        pieces = split_text_by_tokens(text, 7)
+        assert pieces and "".join(pieces) == text
+        assert all(len(_CL100K.encode_ordinary(piece)) <= 7 for piece in pieces)
+
+        chunks = chunk_text(text, chunk_size=20, overlap=0)
+        assert chunks
+        assert all(
+            chunk.token_count == len(_CL100K.encode_ordinary(chunk.content))
+            for chunk in chunks
+        )
+        assert all(chunk.token_count <= 20 for chunk in chunks)
+        combined = "".join(chunk.content for chunk in chunks)
+        assert combined.count("<|endoftext|>") == 10
+        assert "prefix" in combined
+
 
 class TestTokenSplitting:
     @pytest.mark.parametrize(

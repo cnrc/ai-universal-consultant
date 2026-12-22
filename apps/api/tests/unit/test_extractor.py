@@ -1,4 +1,5 @@
 from io import BytesIO
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -24,11 +25,24 @@ from app.tasks.extractor import (
     get_parser_version,
 )
 
+_PDF_FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "pdf"
+
+
+def _pdf_fixture(name: str) -> bytes:
+    return (_PDF_FIXTURES / name).read_bytes()
+
 
 def _docx_bytes(doc: Document) -> bytes:
     buf = BytesIO()
     doc.save(buf)
     return buf.getvalue()
+
+
+def _mark_row_header(row) -> None:
+    tr_pr = row._tr.get_or_add_trPr()
+    header = OxmlElement("w:tblHeader")
+    header.set(qn("w:val"), "true")
+    tr_pr.append(header)
 
 
 def _add_numbering(paragraph, num_id: int, ilvl: int = 0) -> None:
@@ -41,6 +55,50 @@ def _add_numbering(paragraph, num_id: int, ilvl: int = 0) -> None:
     num_id_el.set(qn("w:val"), str(num_id))
     num_pr.append(num_id_el)
     ppr.append(num_pr)
+
+
+def _register_custom_numbering(
+    doc: Document,
+    *,
+    num_id: int,
+    abstract_id: int,
+    start: int = 1,
+    start_override: int | None = None,
+) -> None:
+    numbering = doc.part.numbering_part.element
+    abstract = OxmlElement("w:abstractNum")
+    abstract.set(qn("w:abstractNumId"), str(abstract_id))
+    lvl = OxmlElement("w:lvl")
+    lvl.set(qn("w:ilvl"), "0")
+    start_el = OxmlElement("w:start")
+    start_el.set(qn("w:val"), str(start))
+    lvl.append(start_el)
+    fmt = OxmlElement("w:numFmt")
+    fmt.set(qn("w:val"), "decimal")
+    lvl.append(fmt)
+    lvl_text = OxmlElement("w:lvlText")
+    lvl_text.set(qn("w:val"), "%1.")
+    lvl.append(lvl_text)
+    abstract.append(lvl)
+    first_num = numbering.find(qn("w:num"))
+    if first_num is not None:
+        numbering.insert(list(numbering).index(first_num), abstract)
+    else:
+        numbering.append(abstract)
+
+    num = OxmlElement("w:num")
+    num.set(qn("w:numId"), str(num_id))
+    abstract_ref = OxmlElement("w:abstractNumId")
+    abstract_ref.set(qn("w:val"), str(abstract_id))
+    num.append(abstract_ref)
+    if start_override is not None:
+        override = OxmlElement("w:lvlOverride")
+        override.set(qn("w:ilvl"), "0")
+        start_override_el = OxmlElement("w:startOverride")
+        start_override_el.set(qn("w:val"), str(start_override))
+        override.append(start_override_el)
+        num.append(override)
+    numbering.append(num)
 
 
 def _make_pdf(
@@ -102,6 +160,14 @@ class TestNormalization:
         raw = "e\u0301 \u200d \u200c"
         result = TxtExtractor().extract(raw.encode("utf-8"))
         assert result == "\u00e9 \u200d \u200c"
+
+    def test_no_break_spaces_are_not_normalized_to_ascii_space(self):
+        raw = "a\u00a0b\u202fc\u2007d  e"
+        result = TxtExtractor().extract(raw.encode("utf-8"))
+        assert result == "a\u00a0b\u202fc\u2007d e"
+        from app.tasks.extractor import _normalize_text
+
+        assert _normalize_text("a\u00a0b\u202fc") == "a\u00a0b\u202fc"
 
     def test_indentation_preserved_in_structured_txt_blocks(self):
         raw = "  indented line\n\tsecond line\n- item\n  nested continuation"
@@ -264,6 +330,39 @@ class TestDocxExtraction:
         assert len(chunks) == 1
         assert "  - nested" in chunks[0].content
 
+    def test_numbering_restarts_for_distinct_num_ids(self):
+        doc = Document()
+        _register_custom_numbering(doc, num_id=101, abstract_id=201)
+        _register_custom_numbering(doc, num_id=102, abstract_id=202)
+        for text, num_id in (
+            ("One", 101),
+            ("Two", 101),
+            ("New one", 102),
+            ("New two", 102),
+        ):
+            paragraph = doc.add_paragraph(text)
+            _add_numbering(paragraph, num_id=num_id)
+
+        result = DocxExtractor().extract_document(_docx_bytes(doc))
+        list_block = next(b for b in result.blocks if b.kind == "list")
+        assert list_block.text.splitlines() == [
+            "1. One",
+            "2. Two",
+            "1. New one",
+            "2. New two",
+        ]
+
+    def test_numbering_honors_lvl_override_start_override(self):
+        doc = Document()
+        _register_custom_numbering(doc, num_id=103, abstract_id=203, start_override=5)
+        for text in ("Alpha", "Beta"):
+            paragraph = doc.add_paragraph(text)
+            _add_numbering(paragraph, num_id=103)
+
+        result = DocxExtractor().extract_document(_docx_bytes(doc))
+        list_block = next(b for b in result.blocks if b.kind == "list")
+        assert list_block.text.splitlines() == ["5. Alpha", "6. Beta"]
+
     def test_table_edges_single_column_empty_multiline_pipe_and_adjacent(self):
         doc = Document()
         single = doc.add_table(rows=1, cols=1)
@@ -326,16 +425,61 @@ class TestDocxExtraction:
         assert sum(cell.count("Merged") for cell in flattened) == 1
         assert "C" in flattened and "D" in flattened
 
+    def test_vertical_merge_from_xml_does_not_duplicate_merged_cell(self):
+        doc = Document()
+        table = doc.add_table(rows=3, cols=3)
+        table.cell(0, 0).text = "Merged"
+        table.cell(0, 1).text = "R0C1"
+        table.cell(0, 2).text = "R0C2"
+        table.cell(0, 0).merge(table.cell(1, 0))
+        table.cell(1, 1).text = "R1C1"
+        table.cell(1, 2).text = "R1C2"
+        table.cell(2, 0).text = "R2C0"
+        table.cell(2, 1).text = "R2C1"
+        table.cell(2, 2).text = "R2C2"
+
+        # Документ проходит через save/load, как обычный загруженный DOCX.
+        result = DocxExtractor().extract_document(_docx_bytes(doc))
+        table_block = next(b for b in result.blocks if b.kind == "table")
+        assert table_block.rows == (
+            ("Merged", "R0C1", "R0C2"),
+            ("", "R1C1", "R1C2"),
+            ("R2C0", "R2C1", "R2C2"),
+        )
+        assert table_block.header_rows == 0
+        text = DocxExtractor().extract(_docx_bytes(doc))
+        assert text.count("Merged") == 1
+
+    def test_table_without_tbl_header_does_not_repeat_first_data_row(self):
+        doc = Document()
+        table = doc.add_table(rows=21, cols=2)
+        for index in range(21):
+            table.cell(index, 0).text = f"r{index}"
+            table.cell(index, 1).text = f"v{index}"
+
+        result = DocxExtractor().extract_document(_docx_bytes(doc))
+        table_block = next(b for b in result.blocks if b.kind == "table")
+        assert table_block.header_rows == 0
+        chunks = chunk_text(result, chunk_size=35, overlap=0)
+        assert len(chunks) > 1
+        combined = "\n".join(chunk.content for chunk in chunks)
+        assert combined.count("| r0 | v0 |") == 1
+        for index in range(21):
+            assert combined.count(f"| r{index} | v{index} |") == 1
+
     def test_large_docx_table_split_repeats_header_and_keeps_rows(self):
         doc = Document()
         table = doc.add_table(rows=21, cols=2)
         table.cell(0, 0).text = "H1"
         table.cell(0, 1).text = "H2"
+        _mark_row_header(table.rows[0])
         for index in range(1, 21):
             table.cell(index, 0).text = f"r{index}"
             table.cell(index, 1).text = f"v{index}"
 
         result = DocxExtractor().extract_document(_docx_bytes(doc))
+        table_block = next(b for b in result.blocks if b.kind == "table")
+        assert table_block.header_rows == 1
         chunks = chunk_text(result, chunk_size=35, overlap=0)
         assert len(chunks) > 1
         assert all("| H1 | H2 |" in chunk.content for chunk in chunks)
@@ -500,6 +644,66 @@ class TestPdfExtraction:
         chunks = chunk_text(doc, chunk_size=100, overlap=0)
         assert len(chunks) == 1
         assert chunks[0].page == 2
+
+    def test_real_pdf_fixture_outline_layout_metadata_without_mocks(self):
+        pdf = _pdf_fixture("outline_layout.pdf")
+        doc = PdfExtractor().extract_document(pdf)
+        assert [
+            (block.kind, block.text, block.level, block.page) for block in doc.blocks
+        ] == [
+            ("heading", "Introduction", 1, 1),
+            ("paragraph", "First page body.", None, 1),
+            ("heading", "Details", 2, 1),
+            ("paragraph", "Details body.", None, 1),
+            ("paragraph", "Continues on second page.", None, 2),
+            ("heading", "Later Section", 1, 2),
+            ("paragraph", "Later body.", None, 2),
+        ]
+        chunks = chunk_text(doc, chunk_size=100, overlap=0)
+        by_content = {chunk.content.splitlines()[-1]: chunk for chunk in chunks}
+        assert by_content["First page body."].page == 1
+        assert by_content["First page body."].section == "Introduction"
+        assert by_content["First page body."].heading == "Introduction"
+        assert by_content["Details body."].page == 1
+        assert by_content["Details body."].section == "Introduction > Details"
+        assert by_content["Details body."].heading == "Details"
+        continuation = by_content["Continues on second page."]
+        assert continuation.page == 2
+        assert continuation.section == "Introduction > Details"
+        assert continuation.heading == "Details"
+        later = by_content["Later body."]
+        assert later.page == 2
+        assert later.section == "Later Section"
+        assert later.heading == "Later Section"
+        assert all("Missing Bookmark" not in chunk.content for chunk in chunks)
+
+        # Плоское extract() представление также сохраняет страницы/разделы.
+        plain = PdfExtractor().extract(pdf)
+        plain_chunks = chunk_text(plain, chunk_size=100, overlap=0)
+        assert [(c.page, c.section, c.heading, c.content) for c in plain_chunks] == [
+            (c.page, c.section, c.heading, c.content) for c in chunks
+        ]
+
+    @pytest.mark.parametrize("name", ["empty.pdf", "bookmarks_only.pdf"])
+    def test_real_pdf_fixtures_without_text_are_not_indexable(self, name):
+        pdf = _pdf_fixture(name)
+        doc = PdfExtractor().extract_document(pdf)
+        assert doc.blocks == ()
+        assert doc.has_indexable_content() is False
+        assert PdfExtractor().extract(pdf) == ""
+        assert chunk_text(doc) == []
+
+    def test_real_pdf_fixture_blank_first_page_keeps_second_page_number(self):
+        pdf = _pdf_fixture("second_page_text.pdf")
+        doc = PdfExtractor().extract_document(pdf)
+        assert [(b.text, b.page) for b in doc.blocks] == [("Second page text.", 2)]
+        chunks = chunk_text(doc, chunk_size=100, overlap=0)
+        assert len(chunks) == 1
+        assert chunks[0].page == 2
+        plain_chunks = chunk_text(
+            PdfExtractor().extract(pdf), chunk_size=100, overlap=0
+        )
+        assert [c.page for c in plain_chunks] == [2]
 
 
 class TestDocumentSerialization:

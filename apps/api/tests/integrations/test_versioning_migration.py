@@ -34,6 +34,47 @@ def _alembic_config() -> alembic.config.Config:
     return cfg
 
 
+async def test_migration_0025_expands_legacy_varchar_source_to_text(
+    integration_session_factory,
+):
+    if "test" not in settings.TEST_DATABASE_URL:
+        pytest.fail("Migration tests must run only against test database. ")
+
+    cfg = _alembic_config()
+
+    def _downgrade_to_0024() -> None:
+        alembic.command.downgrade(cfg, "0024")
+
+    def _upgrade() -> None:
+        alembic.command.upgrade(cfg, "head")
+
+    async def _source_type():
+        async with integration_session_factory() as session:
+            return (
+                await session.execute(
+                    text(
+                        "SELECT data_type, character_maximum_length "
+                        "FROM information_schema.columns "
+                        "WHERE table_name = 'knowledge_chunk' "
+                        "AND column_name = 'source'"
+                    )
+                )
+            ).one()
+
+    try:
+        await asyncio.to_thread(_downgrade_to_0024)
+        legacy = await _source_type()
+        assert legacy.data_type == "character varying"
+        assert legacy.character_maximum_length == 500
+
+        await asyncio.to_thread(_upgrade)
+        widened = await _source_type()
+        assert widened.data_type == "text"
+        assert widened.character_maximum_length is None
+    finally:
+        await asyncio.to_thread(_upgrade)
+
+
 async def test_migration_backfills_active_version_for_existing_ready_documents(
     integration_session_factory,
 ):

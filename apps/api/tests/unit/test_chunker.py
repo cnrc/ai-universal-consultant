@@ -208,6 +208,18 @@ class TestChunkText:
         assert all(c.content.strip() for c in result)
         assert "Первое предложение." in result[0].content
 
+    def test_no_break_spaces_preserved_when_splitting_into_chunks(self):
+        word = "a\u00a0b\u202fc\u2007d"
+        text = " ".join([word] * 30)
+        result = chunk_text(text, chunk_size=12, overlap=0)
+        assert result
+        _assert_real_limits(result, 12)
+        combined = " ".join(_texts(result))
+        assert combined.count("\u00a0") == text.count("\u00a0")
+        assert combined.count("\u202f") == text.count("\u202f")
+        assert combined.count("\u2007") == text.count("\u2007")
+        assert word in combined
+
     def test_overlap_does_not_split_long_word_tokens(self):
         long = "y" * 120
         text = f"alpha beta {long} gamma delta"

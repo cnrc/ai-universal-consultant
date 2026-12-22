@@ -3,7 +3,7 @@
 import importlib.util
 from pathlib import Path
 
-from sqlalchemy import Integer, Text
+from sqlalchemy import Integer, String, Text
 
 MIGRATION_PATH = (
     Path(__file__).resolve().parents[2]
@@ -77,3 +77,56 @@ def test_migration_0024_downgrade_removes_only_added_columns():
         "token_count",
     }
     assert all(table == "knowledge_chunk" for table, _ in fake_op.dropped)
+
+
+MIGRATION_0025_PATH = (
+    Path(__file__).resolve().parents[2]
+    / "alembic"
+    / "versions"
+    / "20261223_0025_expand_chunk_source_text.py"
+)
+
+
+def _load_migration_0025():
+    spec = importlib.util.spec_from_file_location("migration_0025", MIGRATION_0025_PATH)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class _FakeAlterOp:
+    def __init__(self) -> None:
+        self.alters: list[tuple[tuple, dict]] = []
+
+    def alter_column(self, *args, **kwargs) -> None:
+        self.alters.append((args, kwargs))
+
+
+def test_migration_0025_alters_source_to_text_for_already_migrated_databases():
+    migration = _load_migration_0025()
+    assert migration.revision == "0025"
+    assert migration.down_revision == "0024"
+    fake_op = _FakeAlterOp()
+    migration.op = fake_op
+    migration.upgrade()
+
+    assert len(fake_op.alters) == 1
+    args, kwargs = fake_op.alters[0]
+    assert args == ("knowledge_chunk", "source")
+    assert isinstance(kwargs["existing_type"], String)
+    assert kwargs["existing_type"].length == 500
+    assert isinstance(kwargs["type_"], Text)
+    assert kwargs["nullable"] is True
+
+
+def test_migration_0025_downgrade_restores_column_type_definition():
+    migration = _load_migration_0025()
+    fake_op = _FakeAlterOp()
+    migration.op = fake_op
+    migration.downgrade()
+    assert len(fake_op.alters) == 1
+    _, kwargs = fake_op.alters[0]
+    assert isinstance(kwargs["existing_type"], Text)
+    assert isinstance(kwargs["type_"], String)
+    assert kwargs["type_"].length == 500
