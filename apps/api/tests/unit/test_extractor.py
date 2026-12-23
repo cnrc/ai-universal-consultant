@@ -46,6 +46,25 @@ def _mark_row_header(row) -> None:
     tr_pr.append(header)
 
 
+def _set_row_grid(row, *, before: int = 0, after: int = 0) -> None:
+    tr_pr = row._tr.get_or_add_trPr()
+    if before:
+        grid_before = OxmlElement("w:gridBefore")
+        grid_before.set(qn("w:val"), str(before))
+        tr_pr.append(grid_before)
+    if after:
+        grid_after = OxmlElement("w:gridAfter")
+        grid_after.set(qn("w:val"), str(after))
+        tr_pr.append(grid_after)
+
+
+def _remove_row_cells(row, indices: list[int]) -> None:
+    tr = row._tr
+    tcs = list(tr.tc_lst)
+    for index in sorted(indices, reverse=True):
+        tr.remove(tcs[index])
+
+
 def _add_numbering(paragraph, num_id: int, ilvl: int = 0) -> None:
     ppr = paragraph._p.get_or_add_pPr()
     num_pr = OxmlElement("w:numPr")
@@ -65,22 +84,26 @@ def _register_custom_numbering(
     abstract_id: int,
     start: int = 1,
     start_override: int | None = None,
+    levels: dict[int, tuple[str, int, str]] | None = None,
 ) -> None:
     numbering = doc.part.numbering_part.element
     abstract = OxmlElement("w:abstractNum")
     abstract.set(qn("w:abstractNumId"), str(abstract_id))
-    lvl = OxmlElement("w:lvl")
-    lvl.set(qn("w:ilvl"), "0")
-    start_el = OxmlElement("w:start")
-    start_el.set(qn("w:val"), str(start))
-    lvl.append(start_el)
-    fmt = OxmlElement("w:numFmt")
-    fmt.set(qn("w:val"), "decimal")
-    lvl.append(fmt)
-    lvl_text = OxmlElement("w:lvlText")
-    lvl_text.set(qn("w:val"), "%1.")
-    lvl.append(lvl_text)
-    abstract.append(lvl)
+    level_defs = levels or {0: ("decimal", start, "%1.")}
+    for ilvl in sorted(level_defs):
+        fmt_value, start_value, lvl_text_value = level_defs[ilvl]
+        lvl = OxmlElement("w:lvl")
+        lvl.set(qn("w:ilvl"), str(ilvl))
+        start_el = OxmlElement("w:start")
+        start_el.set(qn("w:val"), str(start_value))
+        lvl.append(start_el)
+        fmt = OxmlElement("w:numFmt")
+        fmt.set(qn("w:val"), fmt_value)
+        lvl.append(fmt)
+        lvl_text = OxmlElement("w:lvlText")
+        lvl_text.set(qn("w:val"), lvl_text_value)
+        lvl.append(lvl_text)
+        abstract.append(lvl)
     first_num = numbering.find(qn("w:num"))
     if first_num is not None:
         numbering.insert(list(numbering).index(first_num), abstract)
@@ -393,6 +416,95 @@ class TestDocxExtraction:
         list_block = next(b for b in result.blocks if b.kind == "list")
         assert list_block.text.splitlines() == ["5. Alpha", "6. Beta"]
 
+    @pytest.mark.parametrize(
+        ("fmt", "expected"),
+        [
+            ("lowerLetter", ["a. One", "b. Two", "c. Three"]),
+            ("upperLetter", ["A. One", "B. Two", "C. Three"]),
+            ("lowerRoman", ["i. One", "ii. Two", "iii. Three"]),
+            ("upperRoman", ["I. One", "II. Two", "III. Three"]),
+        ],
+    )
+    def test_numbering_formats_letters_and_roman(self, fmt, expected):
+        doc = Document()
+        _register_custom_numbering(
+            doc,
+            num_id=110,
+            abstract_id=210,
+            levels={0: (fmt, 1, "%1.")},
+        )
+        for text in ("One", "Two", "Three"):
+            paragraph = doc.add_paragraph(text)
+            _add_numbering(paragraph, num_id=110)
+
+        result = DocxExtractor().extract_document(_docx_bytes(doc))
+        list_block = next(b for b in result.blocks if b.kind == "list")
+        assert list_block.text.splitlines() == expected
+
+    def test_numbering_multilevel_lvl_text_and_restart(self):
+        doc = Document()
+        _register_custom_numbering(
+            doc,
+            num_id=111,
+            abstract_id=211,
+            levels={
+                0: ("decimal", 1, "%1."),
+                1: ("lowerLetter", 1, "%1.%2)"),
+            },
+        )
+        for text, level in (
+            ("Chapter One", 0),
+            ("First", 1),
+            ("Second", 1),
+            ("Chapter Two", 0),
+            ("Third", 1),
+        ):
+            paragraph = doc.add_paragraph(text)
+            _add_numbering(paragraph, num_id=111, ilvl=level)
+
+        result = DocxExtractor().extract_document(_docx_bytes(doc))
+        list_block = next(b for b in result.blocks if b.kind == "list")
+        assert list_block.text.splitlines() == [
+            "1. Chapter One",
+            "  1.a) First",
+            "  1.b) Second",
+            "2. Chapter Two",
+            "  2.a) Third",
+        ]
+
+    def test_numbering_start_values_with_formats_and_override(self):
+        doc = Document()
+        _register_custom_numbering(
+            doc,
+            num_id=112,
+            abstract_id=212,
+            levels={0: ("lowerRoman", 4, "%1)")},
+        )
+        _register_custom_numbering(
+            doc,
+            num_id=113,
+            abstract_id=213,
+            levels={0: ("upperLetter", 1, "%1.")},
+            start_override=3,
+        )
+        for text, num_id in (
+            ("Four", 112),
+            ("Five", 112),
+            ("Cee", 113),
+            ("Dee", 113),
+        ):
+            paragraph = doc.add_paragraph(text)
+            _add_numbering(paragraph, num_id=num_id)
+
+        result = DocxExtractor().extract_document(_docx_bytes(doc))
+        list_block = next(b for b in result.blocks if b.kind == "list")
+        assert list_block.text.splitlines() == [
+            "iv) Four",
+            "v) Five",
+            "C. Cee",
+            "D. Dee",
+        ]
+
     def test_table_edges_single_column_empty_multiline_pipe_and_adjacent(self):
         doc = Document()
         single = doc.add_table(rows=1, cols=1)
@@ -554,6 +666,119 @@ class TestDocxExtraction:
         combined = "\n".join(chunk.content for chunk in chunks)
         for index in range(21):
             assert combined.count(f"| r{index} | v{index} |") == 1
+
+    def test_nested_table_only_cell_is_extracted_with_merges(self):
+        doc = Document()
+        outer = doc.add_table(rows=1, cols=1)
+        cell = outer.cell(0, 0)
+        cell.paragraphs[0].text = ""
+        inner = cell.add_table(rows=2, cols=2)
+        merged = inner.cell(0, 0).merge(inner.cell(0, 1))
+        merged.text = "Inner merged"
+        inner.cell(1, 0).text = "Inner C"
+        inner.cell(1, 1).text = "Inner D"
+
+        result = DocxExtractor().extract_document(_docx_bytes(doc))
+        table_block = next(b for b in result.blocks if b.kind == "table")
+        outer_cell = table_block.rows[0][0]
+        assert "Inner merged" in outer_cell
+        assert outer_cell.count("Inner merged") == 1
+        assert "Inner C" in outer_cell and "Inner D" in outer_cell
+
+        chunks = chunk_text(result, chunk_size=200, overlap=0)
+        assert chunks
+        combined = chunks[0].content
+        assert "Inner merged" in combined
+        assert "Inner C" in combined and "Inner D" in combined
+
+    def test_nested_table_preserves_order_with_paragraphs(self):
+        doc = Document()
+        outer = doc.add_table(rows=1, cols=1)
+        cell = outer.cell(0, 0)
+        cell.text = "Before"
+        inner = cell.add_table(rows=1, cols=2)
+        inner.cell(0, 0).text = "Inner A"
+        inner.cell(0, 1).text = "Inner B"
+        cell.add_paragraph("After")
+
+        result = DocxExtractor().extract_document(_docx_bytes(doc))
+        table_block = next(b for b in result.blocks if b.kind == "table")
+        outer_cell = table_block.rows[0][0]
+        assert (
+            outer_cell.index("Before")
+            < outer_cell.index("Inner A")
+            < outer_cell.index("Inner B")
+            < outer_cell.index("After")
+        )
+
+        plain = DocxExtractor().extract(_docx_bytes(doc))
+        chunks = chunk_text(plain, chunk_size=200, overlap=0)
+        assert chunks
+        assert all(
+            text in chunks[0].content
+            for text in ("Before", "Inner A", "Inner B", "After")
+        )
+
+    def test_grid_before_and_after_place_cells_in_logical_columns(self):
+        doc = Document()
+        table = doc.add_table(rows=2, cols=5)
+        for column in range(5):
+            table.cell(0, column).text = f"R0C{column}"
+            table.cell(1, column).text = f"R1C{column}"
+        _remove_row_cells(table.rows[1], [0, 3, 4])
+        _set_row_grid(table.rows[1], before=1, after=2)
+
+        result = DocxExtractor().extract_document(_docx_bytes(doc))
+        table_block = next(b for b in result.blocks if b.kind == "table")
+        assert table_block.rows == (
+            ("R0C0", "R0C1", "R0C2", "R0C3", "R0C4"),
+            ("", "R1C1", "R1C2", "", ""),
+        )
+
+    def test_grid_before_after_with_horizontal_and_vertical_merges(self):
+        doc = Document()
+        table = doc.add_table(rows=2, cols=4)
+        for column in range(4):
+            table.cell(0, column).text = f"R0C{column}"
+            table.cell(1, column).text = f"R1C{column}"
+        merged = table.cell(1, 1).merge(table.cell(1, 2))
+        merged.text = "Span"
+        row_tcs = len(table.rows[1]._tr.tc_lst)
+        assert row_tcs == 3
+        _remove_row_cells(table.rows[1], [0, row_tcs - 1])
+        _set_row_grid(table.rows[1], before=1, after=1)
+
+        result = DocxExtractor().extract_document(_docx_bytes(doc))
+        table_block = next(b for b in result.blocks if b.kind == "table")
+        assert table_block.rows == (
+            ("R0C0", "R0C1", "R0C2", "R0C3"),
+            ("", "Span", "", ""),
+        )
+
+        # Вертикальное объединение в сочетании с пропущенными краями строки.
+        doc2 = Document()
+        table2 = doc2.add_table(rows=2, cols=4)
+        for column in range(4):
+            table2.cell(0, column).text = f"R0C{column}"
+            table2.cell(1, column).text = f"R1C{column}"
+        vertical = table2.cell(0, 1).merge(table2.cell(1, 1))
+        vertical.text = "Vertical"
+        table2.cell(1, 0).text = "R1C0"
+        table2.cell(1, 2).text = "R1C2"
+        table2.cell(1, 3).text = "R1C3"
+        _remove_row_cells(table2.rows[1], [0, 3])
+        _set_row_grid(table2.rows[1], before=1, after=1)
+
+        result2 = DocxExtractor().extract_document(_docx_bytes(doc2))
+        table_block2 = next(b for b in result2.blocks if b.kind == "table")
+        assert table_block2.rows == (
+            ("R0C0", "Vertical", "R0C2", "R0C3"),
+            ("", "", "R1C2", ""),
+        )
+        assert (
+            sum(cell.count("Vertical") for row in table_block2.rows for cell in row)
+            == 1
+        )
 
     def test_docx_user_service_markers_and_special_lines_preserved(self):
         doc = Document()

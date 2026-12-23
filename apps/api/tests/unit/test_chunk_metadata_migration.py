@@ -4,6 +4,7 @@ import importlib.util
 from pathlib import Path
 from typing import Any
 
+import pytest
 from sqlalchemy import Integer, String, Text
 
 MIGRATION_PATH = (
@@ -96,9 +97,31 @@ def _load_migration_0025():
     return module
 
 
+class _FakeScalarResult:
+    def __init__(self, value: int) -> None:
+        self._value = value
+
+    def scalar(self) -> int:
+        return self._value
+
+
+class _FakeBind:
+    def __init__(self, long_count: int) -> None:
+        self.long_count = long_count
+        self.statements: list[Any] = []
+
+    def execute(self, statement) -> _FakeScalarResult:
+        self.statements.append(statement)
+        return _FakeScalarResult(self.long_count)
+
+
 class _FakeAlterOp:
-    def __init__(self) -> None:
+    def __init__(self, long_count: int = 0) -> None:
         self.alters: list[tuple[tuple, dict]] = []
+        self.bind = _FakeBind(long_count)
+
+    def get_bind(self) -> _FakeBind:
+        return self.bind
 
     def alter_column(self, *args, **kwargs) -> None:
         self.alters.append((args, kwargs))
@@ -123,11 +146,25 @@ def test_migration_0025_alters_source_to_text_for_already_migrated_databases():
 
 def test_migration_0025_downgrade_restores_column_type_definition():
     migration = _load_migration_0025()
-    fake_op = _FakeAlterOp()
+    fake_op = _FakeAlterOp(long_count=0)
     migration.op = fake_op
     migration.downgrade()
+    assert len(fake_op.bind.statements) == 1
+    assert "length(source) > 500" in str(fake_op.bind.statements[0])
     assert len(fake_op.alters) == 1
     _, kwargs = fake_op.alters[0]
     assert isinstance(kwargs["existing_type"], Text)
     assert isinstance(kwargs["type_"], String)
     assert kwargs["type_"].length == 500
+
+
+def test_migration_0025_downgrade_refuses_long_source_values():
+    migration = _load_migration_0025()
+    fake_op = _FakeAlterOp(long_count=2)
+    migration.op = fake_op
+
+    with pytest.raises(RuntimeError, match="longer than 500"):
+        migration.downgrade()
+
+    assert len(fake_op.bind.statements) == 1
+    assert fake_op.alters == []

@@ -177,6 +177,33 @@ class TestTokenSplitting:
         assert all(0 < count_tokens(piece) <= limit for piece in pieces)
         assert all(piece for piece in pieces)
 
+    def test_split_long_continuous_string_work_is_linear(self, monkeypatch):
+        original_encode_bounded = tokenizer._encode_bounded
+        original_count_with = tokenizer._count_with
+        processed_chars = 0
+
+        def counting_bounded(encoding, text, max_tokens):
+            nonlocal processed_chars
+            processed_chars += len(text)
+            return original_encode_bounded(encoding, text, max_tokens)
+
+        def counting_count(encoding, text):
+            nonlocal processed_chars
+            processed_chars += len(text)
+            return original_count_with(encoding, text)
+
+        monkeypatch.setattr(tokenizer, "_encode_bounded", counting_bounded)
+        monkeypatch.setattr(tokenizer, "_count_with", counting_count)
+
+        text = "a" * 100_000
+        pieces = split_text_by_tokens(text, 100)
+        assert pieces
+        assert "".join(pieces) == text
+        assert all(0 < count_tokens(piece) <= 100 for piece in pieces)
+        # Окно локальное: объём перекодированного текста должен быть
+        # пропорционален длине входа, а не квадрату (старый поиск с high=end).
+        assert processed_chars < len(text) * 10
+
     def test_split_progress_is_bounded(self, monkeypatch):
         calls = 0
         original = tokenizer._encode_bounded

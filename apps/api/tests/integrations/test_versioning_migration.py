@@ -34,6 +34,102 @@ def _alembic_config() -> alembic.config.Config:
     return cfg
 
 
+async def test_migration_0025_downgrade_refuses_to_truncate_long_source(
+    integration_session_factory,
+):
+    if "test" not in settings.TEST_DATABASE_URL:
+        pytest.fail("Migration tests must run only against test database. ")
+
+    cfg = _alembic_config()
+    customer_id = None
+    doc_id = None
+    long_source = "https://example.com/" + ("very-long-source-" * 40)
+
+    def _downgrade_to_0024() -> None:
+        alembic.command.downgrade(cfg, "0024")
+
+    def _upgrade() -> None:
+        alembic.command.upgrade(cfg, "head")
+
+    try:
+        async with integration_session_factory() as session:
+            customer_id = (
+                await session.execute(
+                    text(
+                        "INSERT INTO customer_account (name) "
+                        "VALUES ('Migration Long Source Tenant') RETURNING id"
+                    )
+                )
+            ).scalar_one()
+            doc_id = (
+                await session.execute(
+                    text(
+                        "INSERT INTO knowledge_document "
+                        "(customer_id, file_name, file_path, status) "
+                        "VALUES (:customer_id, 'long_source.txt', "
+                        "'/tmp/long_source.txt', 'uploaded') RETURNING id"
+                    ),
+                    {"customer_id": customer_id},
+                )
+            ).scalar_one()
+            await session.execute(
+                text(
+                    "INSERT INTO knowledge_chunk "
+                    "(customer_id, document_id, chunk_index, content, source) "
+                    "VALUES (:customer_id, :doc_id, 0, 'content', :source)"
+                ),
+                {
+                    "customer_id": customer_id,
+                    "doc_id": doc_id,
+                    "source": long_source,
+                },
+            )
+            await session.commit()
+
+        with pytest.raises(RuntimeError, match="longer than 500"):
+            await asyncio.to_thread(_downgrade_to_0024)
+
+        async with integration_session_factory() as session:
+            data_type = (
+                await session.execute(
+                    text(
+                        "SELECT data_type FROM information_schema.columns "
+                        "WHERE table_name = 'knowledge_chunk' "
+                        "AND column_name = 'source'"
+                    )
+                )
+            ).scalar_one()
+            stored_source = (
+                await session.execute(
+                    text(
+                        "SELECT source FROM knowledge_chunk "
+                        "WHERE document_id = :doc_id"
+                    ),
+                    {"doc_id": doc_id},
+                )
+            ).scalar_one()
+        assert data_type == "text"
+        assert stored_source == long_source
+    finally:
+        async with integration_session_factory() as session:
+            if doc_id is not None:
+                await session.execute(
+                    text("DELETE FROM knowledge_chunk " "WHERE document_id = :doc_id"),
+                    {"doc_id": doc_id},
+                )
+                await session.execute(
+                    text("DELETE FROM knowledge_document WHERE id = :doc_id"),
+                    {"doc_id": doc_id},
+                )
+            if customer_id is not None:
+                await session.execute(
+                    text("DELETE FROM customer_account WHERE id = :customer_id"),
+                    {"customer_id": customer_id},
+                )
+            await session.commit()
+        await asyncio.to_thread(_upgrade)
+
+
 async def test_migration_0025_expands_legacy_varchar_source_to_text(
     integration_session_factory,
 ):
