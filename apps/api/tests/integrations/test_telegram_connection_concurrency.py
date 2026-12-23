@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import asyncio
+from typing import cast
 from uuid import uuid4
 
 import pytest
@@ -87,7 +88,7 @@ async def _config(session_factory, agent_id) -> TelegramBotConfig | None:
         result = await session.execute(
             select(TelegramBotConfig).where(TelegramBotConfig.agent_id == agent_id)
         )
-        return result.scalar_one_or_none()
+        return cast(TelegramBotConfig | None, result.scalar_one_or_none())
 
 
 async def _jobs(session_factory):
@@ -383,6 +384,7 @@ class TestTransactionFailureRecovery:
         assert row.bot_telegram_id == BOT_A.bot_id
         assert decrypt_value(row.bot_token_encrypted) == TOKEN_A
         assert row.pending_bot_telegram_id == BOT_B.bot_id
+        assert row.pending_bot_token_encrypted is not None
         assert decrypt_value(row.pending_bot_token_encrypted) == TOKEN_B
         pending_secret = row.pending_webhook_secret_token
         assert pending_secret and pending_secret != active_secret

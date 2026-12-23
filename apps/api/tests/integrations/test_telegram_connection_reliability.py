@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from typing import cast
 from uuid import uuid4
 
 import pytest
@@ -111,7 +112,7 @@ async def _db_config(session_factory, agent_id) -> TelegramBotConfig | None:
         result = await session.execute(
             select(TelegramBotConfig).where(TelegramBotConfig.agent_id == agent_id)
         )
-        return result.scalar_one_or_none()
+        return cast(TelegramBotConfig | None, result.scalar_one_or_none())
 
 
 async def _removal_jobs(session_factory) -> list[TelegramWebhookRemoval]:
