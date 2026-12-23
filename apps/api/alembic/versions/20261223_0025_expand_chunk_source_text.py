@@ -16,7 +16,7 @@ depends_on = None
 
 _SOURCE_DOWNGRADE_LIMIT = 500
 _DOWNGRADE_CHECK_SQL = sa.text(
-    "SELECT COUNT(*) FROM knowledge_chunk " "WHERE length(source) > 500"
+    "SELECT 1 FROM knowledge_chunk " "WHERE length(source) > :limit LIMIT 1"
 )
 
 
@@ -29,14 +29,16 @@ def _ensure_source_fits_varchar_on_downgrade() -> None:
     остаться на версии 0025 (TEXT).
     """
     bind = op.get_bind()
-    too_long = bind.execute(_DOWNGRADE_CHECK_SQL).scalar() or 0
+    too_long = bind.execute(
+        _DOWNGRADE_CHECK_SQL, {"limit": _SOURCE_DOWNGRADE_LIMIT}
+    ).scalar()
     if too_long:
         raise RuntimeError(
             "Unsafe downgrade 0025 -> 0024: knowledge_chunk.source contains "
-            f"{too_long} value(s) longer than {_SOURCE_DOWNGRADE_LIMIT} "
-            "characters. Narrowing TEXT to VARCHAR(500) would fail or truncate "
-            "data; shorten/clear long source values before downgrading or stay "
-            "on revision 0025."
+            f"value(s) longer than {_SOURCE_DOWNGRADE_LIMIT} characters. "
+            "Narrowing TEXT to VARCHAR(500) would fail or truncate data; "
+            "shorten/clear long source values before downgrading or stay on "
+            "revision 0025."
         )
 
 

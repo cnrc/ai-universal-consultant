@@ -147,17 +147,42 @@ def count_tokens(text: str, model: str | None = None) -> int:
         return len(text.encode("utf-8", errors="replace"))
 
 
-def _encode_bounded(encoding: Any, text: str, max_tokens: int) -> bool:
+def _safe_count_with(encoding: Any, text: str) -> int:
+    """Посчитать токены с тем же безопасным fallback, что и _encode_bounded."""
     try:
-        return _count_with(encoding, text) <= max_tokens
-    except Exception:  # noqa: BLE001 - согласованный безопасный fallback
-        return len(text.encode("utf-8", errors="replace")) <= max_tokens
+        return _count_with(encoding, text)
+    except Exception:
+        logger.debug(
+            "Ошибка токенизатора при подсчёте токенов; используется UTF-8 fallback",
+            exc_info=True,
+        )
+        return len(text.encode("utf-8", errors="replace"))
+
+
+def _measure_tokens(encoding: Any, text: str, max_tokens: int) -> tuple[bool, int]:
+    """Вернуть (помещается_ли_в_лимит, фактическое_число_токенов) один раз."""
+    count = _safe_count_with(encoding, text)
+    return count <= max_tokens, count
+
+
+def _encode_bounded(encoding: Any, text: str, max_tokens: int) -> bool:
+    return _measure_tokens(encoding, text, max_tokens)[0]
+
+
+def _slice_measure(
+    encoding: Any,
+    text: str,
+    start: int,
+    span: int,
+    max_tokens: int,
+) -> tuple[bool, int]:
+    return _measure_tokens(encoding, text[start : start + span], max_tokens)
 
 
 def _slice_fits(
     encoding: Any, text: str, start: int, span: int, max_tokens: int
 ) -> bool:
-    return _encode_bounded(encoding, text[start : start + span], max_tokens)
+    return _slice_measure(encoding, text, start, span, max_tokens)[0]
 
 
 def _binary_fit_length(
@@ -165,26 +190,30 @@ def _binary_fit_length(
     text: str,
     start: int,
     low_fits: int,
+    low_count: int,
     high_fails: int,
     max_tokens: int,
-) -> int:
+) -> tuple[int, int]:
     """Найти максимальную (в пределах окна) длину префикса в токенах.
 
-    ``low_fits`` уже помещается в лимит, ``high_fails`` — нет. Для BPE счётчик
-    практически монотонен по префиксу; при редкой немонотонности результат всё
-    равно валиден, не превышает лимит и прогрессирует.
+    ``low_fits`` уже помещается в лимит (с известным ``low_count``),
+    ``high_fails`` — нет. Возвращает длину и переиспользуемое число токенов,
+    не перекодируя найденный префикс повторно.
     """
     best = low_fits
+    best_count = low_count
     low = low_fits + 1
     high = high_fails - 1
     while low <= high:
         mid = (low + high) // 2
-        if _slice_fits(encoding, text, start, mid, max_tokens):
+        fits, count = _slice_measure(encoding, text, start, mid, max_tokens)
+        if fits:
             best = mid
+            best_count = count
             low = mid + 1
         else:
             high = mid - 1
-    return best
+    return best, best_count
 
 
 def _grow_span(
@@ -192,23 +221,58 @@ def _grow_span(
     text: str,
     start: int,
     initial: int,
+    initial_count: int,
     remaining: int,
     max_tokens: int,
-) -> int:
+) -> tuple[int, int]:
     good = initial
-    step = max(1, initial)
+    good_count = initial_count
+    # Если окно уже упёрлось в токенный лимит, но последний токен может
+    # покрывать несколько символов, ищем границу в режиме плато.
+    plateau_mode = initial_count >= max_tokens
+    plateau_step = max(1, good // 16) if good >= 16 else 1
+
     while good < remaining:
+        if plateau_mode:
+            step = plateau_step
+        elif good_count < max_tokens:
+            missing = max_tokens - good_count
+            if good_count > 0:
+                step = max(1, int(good * missing / good_count))
+            else:
+                step = max(1, good)
+        else:
+            # Токенный лимит уже достигнут — дальше возможны только символы
+            # в пределах того же последнего токена.
+            step = max(1, good // 16) if good >= 16 else 1
+
         probe = min(remaining, good + step)
         if probe <= good:
             break
-        if _slice_fits(encoding, text, start, probe, max_tokens):
+        fits, count = _slice_measure(encoding, text, start, probe, max_tokens)
+        if fits:
             good = probe
+            good_count = count
             if good >= remaining:
-                return remaining
-            step = min(remaining, step * 2)
+                return good, good_count
+            if plateau_mode:
+                plateau_step = min(remaining, plateau_step * 2)
+                continue
+            if good_count >= max_tokens:
+                # Чанк заполнен по токенному лимиту; дополнительные символы
+                # возможны только в пределах уже учтённого последнего токена.
+                return good, good_count
             continue
-        return _binary_fit_length(encoding, text, start, good, probe, max_tokens)
-    return good
+        return _binary_fit_length(
+            encoding,
+            text,
+            start,
+            good,
+            good_count,
+            probe,
+            max_tokens,
+        )
+    return good, good_count
 
 
 def split_text_by_tokens(
@@ -216,11 +280,13 @@ def split_text_by_tokens(
 ) -> list[str]:
     """Разбить текст на части не длиннее ``max_tokens`` токенов.
 
-    Поиск границы ведётся в локальном окне: экспоненциальное расширение с
-    последующим бинарным поиском. Это не перекодирует почти весь остаток
-    строки на каждом шаге (иначе разбиение длинной непрерывной строки было бы
-    квадратичным). Разбиение идёт по границам Unicode-символов и сохраняет
-    исходный текст без потерь; части прогрессируют и не превышают лимит.
+    Поиск границы ведётся в локальном окне: оценка по плотности предыдущего
+    фрагмента, экспоненциальное расширение/сужение и бинарный поиск только в
+    пределах окна. Текст не перекодируется целиком на каждом шаге, поэтому
+    разбиение длинной непрерывной строки линейно по объёму работы. Каждый
+    срез измеряется одним безопасным helper'ом, который при ошибке
+    токенизатора откатывается на UTF-8 байты. Разбиение идёт по границам
+    Unicode-символов, сохраняет текст без потерь и соблюдает лимит.
     """
     if not text:
         return []
@@ -243,58 +309,63 @@ def split_text_by_tokens(
             )
         remaining = length - start
         if previous_span > 0 and previous_tokens > 0:
-            # Оценка локального окна по фактической плотности предыдущего
-            # фрагмента с небольшим запасом, чтобы не перебирать границу.
             initial = int(previous_span * max_tokens / previous_tokens * 0.98)
             initial = max(1, min(remaining, initial))
         else:
             initial = max(1, min(remaining, max_tokens))
 
-        initial_tokens = 0
-        if _slice_fits(encoding, text, start, initial, max_tokens):
+        fits, initial_tokens = _slice_measure(
+            encoding, text, start, initial, max_tokens
+        )
+        if fits:
             best = initial
+            best_count = initial_tokens
             if initial < remaining:
-                initial_tokens = _count_with(encoding, text[start : start + initial])
-                if initial_tokens * 100 < max_tokens * 75:
-                    # Окно оказалось существенно меньше ёмкости лимита —
-                    # расширяем его локально, не перекодируя весь остаток.
-                    best = _grow_span(
-                        encoding,
-                        text,
-                        start,
-                        initial,
-                        remaining,
-                        max_tokens,
-                    )
+                best, best_count = _grow_span(
+                    encoding,
+                    text,
+                    start,
+                    initial,
+                    initial_tokens,
+                    remaining,
+                    max_tokens,
+                )
         else:
             if initial <= 1:
                 raise ValueError(
                     "chunk_size слишком мал: один символ превышает лимит токенов"
                 )
-            # Окно не поместилось: уменьшаем его экспоненциально, затем
-            # уточняем границу бинарным поиском в локальном диапазоне.
             bad = initial
             good = max(1, initial // 2)
-            while good > 1 and not _slice_fits(encoding, text, start, good, max_tokens):
+            fits_good, good_count = _slice_measure(
+                encoding, text, start, good, max_tokens
+            )
+            while good > 1 and not fits_good:
                 bad = good
                 good = max(1, good // 2)
-            if not _slice_fits(encoding, text, start, good, max_tokens):
+                fits_good, good_count = _slice_measure(
+                    encoding, text, start, good, max_tokens
+                )
+            if not fits_good:
                 raise ValueError(
                     "chunk_size слишком мал: один символ превышает лимит токенов"
                 )
-            best = _binary_fit_length(encoding, text, start, good, bad, max_tokens)
+            best, best_count = _binary_fit_length(
+                encoding,
+                text,
+                start,
+                good,
+                good_count,
+                bad,
+                max_tokens,
+            )
 
         if best <= 0:
             best = 1
         piece = text[start : start + best]
         parts.append(piece)
         if start + best < length:
-            tokens = (
-                initial_tokens
-                if best == initial and initial_tokens
-                else _count_with(encoding, piece)
-            )
             previous_span = best
-            previous_tokens = max(1, tokens)
+            previous_tokens = max(1, best_count)
         start += best
     return parts

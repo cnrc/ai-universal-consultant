@@ -411,14 +411,16 @@ class _DocxLevelSpec:
     fmt: str
     start: int
     lvl_text: str | None
+    lvl_restart: int | None = None
 
 
 def _docx_read_level_fields(
     level_element: Any, qn: Any
-) -> tuple[str | None, int | None, str | None]:
+) -> tuple[str | None, int | None, str | None, int | None]:
     fmt_el = level_element.find(qn("w:numFmt"))
     start_el = level_element.find(qn("w:start"))
     lvl_text_el = level_element.find(qn("w:lvlText"))
+    restart_el = level_element.find(qn("w:lvlRestart"))
     fmt = fmt_el.get(qn("w:val")) if fmt_el is not None else None
     if fmt is not None:
         fmt = fmt.casefold()
@@ -426,7 +428,15 @@ def _docx_read_level_fields(
     lvl_text = lvl_text_el.get(qn("w:val")) if lvl_text_el is not None else None
     if lvl_text == "":
         lvl_text = None
-    return fmt, start if start is not None and start > 0 else None, lvl_text
+    lvl_restart = _xml_int_val(restart_el, qn) if restart_el is not None else None
+    if lvl_restart is not None and lvl_restart < 0:
+        lvl_restart = None
+    return (
+        fmt,
+        start if start is not None and start >= 0 else None,
+        lvl_text,
+        lvl_restart,
+    )
 
 
 def _docx_numbering_levels(doc: Any, num_id: int) -> dict[int, _DocxLevelSpec]:
@@ -467,11 +477,12 @@ def _docx_numbering_levels(doc: Any, num_id: int) -> dict[int, _DocxLevelSpec]:
                 level = int(lvl.get(qn("w:ilvl")) or 0)
             except (TypeError, ValueError):
                 level = 0
-            fmt, start, lvl_text = _docx_read_level_fields(lvl, qn)
+            fmt, start, lvl_text, lvl_restart = _docx_read_level_fields(lvl, qn)
             abstract_specs[max(0, level)] = _DocxLevelSpec(
                 fmt=fmt or "decimal",
-                start=start or 1,
+                start=start if start is not None else 1,
                 lvl_text=lvl_text,
+                lvl_restart=lvl_restart,
             )
         break
 
@@ -484,20 +495,34 @@ def _docx_numbering_levels(doc: Any, num_id: int) -> dict[int, _DocxLevelSpec]:
         level = max(0, level)
         base = specs.get(level, _DocxLevelSpec("decimal", 1, None))
         override_lvl = lvl_override.find(qn("w:lvl"))
-        fmt, start, lvl_text = base.fmt, base.start, base.lvl_text
+        fmt, start, lvl_text, lvl_restart = (
+            base.fmt,
+            base.start,
+            base.lvl_text,
+            base.lvl_restart,
+        )
         if override_lvl is not None:
-            o_fmt, o_start, o_lvl_text = _docx_read_level_fields(override_lvl, qn)
+            o_fmt, o_start, o_lvl_text, o_restart = _docx_read_level_fields(
+                override_lvl, qn
+            )
             if o_fmt is not None:
                 fmt = o_fmt
             if o_start is not None:
                 start = o_start
             if o_lvl_text is not None:
                 lvl_text = o_lvl_text
+            if o_restart is not None:
+                lvl_restart = o_restart
         start_override_el = lvl_override.find(qn("w:startOverride"))
         start_override = _xml_int_val(start_override_el, qn)
-        if start_override is not None and start_override > 0:
+        if start_override is not None and start_override >= 0:
             start = start_override
-        specs[level] = _DocxLevelSpec(fmt=fmt, start=start, lvl_text=lvl_text)
+        specs[level] = _DocxLevelSpec(
+            fmt=fmt,
+            start=start,
+            lvl_text=lvl_text,
+            lvl_restart=lvl_restart,
+        )
     return specs
 
 
@@ -642,6 +667,7 @@ def _docx_list_info(
                 fmt=base_spec.fmt,
                 start=base_spec.start,
                 lvl_text=None,
+                lvl_restart=base_spec.lvl_restart,
             )
 
     if level_spec is not None:
@@ -672,7 +698,13 @@ def _docx_list_marker(info: _DocxListInfo, counters: dict[tuple[int, int], int])
     for key in [
         key for key in counters if key[0] == info.num_id and key[1] > info.level
     ]:
-        del counters[key]
+        deeper_spec = info.specs.get(key[1])
+        restart_limit = deeper_spec.lvl_restart if deeper_spec else None
+        should_restart = restart_limit is None or (
+            restart_limit > 0 and info.level < restart_limit
+        )
+        if should_restart:
+            del counters[key]
     if not info.ordered:
         return "- "
 
@@ -684,17 +716,16 @@ def _docx_list_marker(info: _DocxListInfo, counters: dict[tuple[int, int], int])
     def replace_placeholder(match: re.Match[str]) -> str:
         placeholder_level = int(match.group(1)) - 1
         placeholder_spec = info.specs.get(placeholder_level)
-        placeholder_fmt = placeholder_spec.fmt if placeholder_spec else "decimal"
         if placeholder_level == info.level:
-            value = number
+            return _format_numbering_value(number, info.fmt)
+        placeholder_fmt = placeholder_spec.fmt if placeholder_spec else "decimal"
+        other_key = (info.num_id, placeholder_level)
+        if other_key in counters:
+            value = counters[other_key]
+        elif placeholder_spec is not None:
+            value = placeholder_spec.start
         else:
-            other_key = (info.num_id, placeholder_level)
-            if other_key in counters:
-                value = counters[other_key]
-            elif placeholder_spec is not None:
-                value = placeholder_spec.start
-            else:
-                value = 1
+            value = 1
         return _format_numbering_value(value, placeholder_fmt)
 
     rendered = _LVL_PLACEHOLDER_RE.sub(replace_placeholder, template)
