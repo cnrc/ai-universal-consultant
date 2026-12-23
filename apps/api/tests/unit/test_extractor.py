@@ -85,6 +85,7 @@ def _register_custom_numbering(
     start: int = 1,
     start_override: int | None = None,
     levels: dict[int, tuple[str, int, str]] | None = None,
+    lvl_restarts: dict[int, int] | None = None,
 ) -> None:
     numbering = doc.part.numbering_part.element
     abstract = OxmlElement("w:abstractNum")
@@ -103,6 +104,10 @@ def _register_custom_numbering(
         lvl_text = OxmlElement("w:lvlText")
         lvl_text.set(qn("w:val"), lvl_text_value)
         lvl.append(lvl_text)
+        if lvl_restarts and ilvl in lvl_restarts:
+            restart = OxmlElement("w:lvlRestart")
+            restart.set(qn("w:val"), str(lvl_restarts[ilvl]))
+            lvl.append(restart)
         abstract.append(lvl)
     first_num = numbering.find(qn("w:num"))
     if first_num is not None:
@@ -503,6 +508,109 @@ class TestDocxExtraction:
             "v) Five",
             "C. Cee",
             "D. Dee",
+        ]
+
+    def test_numbering_start_zero_is_preserved(self):
+        doc = Document()
+        _register_custom_numbering(
+            doc,
+            num_id=114,
+            abstract_id=214,
+            levels={0: ("decimal", 0, "%1.")},
+        )
+        for text in ("Zero", "One", "Two"):
+            paragraph = doc.add_paragraph(text)
+            _add_numbering(paragraph, num_id=114)
+
+        result = DocxExtractor().extract_document(_docx_bytes(doc))
+        list_block = next(b for b in result.blocks if b.kind == "list")
+        assert list_block.text.splitlines() == ["0. Zero", "1. One", "2. Two"]
+
+    def test_numbering_lvl_restart_zero_keeps_nested_counter(self):
+        doc = Document()
+        _register_custom_numbering(
+            doc,
+            num_id=115,
+            abstract_id=215,
+            levels={
+                0: ("decimal", 0, "%1."),
+                1: ("decimal", 1, "%1.%2)"),
+            },
+            lvl_restarts={1: 0},
+        )
+        for text, level in (
+            ("L0-1", 0),
+            ("Inner1", 1),
+            ("L0-2", 0),
+            ("Inner2", 1),
+        ):
+            paragraph = doc.add_paragraph(text)
+            _add_numbering(paragraph, num_id=115, ilvl=level)
+
+        result = DocxExtractor().extract_document(_docx_bytes(doc))
+        list_block = next(b for b in result.blocks if b.kind == "list")
+        assert list_block.text.splitlines() == [
+            "0. L0-1",
+            "  0.1) Inner1",
+            "1. L0-2",
+            "  1.2) Inner2",
+        ]
+
+    def test_numbering_lvl_override_with_nested_level_definition(self):
+        doc = Document()
+        _register_custom_numbering(
+            doc,
+            num_id=117,
+            abstract_id=217,
+            levels={0: ("decimal", 1, "%1.")},
+        )
+        numbering = doc.part.numbering_part.element
+        num_element = next(
+            num
+            for num in numbering.findall(qn("w:num"))
+            if num.get(qn("w:numId")) == "117"
+        )
+        override = OxmlElement("w:lvlOverride")
+        override.set(qn("w:ilvl"), "0")
+        override_lvl = OxmlElement("w:lvl")
+        override_lvl.set(qn("w:ilvl"), "0")
+        fmt = OxmlElement("w:numFmt")
+        fmt.set(qn("w:val"), "upperRoman")
+        override_lvl.append(fmt)
+        lvl_text = OxmlElement("w:lvlText")
+        lvl_text.set(qn("w:val"), "%1)")
+        override_lvl.append(lvl_text)
+        override.append(override_lvl)
+        start_override = OxmlElement("w:startOverride")
+        start_override.set(qn("w:val"), "2")
+        override.append(start_override)
+        num_element.append(override)
+
+        for text in ("One", "Two"):
+            paragraph = doc.add_paragraph(text)
+            _add_numbering(paragraph, num_id=117)
+
+        result = DocxExtractor().extract_document(_docx_bytes(doc))
+        list_block = next(b for b in result.blocks if b.kind == "list")
+        assert list_block.text.splitlines() == ["II) One", "III) Two"]
+
+    def test_numbering_missing_level_uses_synthesized_format(self):
+        doc = Document()
+        _register_custom_numbering(
+            doc,
+            num_id=116,
+            abstract_id=216,
+            levels={0: ("lowerRoman", 1, "%1.")},
+        )
+        for text in ("Nested one", "Nested two"):
+            paragraph = doc.add_paragraph(text)
+            _add_numbering(paragraph, num_id=116, ilvl=1)
+
+        result = DocxExtractor().extract_document(_docx_bytes(doc))
+        list_block = next(b for b in result.blocks if b.kind == "list")
+        assert list_block.text.splitlines() == [
+            "  i. Nested one",
+            "  ii. Nested two",
         ]
 
     def test_table_edges_single_column_empty_multiline_pipe_and_adjacent(self):

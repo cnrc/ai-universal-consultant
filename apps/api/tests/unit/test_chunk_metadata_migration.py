@@ -109,9 +109,11 @@ class _FakeBind:
     def __init__(self, long_count: int) -> None:
         self.long_count = long_count
         self.statements: list[Any] = []
+        self.params: list[dict[str, Any]] = []
 
-    def execute(self, statement) -> _FakeScalarResult:
+    def execute(self, statement, params=None) -> _FakeScalarResult:
         self.statements.append(statement)
+        self.params.append(dict(params or {}))
         return _FakeScalarResult(self.long_count)
 
 
@@ -150,7 +152,9 @@ def test_migration_0025_downgrade_restores_column_type_definition():
     migration.op = fake_op
     migration.downgrade()
     assert len(fake_op.bind.statements) == 1
-    assert "length(source) > 500" in str(fake_op.bind.statements[0])
+    assert "length(source) > :limit" in str(fake_op.bind.statements[0])
+    assert "LIMIT 1" in str(fake_op.bind.statements[0])
+    assert fake_op.bind.params == [{"limit": 500}]
     assert len(fake_op.alters) == 1
     _, kwargs = fake_op.alters[0]
     assert isinstance(kwargs["existing_type"], Text)
@@ -160,11 +164,12 @@ def test_migration_0025_downgrade_restores_column_type_definition():
 
 def test_migration_0025_downgrade_refuses_long_source_values():
     migration = _load_migration_0025()
-    fake_op = _FakeAlterOp(long_count=2)
+    fake_op = _FakeAlterOp(long_count=1)
     migration.op = fake_op
 
     with pytest.raises(RuntimeError, match="longer than 500"):
         migration.downgrade()
 
     assert len(fake_op.bind.statements) == 1
+    assert fake_op.bind.params == [{"limit": 500}]
     assert fake_op.alters == []

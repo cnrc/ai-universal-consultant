@@ -195,27 +195,63 @@ class TestTokenSplitting:
         monkeypatch.setattr(tokenizer, "_encode_bounded", counting_bounded)
         monkeypatch.setattr(tokenizer, "_count_with", counting_count)
 
-        text = "a" * 100_000
-        pieces = split_text_by_tokens(text, 100)
+        for text in (
+            "a" * 100_000,
+            ("abcdefgh " + "Привет мир! ") * 4000,
+        ):
+            processed_chars = 0
+            pieces = split_text_by_tokens(text, 100)
+            assert pieces
+            assert "".join(pieces) == text
+            assert all(0 < count_tokens(piece) <= 100 for piece in pieces)
+            # Окно локальное: объём перекодированного текста должен быть
+            # пропорционален длине входа, а не квадрату (старый поиск с
+            # high=end), в том числе при смене плотности ASCII/кириллицы.
+            assert processed_chars < len(text) * 12
+
+    def test_split_falls_back_safely_when_encoding_raises_midway(self, monkeypatch):
+        class FlakyEncoding:
+            name = "flaky"
+
+            def __init__(self) -> None:
+                self.calls = 0
+
+            def encode_ordinary(self, text: str) -> list[int]:
+                self.calls += 1
+                if self.calls == 1:
+                    return list(_CL100K.encode_ordinary(text))
+                raise RuntimeError("tokenizer failed on slice")
+
+        flaky = FlakyEncoding()
+        monkeypatch.setattr(tokenizer, "_encoding_for", lambda model=None: flaky)
+        text = "alpha beta gamma delta " * 30
+        pieces = split_text_by_tokens(text, 8)
         assert pieces
         assert "".join(pieces) == text
-        assert all(0 < count_tokens(piece) <= 100 for piece in pieces)
-        # Окно локальное: объём перекодированного текста должен быть
-        # пропорционален длине входа, а не квадрату (старый поиск с high=end).
-        assert processed_chars < len(text) * 10
+        assert all(len(piece.encode("utf-8")) <= 8 for piece in pieces)
+        assert flaky.calls > 1
+
+    def test_split_fills_token_plateau_instead_of_single_char_chunks(self):
+        text = "a" * 100
+        pieces = split_text_by_tokens(text, 1)
+        assert pieces
+        assert "".join(pieces) == text
+        assert all(count_tokens(piece) <= 1 for piece in pieces)
+        assert len(pieces) < len(text)
+        assert max(len(piece) for piece in pieces) > 1
 
     def test_split_progress_is_bounded(self, monkeypatch):
         calls = 0
-        original = tokenizer._encode_bounded
+        original = tokenizer._count_with
 
-        def counting(encoding, text, max_tokens):
+        def counting(encoding, text):
             nonlocal calls
             calls += 1
             if calls > 5000:
                 raise AssertionError("split_text_by_tokens не завершился")
-            return original(encoding, text, max_tokens)
+            return original(encoding, text)
 
-        monkeypatch.setattr(tokenizer, "_encode_bounded", counting)
+        monkeypatch.setattr(tokenizer, "_count_with", counting)
         pieces = split_text_by_tokens("x" * 500, 3)
         assert pieces and all(count_tokens(piece) <= 3 for piece in pieces)
         assert calls <= 5000
