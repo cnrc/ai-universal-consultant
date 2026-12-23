@@ -1,5 +1,6 @@
 from io import BytesIO
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
 import pytest
@@ -32,7 +33,7 @@ def _pdf_fixture(name: str) -> bytes:
     return (_PDF_FIXTURES / name).read_bytes()
 
 
-def _docx_bytes(doc: Document) -> bytes:
+def _docx_bytes(doc: Any) -> bytes:
     buf = BytesIO()
     doc.save(buf)
     return buf.getvalue()
@@ -58,7 +59,7 @@ def _add_numbering(paragraph, num_id: int, ilvl: int = 0) -> None:
 
 
 def _register_custom_numbering(
-    doc: Document,
+    doc: Any,
     *,
     num_id: int,
     abstract_id: int,
@@ -107,7 +108,7 @@ def _make_pdf(
     writer = PdfWriter()
     for _ in page_texts:
         writer.add_blank_page(width=200, height=200)
-    parents: dict[str, object] = {}
+    parents: dict[str, Any] = {}
     for title, page_index, parent_title in outline:
         if parent_title is not None:
             item = writer.add_outline_item(

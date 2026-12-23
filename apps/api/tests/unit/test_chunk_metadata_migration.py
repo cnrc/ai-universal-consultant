@@ -2,6 +2,7 @@
 
 import importlib.util
 from pathlib import Path
+from typing import Any
 
 from sqlalchemy import Integer, String, Text
 
@@ -23,7 +24,7 @@ def _load_migration():
 
 class _FakeOp:
     def __init__(self) -> None:
-        self.added: list[tuple[str, object]] = []
+        self.added: list[tuple[str, Any]] = []
         self.dropped: list[tuple[str, str]] = []
         self.executed: list[object] = []
 
@@ -48,7 +49,7 @@ def test_migration_0024_adds_nullable_metadata_columns_without_backfill():
 
     assert fake_op.executed == []
     assert all(table == "knowledge_chunk" for table, _ in fake_op.added)
-    columns = {column.name: column for _, column in fake_op.added}
+    columns: dict[str, Any] = {column.name: column for _, column in fake_op.added}
     assert set(columns) == {"page", "section", "heading", "source", "token_count"}
     assert isinstance(columns["page"].type, Integer)
     assert isinstance(columns["token_count"].type, Integer)

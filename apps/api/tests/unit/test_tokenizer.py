@@ -1,3 +1,5 @@
+from typing import Any
+
 import pytest
 
 from app.core.config import settings
@@ -11,7 +13,10 @@ from app.tasks.tokenizer import (
     split_text_by_tokens,
 )
 
-_CL100K = tokenizer._load_tiktoken_module().get_encoding("cl100k_base")
+_TIKTOKEN_MODULE = tokenizer._load_tiktoken_module()
+if _TIKTOKEN_MODULE is None:
+    raise RuntimeError("tiktoken is required for tokenizer tests")
+_CL100K: Any = _TIKTOKEN_MODULE.get_encoding("cl100k_base")
 
 
 @pytest.fixture(autouse=True)
