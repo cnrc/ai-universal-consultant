@@ -7,7 +7,7 @@ import os
 import re
 import unicodedata
 from abc import ABC, abstractmethod
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from importlib.metadata import PackageNotFoundError
 from importlib.metadata import version as dist_version
 from pathlib import Path
@@ -406,19 +406,47 @@ def _style_list_level(style_chain: list[Any]) -> int:
     return 0
 
 
-def _docx_numbering_format(doc: Any, num_id: int, level: int) -> tuple[str | None, int]:
+@dataclass(frozen=True, slots=True)
+class _DocxLevelSpec:
+    fmt: str
+    start: int
+    lvl_text: str | None
+
+
+def _docx_read_level_fields(
+    level_element: Any, qn: Any
+) -> tuple[str | None, int | None, str | None]:
+    fmt_el = level_element.find(qn("w:numFmt"))
+    start_el = level_element.find(qn("w:start"))
+    lvl_text_el = level_element.find(qn("w:lvlText"))
+    fmt = fmt_el.get(qn("w:val")) if fmt_el is not None else None
+    if fmt is not None:
+        fmt = fmt.casefold()
+    start = _xml_int_val(start_el, qn) if start_el is not None else None
+    lvl_text = lvl_text_el.get(qn("w:val")) if lvl_text_el is not None else None
+    if lvl_text == "":
+        lvl_text = None
+    return fmt, start if start is not None and start > 0 else None, lvl_text
+
+
+def _docx_numbering_levels(doc: Any, num_id: int) -> dict[int, _DocxLevelSpec]:
+    """Прочитать определения уровней нумерации для конкретного numId.
+
+    Учитывает abstractNum, ``w:lvlOverride`` (включая вложенный ``w:lvl`` и
+    ``w:startOverride``), форматы ``w:numFmt`` и шаблоны ``w:lvlText``.
+    """
     from docx.oxml.ns import qn
 
     if num_id <= 0:
-        return None, 1
+        return {}
     try:
         numbering = doc.part.numbering_part.element
     except Exception:  # noqa: BLE001 - numbering.xml может отсутствовать
         logger.debug("Не удалось прочитать numbering part DOCX")
-        return None, 1
+        return {}
 
-    abstract_id: str | None = None
     num_element = None
+    abstract_id: str | None = None
     for num in numbering.findall(qn("w:num")):
         if num.get(qn("w:numId")) != str(num_id):
             continue
@@ -427,46 +455,102 @@ def _docx_numbering_format(doc: Any, num_id: int, level: int) -> tuple[str | Non
         if abstract_el is not None:
             abstract_id = abstract_el.get(qn("w:val"))
         break
-    if abstract_id is None or num_element is None:
-        return None, 1
+    if num_element is None or abstract_id is None:
+        return {}
 
-    override_lvl = None
-    override_start: int | None = None
-    for lvl_override in num_element.findall(qn("w:lvlOverride")):
-        if lvl_override.get(qn("w:ilvl")) != str(level):
+    abstract_specs: dict[int, _DocxLevelSpec] = {}
+    for abstract in numbering.findall(qn("w:abstractNum")):
+        if abstract.get(qn("w:abstractNumId")) != abstract_id:
             continue
-        start_override = lvl_override.find(qn("w:startOverride"))
-        override_start = _xml_int_val(start_override, qn)
-        override_lvl = lvl_override.find(qn("w:lvl"))
+        for lvl in abstract.findall(qn("w:lvl")):
+            try:
+                level = int(lvl.get(qn("w:ilvl")) or 0)
+            except (TypeError, ValueError):
+                level = 0
+            fmt, start, lvl_text = _docx_read_level_fields(lvl, qn)
+            abstract_specs[max(0, level)] = _DocxLevelSpec(
+                fmt=fmt or "decimal",
+                start=start or 1,
+                lvl_text=lvl_text,
+            )
         break
 
-    base_level = override_lvl
-    if base_level is None:
-        for abstract in numbering.findall(qn("w:abstractNum")):
-            if abstract.get(qn("w:abstractNumId")) != abstract_id:
-                continue
-            levels = abstract.findall(qn("w:lvl"))
-            for lvl in levels:
-                if lvl.get(qn("w:ilvl")) == str(level):
-                    base_level = lvl
-                    break
-            if base_level is None and levels:
-                base_level = levels[0]
-            break
-    if base_level is None:
-        return None, override_start if override_start and override_start > 0 else 1
+    specs = dict(abstract_specs)
+    for lvl_override in num_element.findall(qn("w:lvlOverride")):
+        try:
+            level = int(lvl_override.get(qn("w:ilvl")) or 0)
+        except (TypeError, ValueError):
+            level = 0
+        level = max(0, level)
+        base = specs.get(level, _DocxLevelSpec("decimal", 1, None))
+        override_lvl = lvl_override.find(qn("w:lvl"))
+        fmt, start, lvl_text = base.fmt, base.start, base.lvl_text
+        if override_lvl is not None:
+            o_fmt, o_start, o_lvl_text = _docx_read_level_fields(override_lvl, qn)
+            if o_fmt is not None:
+                fmt = o_fmt
+            if o_start is not None:
+                start = o_start
+            if o_lvl_text is not None:
+                lvl_text = o_lvl_text
+        start_override_el = lvl_override.find(qn("w:startOverride"))
+        start_override = _xml_int_val(start_override_el, qn)
+        if start_override is not None and start_override > 0:
+            start = start_override
+        specs[level] = _DocxLevelSpec(fmt=fmt, start=start, lvl_text=lvl_text)
+    return specs
 
-    fmt_el = base_level.find(qn("w:numFmt"))
-    start_el = base_level.find(qn("w:start"))
-    fmt = fmt_el.get(qn("w:val")) if fmt_el is not None else None
-    base_start = _xml_int_val(start_el, qn) if start_el is not None else 1
-    if override_start is not None and override_start > 0:
-        start = override_start
-    elif base_start is not None and base_start > 0:
-        start = base_start
-    else:
-        start = 1
-    return fmt, start
+
+def _docx_alphabetic(value: int, *, upper: bool) -> str:
+    if value <= 0:
+        return str(value)
+    index = value - 1
+    letter = chr(ord("a") + index % 26)
+    result = letter * (index // 26 + 1)
+    return result.upper() if upper else result
+
+
+def _docx_roman(value: int, *, upper: bool) -> str:
+    if value <= 0 or value >= 4000:
+        return str(value)
+    values = (
+        (1000, "m"),
+        (900, "cm"),
+        (500, "d"),
+        (400, "cd"),
+        (100, "c"),
+        (90, "xc"),
+        (50, "l"),
+        (40, "xl"),
+        (10, "x"),
+        (9, "ix"),
+        (5, "v"),
+        (4, "iv"),
+        (1, "i"),
+    )
+    remaining = value
+    parts: list[str] = []
+    for number, roman in values:
+        count, remaining = divmod(remaining, number)
+        if count:
+            parts.append(roman * count)
+    result = "".join(parts)
+    return result.upper() if upper else result
+
+
+def _format_numbering_value(value: int, fmt: str) -> str:
+    normalized = fmt.casefold()
+    if normalized == "lowerletter":
+        return _docx_alphabetic(value, upper=False)
+    if normalized == "upperletter":
+        return _docx_alphabetic(value, upper=True)
+    if normalized == "lowerroman":
+        return _docx_roman(value, upper=False)
+    if normalized == "upperroman":
+        return _docx_roman(value, upper=True)
+    if normalized == "decimalzero":
+        return f"{value:02d}"
+    return str(value)
 
 
 @dataclass(frozen=True, slots=True)
@@ -475,10 +559,16 @@ class _DocxListInfo:
     level: int
     ordered: bool
     start: int
+    fmt: str = "decimal"
+    lvl_text: str | None = None
+    specs: dict[int, _DocxLevelSpec] = field(default_factory=dict)
 
 
 def _docx_list_info(
-    block: Any, doc: Any, style_chain: list[Any]
+    block: Any,
+    doc: Any,
+    style_chain: list[Any],
+    numbering_cache: dict[int, dict[int, _DocxLevelSpec]],
 ) -> _DocxListInfo | None:
     from docx.oxml.ns import qn
 
@@ -537,18 +627,45 @@ def _docx_list_info(
         num_id = 0
     if ilvl is None:
         ilvl = _style_list_level(style_chain)
+    level = max(0, min(8, ilvl))
 
-    fmt, start = _docx_numbering_format(doc, num_id, ilvl)
-    if fmt is not None:
+    specs: dict[int, _DocxLevelSpec] = {}
+    level_spec: _DocxLevelSpec | None = None
+    if num_id > 0:
+        if num_id not in numbering_cache:
+            numbering_cache[num_id] = _docx_numbering_levels(doc, num_id)
+        specs = numbering_cache[num_id]
+        level_spec = specs.get(level)
+        if level_spec is None and specs:
+            base_spec = specs.get(0) or next(iter(specs.values()))
+            level_spec = _DocxLevelSpec(
+                fmt=base_spec.fmt,
+                start=base_spec.start,
+                lvl_text=None,
+            )
+
+    if level_spec is not None:
+        fmt = level_spec.fmt
+        start = level_spec.start
+        lvl_text = level_spec.lvl_text
         ordered = fmt.casefold() not in {"bullet", "none"}
     else:
         ordered = list_style_kind == "number"
+        fmt = "decimal" if ordered else "bullet"
+        start = 1
+        lvl_text = None
     return _DocxListInfo(
         num_id=num_id,
-        level=max(0, min(8, ilvl)),
+        level=level,
         ordered=ordered,
         start=start,
+        fmt=fmt,
+        lvl_text=lvl_text,
+        specs=specs,
     )
+
+
+_LVL_PLACEHOLDER_RE = re.compile(r"%([1-9])")
 
 
 def _docx_list_marker(info: _DocxListInfo, counters: dict[tuple[int, int], int]) -> str:
@@ -556,16 +673,48 @@ def _docx_list_marker(info: _DocxListInfo, counters: dict[tuple[int, int], int])
         key for key in counters if key[0] == info.num_id and key[1] > info.level
     ]:
         del counters[key]
-    if info.ordered:
-        key = (info.num_id, info.level)
-        number = counters.get(key, info.start - 1) + 1
-        counters[key] = number
-        return f"{number}. "
-    return "- "
+    if not info.ordered:
+        return "- "
+
+    key = (info.num_id, info.level)
+    number = counters.get(key, info.start - 1) + 1
+    counters[key] = number
+    template = info.lvl_text or f"%{info.level + 1}."
+
+    def replace_placeholder(match: re.Match[str]) -> str:
+        placeholder_level = int(match.group(1)) - 1
+        placeholder_spec = info.specs.get(placeholder_level)
+        placeholder_fmt = placeholder_spec.fmt if placeholder_spec else "decimal"
+        if placeholder_level == info.level:
+            value = number
+        else:
+            other_key = (info.num_id, placeholder_level)
+            if other_key in counters:
+                value = counters[other_key]
+            elif placeholder_spec is not None:
+                value = placeholder_spec.start
+            else:
+                value = 1
+        return _format_numbering_value(value, placeholder_fmt)
+
+    rendered = _LVL_PLACEHOLDER_RE.sub(replace_placeholder, template)
+    return rendered if rendered.endswith(" ") else f"{rendered} "
 
 
 def _docx_cell_text(cell: Any) -> str:
-    parts = [paragraph.text for paragraph in cell.paragraphs if paragraph.text]
+    """Текст ячейки DOCX с сохранением порядка абзацев и вложенных таблиц."""
+    from docx.table import Table
+
+    parts: list[str] = []
+    for item in cell.iter_inner_content():
+        if isinstance(item, Table):
+            nested_rows, _nested_header_rows = _docx_table_rows(item)
+            if any(cell_text.strip() for row in nested_rows for cell_text in row):
+                parts.extend("| " + " | ".join(row) + " |" for row in nested_rows)
+            continue
+        text = item.text or ""
+        if text:
+            parts.append(text)
     return "\n".join(parts)
 
 
@@ -590,6 +739,10 @@ def _docx_table_rows(table: Any) -> tuple[list[tuple[str, ...]], int]:
     from docx.oxml.ns import qn
     from docx.table import _Cell
 
+    grid_cols = 0
+    tbl_grid = table._tbl.tblGrid
+    if tbl_grid is not None:
+        grid_cols = len(tbl_grid.gridCol_lst)
     rows: list[tuple[str, ...]] = []
     header_rows = 0
     leading_header = True
@@ -599,7 +752,13 @@ def _docx_table_rows(table: Any) -> tuple[list[tuple[str, ...]], int]:
             header_rows += 1
         else:
             leading_header = False
-        cells_out: list[str] = []
+        tr_pr = row._tr.trPr
+        grid_before = 0
+        grid_after = 0
+        if tr_pr is not None:
+            grid_before = max(0, _xml_int_val(tr_pr.find(qn("w:gridBefore")), qn) or 0)
+            grid_after = max(0, _xml_int_val(tr_pr.find(qn("w:gridAfter")), qn) or 0)
+        cells_out: list[str] = [""] * grid_before
         for tc in row._tr.tc_lst:
             tc_pr = tc.tcPr
             span = 1
@@ -617,6 +776,9 @@ def _docx_table_rows(table: Any) -> tuple[list[tuple[str, ...]], int]:
                 cell_text = _docx_cell_text(_Cell(tc, table))
             cells_out.append(cell_text)
             cells_out.extend([""] * (max(1, span) - 1))
+        cells_out.extend([""] * grid_after)
+        if grid_cols and len(cells_out) < grid_cols:
+            cells_out.extend([""] * (grid_cols - len(cells_out)))
         rows.append(tuple(cells_out))
     return rows, header_rows
 
@@ -632,6 +794,7 @@ class DocxExtractor(TextExtractor):
             doc = Document(buf)
             list_lines: list[str] = []
             list_counters: dict[tuple[int, int], int] = {}
+            numbering_cache: dict[int, dict[int, _DocxLevelSpec]] = {}
 
             def flush_list() -> None:
                 nonlocal list_lines
@@ -669,7 +832,7 @@ class DocxExtractor(TextExtractor):
                     continue
 
                 style_chain = _docx_style_chain(getattr(item, "style", None))
-                list_info = _docx_list_info(item, doc, style_chain)
+                list_info = _docx_list_info(item, doc, style_chain, numbering_cache)
                 if list_info is not None:
                     marker = _docx_list_marker(list_info, list_counters)
                     indent = "  " * list_info.level

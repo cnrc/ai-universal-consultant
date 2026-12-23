@@ -14,6 +14,31 @@ down_revision = "0024"
 branch_labels = None
 depends_on = None
 
+_SOURCE_DOWNGRADE_LIMIT = 500
+_DOWNGRADE_CHECK_SQL = sa.text(
+    "SELECT COUNT(*) FROM knowledge_chunk " "WHERE length(source) > 500"
+)
+
+
+def _ensure_source_fits_varchar_on_downgrade() -> None:
+    """Запретить небезопасное сужение source до VARCHAR(500) с длинными URL.
+
+    ``downgrade()`` не должен ни падать на ALTER, ни молча обрезать данные.
+    Если в таблице есть значения длиннее 500 символов, миграция прерывается до
+    изменения схемы; оператор должен сократить/очистить такие значения либо
+    остаться на версии 0025 (TEXT).
+    """
+    bind = op.get_bind()
+    too_long = bind.execute(_DOWNGRADE_CHECK_SQL).scalar() or 0
+    if too_long:
+        raise RuntimeError(
+            "Unsafe downgrade 0025 -> 0024: knowledge_chunk.source contains "
+            f"{too_long} value(s) longer than {_SOURCE_DOWNGRADE_LIMIT} "
+            "characters. Narrowing TEXT to VARCHAR(500) would fail or truncate "
+            "data; shorten/clear long source values before downgrading or stay "
+            "on revision 0025."
+        )
+
 
 def upgrade() -> None:
     # На БД, где 0024 была применена до исправления типа source, колонка
@@ -29,6 +54,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    _ensure_source_fits_varchar_on_downgrade()
     op.alter_column(
         "knowledge_chunk",
         "source",
