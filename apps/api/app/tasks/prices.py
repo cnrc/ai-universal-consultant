@@ -5,10 +5,9 @@ Celery задачи для импорта прайс-листа из Excel/CSV.
 import asyncio
 import csv
 import io
-import logging
 import ipaddress
+import logging
 import socket
-from typing import Optional
 from urllib.parse import urlparse
 from uuid import UUID
 
@@ -21,9 +20,9 @@ from app.core.config import settings
 from app.core.enums import TaskErrorCode, TaskStage, TaskType
 from app.db.session import SessionLocal
 from app.repositories.pricing import (
+    PriceItemRepository,
     ProductRepository,
     ServiceRepository,
-    PriceItemRepository,
 )
 from app.tasks.celery_app import app
 from app.tasks.tenant_limit import TenantSlotUnavailableError, tenant_slot
@@ -33,7 +32,7 @@ logger = logging.getLogger(__name__)
 
 
 class DatabaseTask(Task):
-    _db: Optional[AsyncSession] = None
+    _db: AsyncSession | None = None
 
     async def get_db(self) -> AsyncSession:
         if self._db is None:
@@ -360,7 +359,7 @@ def import_pricelist(self, customer_id: str, file_url: str) -> dict:
             await self.close_db()
 
     try:
-        return asyncio.run(_process())
+        return dict(asyncio.run(_process()))
     except TenantSlotUnavailableError:
         asyncio.run(
             _mark_price_import_terminal_failure(

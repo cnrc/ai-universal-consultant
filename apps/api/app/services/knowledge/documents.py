@@ -1,6 +1,6 @@
-import os
 import logging
-from typing import Sequence
+import os
+from collections.abc import Sequence
 from uuid import UUID, uuid4
 
 from fastapi import HTTPException, UploadFile, status
@@ -13,6 +13,8 @@ from app.integrations.storage.exceptions import ObjectNotFoundError, StorageErro
 from app.integrations.storage.paths import StorageCategory, build_object_key
 from app.models.phase2 import KnowledgeChunk, KnowledgeDocument
 from app.models.tasks import BackgroundTask
+from app.services.knowledge.pipeline import has_extracted_content
+from app.tasks.document_blocks import deserialize_extracted_document
 from app.tasks.outbox import (
     STAGE_TASK_CHUNK,
     STAGE_TASK_EMBED,
@@ -22,8 +24,6 @@ from app.tasks.outbox import (
     dispatch_entries,
     enqueue_stage,
 )
-
-from app.services.knowledge.pipeline import has_extracted_content
 
 logger = logging.getLogger(__name__)
 
@@ -166,7 +166,7 @@ class KnowledgeService:
             outbox_entry_id = await self._enqueue_pipeline_stage(doc)
             await self.db.commit()
             await self.db.refresh(doc)
-        except Exception as db_exc:
+        except Exception as db_exc:  # noqa: BLE001
             await self.db.rollback()
             logger.error(
                 "DB commit failed for document metadata. Running S3 compensating cleanup: %s",
@@ -336,7 +336,7 @@ class KnowledgeService:
             outbox_entry_id = await self._enqueue_pipeline_stage(doc)
             await self.db.commit()
             await self.db.refresh(doc)
-        except Exception as db_exc:
+        except Exception as db_exc:  # noqa: BLE001
             await self.db.rollback()
             logger.error(
                 "DB commit failed during retry reset for document %s: %s",
@@ -416,7 +416,7 @@ class KnowledgeService:
             outbox_entry_id = await self._enqueue_pipeline_stage(doc)
             await self.db.commit()
             await self.db.refresh(doc)
-        except Exception as db_exc:
+        except Exception as db_exc:  # noqa: BLE001
             await self.db.rollback()
             logger.error(
                 "DB commit failed during reparse reset for document %s: %s",
@@ -482,7 +482,7 @@ class KnowledgeService:
         except HTTPException:
             await self.db.rollback()
             raise
-        except Exception as db_exc:
+        except Exception as db_exc:  # noqa: BLE001
             await self.db.rollback()
             logger.error(
                 "DB commit failed during revectorize reset for document %s: %s",
@@ -529,7 +529,15 @@ class KnowledgeService:
         target = active + 1
         source = (
             await self.db.execute(
-                select(KnowledgeChunk.chunk_index, KnowledgeChunk.content)
+                select(
+                    KnowledgeChunk.chunk_index,
+                    KnowledgeChunk.content,
+                    KnowledgeChunk.page,
+                    KnowledgeChunk.section,
+                    KnowledgeChunk.heading,
+                    KnowledgeChunk.source,
+                    KnowledgeChunk.token_count,
+                )
                 .where(*scope, KnowledgeChunk.document_version == active)
                 .order_by(KnowledgeChunk.chunk_index)
             )
@@ -549,7 +557,15 @@ class KnowledgeService:
                 *scope, KnowledgeChunk.document_version == target
             )
         )
-        for chunk_index, content in source:
+        for (
+            chunk_index,
+            content,
+            page,
+            section,
+            heading,
+            source_value,
+            token_count,
+        ) in source:
             self.db.add(
                 KnowledgeChunk(
                     customer_id=doc.customer_id,
@@ -559,6 +575,11 @@ class KnowledgeService:
                     embedding=None,
                     embedding_version=None,
                     document_version=target,
+                    page=page,
+                    section=section,
+                    heading=heading,
+                    source=source_value,
+                    token_count=token_count,
                 )
             )
         doc.document_version = target
@@ -607,6 +628,16 @@ class KnowledgeService:
             )
 
         text = data.decode("utf-8", errors="replace")
+        try:
+            extracted = deserialize_extracted_document(text)
+        except ValueError:
+            logger.warning(
+                "Повреждённый parsed-артефакт документа %s, показываем как текст",
+                document_id,
+            )
+            extracted = None
+        if extracted is not None:
+            text = extracted.to_text()
         return text[:max_chars], len(text) > max_chars
 
     async def _cancel_inflight_tasks(self, doc: KnowledgeDocument) -> None:
