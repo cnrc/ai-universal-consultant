@@ -2,6 +2,7 @@ import { useCallback, useRef } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTenant } from '@/providers/TenantProvider';
 import { telegramApi, type TelegramConnectionState } from '../api/telegram-api';
+import { readRefetchedConnectionState } from '../lib/connection-state';
 
 export const telegramConnectionKey = (agentId: string, tenantId?: string | null) =>
   ['telegram-connection', tenantId ?? null, agentId] as const;
@@ -37,7 +38,9 @@ export function useTelegramConnection(agentId: string, enabled = true) {
 
   const fetchConnectionState = useCallback(async () => {
     const result = await stateQuery.refetch();
-    return result.data ?? null;
+    // При ошибке refetch React Query оставляет старые cached data — их нельзя
+    // принимать за подтверждённый сервером результат.
+    return readRefetchedConnectionState(result);
   }, [stateQuery]);
 
   const checkToken = useCallback(

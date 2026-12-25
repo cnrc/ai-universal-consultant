@@ -5,11 +5,15 @@ import type {
   TelegramTokenCheck,
 } from '../api/telegram-api';
 import {
+  MSG_PENDING_UNCONFIRMED,
   MSG_REPLACE_FAILED,
   MSG_TIMEOUT_CONNECT_APPLIED,
   MSG_TIMEOUT_CONNECT_NO_CHANGE,
+  MSG_TIMEOUT_CONNECT_PENDING,
   MSG_TIMEOUT_CONNECT_REFRESH_FAILED,
   MSG_TIMEOUT_DISCONNECT_ACTIVE,
+  MSG_TIMEOUT_DISCONNECT_REFRESH_FAILED,
+  MSG_TIMEOUT_RETRY_REFRESH_FAILED,
   TelegramDialogController,
   type TelegramDialogDeps,
 } from './connection-controller';
@@ -64,6 +68,26 @@ function notConnectedState(): TelegramConnectionState {
     verified_at: null,
     webhook: {
       status: 'not_configured',
+      configured_at: null,
+      last_error: null,
+      verified_at: null,
+      verified: false,
+      cleanup_pending: false,
+    },
+    last_error: null,
+  };
+}
+
+function pendingState(bot: TelegramBotInfo = BOT_A): TelegramConnectionState {
+  return {
+    agent_id: AGENT_ID,
+    status: 'pending',
+    is_active: false,
+    bot,
+    token_masked: `${bot.bot_id}:••••••••••••`,
+    verified_at: '2026-12-01T10:00:00Z',
+    webhook: {
+      status: 'pending',
       configured_at: null,
       last_error: null,
       verified_at: null,
@@ -415,6 +439,68 @@ describe('TelegramDialogController — save/connect/replace', () => {
     expect(ctx.deps.connectToken).not.toHaveBeenCalled();
     expect(ctx.controller.getSnapshot().hasToken).toBe(true);
   });
+
+  it('pending-ответ backend после сохранения не выдаётся за успех или отказ', async () => {
+    const ctx = setup({
+      overrides: { connectToken: vi.fn(async () => pendingState()) },
+    });
+    ctx.controller.setToken(TOKEN_A);
+    await ctx.controller.check();
+    await ctx.controller.save();
+    const snap = ctx.controller.getSnapshot();
+    expect(snap.hasToken).toBe(false);
+    expect(snap.error).toBeNull();
+    expect(snap.notice).toBe(MSG_PENDING_UNCONFIRMED);
+    expect(ctx.toasts).toHaveLength(0);
+    expect(ctx.deps.onState).toHaveBeenCalledWith(pendingState());
+  });
+
+  it('timeout + backend в pending: не сообщает «изменения применены» и не теряет pending', async () => {
+    const pending = pendingState();
+    const ctx = setup({
+      overrides: {
+        connectToken: vi.fn(async () => {
+          throw new Error('timeout');
+        }),
+        isUncertainError: () => true,
+        fetchConnectionState: vi.fn(async () => pending),
+      },
+    });
+    ctx.controller.setToken(TOKEN_A);
+    await ctx.controller.check();
+    await ctx.controller.save();
+    const snap = ctx.controller.getSnapshot();
+    expect(snap.hasToken).toBe(false);
+    expect(snap.error).toBeNull();
+    expect(snap.notice).toBe(MSG_TIMEOUT_CONNECT_PENDING);
+    expect(snap.notice).not.toBe(MSG_TIMEOUT_CONNECT_APPLIED);
+    expect(ctx.deps.onState).toHaveBeenCalledWith(pending);
+    expect(ctx.toasts.some(([kind]) => kind === 'success')).toBe(false);
+  });
+
+  it('failed refetch с cached data не принимается за «подключение не изменилось»', async () => {
+    const cached = notConnectedState();
+    const ctx = setup({
+      initial: cached,
+      overrides: {
+        connectToken: vi.fn(async () => {
+          throw new Error('timeout');
+        }),
+        isUncertainError: () => true,
+        // Хук после ошибки refetch вернул null, хотя cached state остался старым.
+        fetchConnectionState: vi.fn(async () => null),
+      },
+    });
+    ctx.controller.setToken(TOKEN_A);
+    await ctx.controller.check();
+    await ctx.controller.save();
+    const snap = ctx.controller.getSnapshot();
+    expect(snap.hasToken).toBe(false);
+    expect(snap.error).toBe(MSG_TIMEOUT_CONNECT_REFRESH_FAILED);
+    expect(snap.error).not.toBe(MSG_TIMEOUT_CONNECT_NO_CHANGE);
+    expect(ctx.deps.onState).not.toHaveBeenCalled();
+    expect(ctx.toasts).toContainEqual(['error', MSG_TIMEOUT_CONNECT_REFRESH_FAILED]);
+  });
 });
 
 describe('TelegramDialogController — webhook actions', () => {
@@ -455,6 +541,24 @@ describe('TelegramDialogController — webhook actions', () => {
     expect(snap.busy).toBeNull();
     expect(snap.error).toContain('webhook не подтверждён');
     expect(ctx.toasts).toContainEqual(['error', snap.error]);
+  });
+
+  it('retryWebhook timeout + failed refetch не выводит ложный вердикт о webhook', async () => {
+    const ctx = setup({
+      initial: connectedState(BOT_A),
+      overrides: {
+        retryWebhook: vi.fn(async () => {
+          throw new Error('timeout');
+        }),
+        isUncertainError: () => true,
+        fetchConnectionState: vi.fn(async () => null),
+      },
+    });
+    await ctx.controller.retryWebhook();
+    const snap = ctx.controller.getSnapshot();
+    expect(snap.busy).toBeNull();
+    expect(snap.error).toBe(MSG_TIMEOUT_RETRY_REFRESH_FAILED);
+    expect(ctx.toasts).toContainEqual(['error', MSG_TIMEOUT_RETRY_REFRESH_FAILED]);
   });
 
   it('verifyWebhook обновляет состояние и сообщает об ошибке webhook', async () => {
@@ -569,6 +673,25 @@ describe('TelegramDialogController — disconnect', () => {
     await ctxDone.controller.confirmDisconnectAction();
     expect(ctxDone.controller.getSnapshot().error).toBeNull();
     expect(ctxDone.toasts).toContainEqual(['success', 'Telegram-бот отключён']);
+  });
+
+  it('таймаут отключения + failed refetch: не утверждает, что бот всё ещё подключён', async () => {
+    const ctx = setup({
+      initial: connectedState(BOT_A),
+      overrides: {
+        disconnect: vi.fn(async () => {
+          throw new Error('timeout');
+        }),
+        isUncertainError: () => true,
+        fetchConnectionState: vi.fn(async () => null),
+      },
+    });
+    ctx.controller.requestDisconnect();
+    await ctx.controller.confirmDisconnectAction();
+    const snap = ctx.controller.getSnapshot();
+    expect(snap.error).toBe(MSG_TIMEOUT_DISCONNECT_REFRESH_FAILED);
+    expect(snap.error).not.toBe(MSG_TIMEOUT_DISCONNECT_ACTIVE);
+    expect(ctx.toasts).not.toContainEqual(['success', 'Telegram-бот отключён']);
   });
 });
 

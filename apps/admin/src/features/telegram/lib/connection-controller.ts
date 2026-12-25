@@ -3,6 +3,7 @@ import type {
   TelegramConnectionState,
   TelegramTokenCheck,
 } from '../api/telegram-api';
+import { classifyConnectionMutation } from './connection-state';
 import { isBotTokenFormatValid, normalizeBotToken } from './token';
 
 /**
@@ -81,6 +82,18 @@ export const MSG_TIMEOUT_CONNECT_REFRESH_FAILED =
   'Ответ не получен вовремя. Не удалось подтвердить результат — обновите состояние.';
 export const MSG_TIMEOUT_DISCONNECT_ACTIVE =
   'Ответ не получен вовремя. Состояние проверено: бот всё ещё подключён (webhook не снят).';
+export const MSG_TIMEOUT_CONNECT_PENDING =
+  'Ответ не получен вовремя. Состояние проверено: настройка webhook ещё не подтверждена (pending) — проверьте состояние или повторите.';
+export const MSG_TIMEOUT_CONNECT_FAILED =
+  'Ответ не получен вовремя. Состояние проверено: webhook не настроен — проверьте состояние или повторите.';
+export const MSG_TIMEOUT_CONNECT_UNVERIFIED =
+  'Ответ не получен вовремя. Состояние проверено: подключение не подтверждено — проверьте состояние webhook.';
+export const MSG_TIMEOUT_RETRY_REFRESH_FAILED =
+  'Ответ не получен вовремя. Не удалось подтвердить состояние webhook — обновите данные.';
+export const MSG_TIMEOUT_DISCONNECT_REFRESH_FAILED =
+  'Ответ не получен вовремя. Не удалось подтвердить отключение — обновите состояние.';
+export const MSG_PENDING_UNCONFIRMED =
+  'Настройка webhook не подтверждена. Проверьте состояние webhook или повторите настройку.';
 
 function defaultExtractError(err: unknown, fallback = 'Что-то пошло не так'): string {
   if (err instanceof Error && err.message) return err.message;
@@ -104,26 +117,6 @@ function defaultIsUncertainError(err: unknown): boolean {
     err.name === 'TypeError' ||
     /fetch|network|networkerror|failed to fetch/i.test(err.message)
   );
-}
-
-function connectionApplied(
-  previous: TelegramConnectionState | null | undefined,
-  current: TelegramConnectionState | null | undefined
-): boolean {
-  if (!current) return false;
-  const prev = previous ?? null;
-  const prevConnected = !!prev && prev.status !== 'not_connected';
-  const nowConnected = current.status !== 'not_connected';
-  if (!prevConnected && nowConnected) return true;
-  if (!prevConnected && !nowConnected) return false;
-  if (prevConnected && nowConnected) {
-    if (prev?.bot?.bot_id !== current.bot?.bot_id) return true;
-    if (prev?.verified_at !== current.verified_at) return true;
-    if (prev?.webhook.status !== current.webhook.status) return true;
-    if (prev?.webhook.verified_at !== current.webhook.verified_at) return true;
-    if (prev?.status !== current.status) return true;
-  }
-  return false;
 }
 
 export class TelegramDialogController {
@@ -407,16 +400,23 @@ export class TelegramDialogController {
       this.deps.onState(result);
       this.wipeAllForm();
       this.busy = null;
-      if (this.busy === null && result.webhook.cleanup_pending) {
-        this.notice =
-          'Новый бот подключён. Снятие webhook прежнего бота будет повторено автоматически.';
-      }
+      const cleanupNotice = result.webhook.cleanup_pending
+        ? 'Новый бот подключён. Снятие webhook прежнего бота будет повторено автоматически.'
+        : null;
       if (result.status === 'active') {
+        this.notice = cleanupNotice;
         this.toast(
           'success',
           wasConnected ? 'Telegram-бот заменён' : 'Telegram-бот подключён'
         );
+      } else if (result.status === 'pending') {
+        // Неопределённый результат setWebhook: намерение сохранено, но webhook
+        // ещё не подтверждён — не показываем ложный успех или отказ.
+        this.notice = wasConnected
+          ? 'Замена не подтверждена Telegram. Проверьте состояние webhook или повторите настройку.'
+          : MSG_PENDING_UNCONFIRMED;
       } else {
+        this.notice = cleanupNotice;
         this.toast(
           'error',
           wasConnected
@@ -436,18 +436,34 @@ export class TelegramDialogController {
       if (this.isUncertain(err)) {
         const refreshed = await this.refreshStateSafe();
         if (!this.isCurrent(request)) return;
-        const applied = connectionApplied(previousState, refreshed);
         this.wipeAllForm();
         this.busy = null;
         if (!refreshed) {
           this.error = MSG_TIMEOUT_CONNECT_REFRESH_FAILED;
           this.toast('error', MSG_TIMEOUT_CONNECT_REFRESH_FAILED);
-        } else if (applied) {
-          this.notice = MSG_TIMEOUT_CONNECT_APPLIED;
-          this.toast('success', MSG_TIMEOUT_CONNECT_APPLIED);
         } else {
-          this.error = MSG_TIMEOUT_CONNECT_NO_CHANGE;
-          this.toast('error', MSG_TIMEOUT_CONNECT_NO_CHANGE);
+          const outcome = classifyConnectionMutation(previousState, refreshed);
+          if (outcome === 'applied') {
+            this.notice = MSG_TIMEOUT_CONNECT_APPLIED;
+            this.toast('success', MSG_TIMEOUT_CONNECT_APPLIED);
+          } else if (outcome === 'pending') {
+            this.notice = wasConnected
+              ? 'Замена не подтверждена Telegram. Состояние в процессе настройки (pending) — проверьте webhook или повторите.'
+              : MSG_TIMEOUT_CONNECT_PENDING;
+          } else if (outcome === 'failed') {
+            this.error = MSG_TIMEOUT_CONNECT_FAILED;
+            this.toast('error', this.error);
+          } else if (outcome === 'unverified') {
+            this.notice = MSG_TIMEOUT_CONNECT_UNVERIFIED;
+          } else if (outcome === 'unchanged') {
+            this.error = wasConnected
+              ? `${MSG_REPLACE_FAILED} ${MSG_TIMEOUT_CONNECT_NO_CHANGE}`
+              : MSG_TIMEOUT_CONNECT_NO_CHANGE;
+            this.toast('error', this.error);
+          } else {
+            this.error = MSG_TIMEOUT_RESULT_UNKNOWN;
+            this.toast('error', this.error);
+          }
         }
         this.emit();
         return;
@@ -460,10 +476,17 @@ export class TelegramDialogController {
         const refreshed = await this.refreshStateSafe();
         if (!this.isCurrent(request)) return;
         this.busy = null;
-        if (refreshed && connectionApplied(previousState, refreshed)) {
+        const outcome = refreshed
+          ? classifyConnectionMutation(previousState, refreshed)
+          : 'unverified';
+        if (outcome === 'applied') {
           this.wipeAllForm();
           this.notice = 'Состояние обновлено по данным сервера.';
           this.toast('success', 'Состояние подключения обновлено');
+        } else if (outcome === 'pending') {
+          this.wipeAllForm();
+          this.notice =
+            'Замена не подтверждена Telegram. Состояние в процессе настройки (pending) — проверьте webhook или повторите.';
         } else {
           this.error = this.redact(
             safeMessage.includes(MSG_REPLACE_FAILED)
@@ -517,9 +540,14 @@ export class TelegramDialogController {
         const refreshed = await this.refreshStateSafe();
         if (!this.isCurrent(request)) return;
         this.busy = null;
-        if (refreshed && refreshed.status === 'active') {
+        if (!refreshed) {
+          this.error = MSG_TIMEOUT_RETRY_REFRESH_FAILED;
+          this.toast('error', this.error);
+        } else if (refreshed.status === 'active') {
           this.notice = 'Состояние webhook подтверждено после ожидания.';
           this.toast('success', 'Webhook настроен');
+        } else if (refreshed.status === 'pending') {
+          this.notice = MSG_PENDING_UNCONFIRMED;
         } else {
           this.error =
             'Ответ не получен вовремя. Состояние проверено: webhook не подтверждён.';
@@ -528,13 +556,12 @@ export class TelegramDialogController {
         this.emit();
         return;
       }
-      const refreshed = await this.refreshStateSafe();
+      await this.refreshStateSafe();
       if (!this.isCurrent(request)) return;
       this.busy = null;
       this.error = this.safeError(err, 'Не удалось настроить webhook');
       this.toast('error', this.error);
-      if (refreshed) this.emit();
-      else this.emit();
+      this.emit();
     } finally {
       this.finishRequest(request.controller);
     }
@@ -626,7 +653,10 @@ export class TelegramDialogController {
         const refreshed = await this.refreshStateSafe();
         if (!this.isCurrent(request)) return;
         this.busy = null;
-        if (refreshed && refreshed.status === 'not_connected') {
+        if (!refreshed) {
+          this.error = MSG_TIMEOUT_DISCONNECT_REFRESH_FAILED;
+          this.toast('error', this.error);
+        } else if (refreshed.status === 'not_connected') {
           this.wipeAllForm();
           this.toast('success', 'Telegram-бот отключён');
         } else {
