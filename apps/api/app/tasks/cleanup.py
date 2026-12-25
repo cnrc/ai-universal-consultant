@@ -7,6 +7,7 @@ from app.core.config import settings
 from app.core.logging import get_logger
 from app.db.session import SessionLocal
 from app.models.telegram import TelegramProcessedUpdate
+from app.services.telegram_connection import retry_pending_webhook_removals
 
 logger = get_logger(__name__)
 
@@ -68,3 +69,22 @@ def cleanup_telegram_processed_updates(self) -> str:
         ttl_days=settings.TELEGRAM_PROCESSED_UPDATE_TTL_DAYS,
     )
     return f"Deleted {count} old telegram_processed_update records"
+
+
+async def _retry_removals() -> int:
+    async with SessionLocal() as session:
+        return await retry_pending_webhook_removals(session)
+
+
+@shared_task(
+    bind=True,
+    name="tasks.retry_telegram_webhook_removals",
+    max_retries=3,
+    default_retry_delay=60,
+    autoretry_for=(Exception,),
+)
+def retry_telegram_webhook_removals(self) -> int:
+    """Повторно снимает webhook старых ботов по durable-заданиям."""
+    processed = asyncio.run(_retry_removals())
+    logger.info("telegram_webhook_removals_retry_done", processed=processed)
+    return processed

@@ -27,14 +27,20 @@ class TelegramService:
         text: str,
         from_id: int,
         from_name: str | None,
+        bot_token: str | None = None,
     ) -> None:
-        if not bot_config.is_active:
+        if not bot_config.is_active and bot_config.webhook_status != "pending":
             logger.warning("telegram_bot_disabled", bot_id=str(bot_config.id))
             return
 
         customer_id = bot_config.customer_id
         agent_id = bot_config.agent_id
-        bot_token = decrypt_value(bot_config.bot_token_encrypted)
+        if bot_token is None:
+            try:
+                bot_token = decrypt_value(bot_config.bot_token_encrypted)
+            except Exception:  # noqa: BLE001 - не логируем шифртекст/детали
+                logger.error("telegram_token_decrypt_failed", bot_id=str(bot_config.id))
+                return
 
         chat_service = ChatService(self._session, customer_id)
 
@@ -48,6 +54,7 @@ class TelegramService:
                 chat_service=chat_service,
                 customer_id=customer_id,
                 bot_token=bot_token,
+                agent_id=agent_id,
             )
             return
 
@@ -158,11 +165,19 @@ class TelegramService:
         chat_service: ChatService,
         customer_id: UUID,
         bot_token: str,
+        agent_id: UUID | None = None,
     ):
-        """Обработка ответа менеджера на эскалацию."""
+        """Обработка ответа менеджера на эскалацию.
+
+        Эскалация выбирается только среди эскалаций агента, чей бот получил
+        сообщение менеджера: при нескольких ботах в организации нельзя
+        ответить клиенту чужого агента или закрыть чужую эскалацию.
+        """
         escalation_service = EscalationService(self._session, customer_id)
 
-        escalations = await escalation_service.list_escalations(status="open", limit=1)
+        escalations = await escalation_service.list_escalations(
+            status="open", limit=1, agent_id=agent_id
+        )
         if not escalations:
             await self._send_message(bot_token, chat_id, " Нет активных эскалаций.")
             return
@@ -181,12 +196,25 @@ class TelegramService:
         )
 
         if lead.platform == "telegram":
-            client_chat_id = int(lead.external_id.split(":")[1])
-            await self._send_message(
+            try:
+                client_chat_id = int(str(lead.external_id).split(":")[1])
+            except (IndexError, ValueError):
+                await self._send_message(
+                    bot_token, chat_id, " Не удалось определить чат клиента."
+                )
+                return
+            delivered = await self._send_message(
                 bot_token,
                 client_chat_id,
                 f"👔 *Менеджер:*\n\n{text}",
             )
+            if not delivered:
+                await self._send_message(
+                    bot_token,
+                    chat_id,
+                    " Не удалось отправить ответ клиенту. Эскалация осталась открытой.",
+                )
+                return
 
         await escalation_service.resolve_escalation(
             escalation_id=escalation.id,
@@ -202,10 +230,10 @@ class TelegramService:
         await self._session.commit()
         await self._send_message(bot_token, chat_id, " Ответ отправлен клиенту.")
 
-    async def _send_message(self, bot_token: str, chat_id: int, text: str) -> None:
-        """Отправить сообщение в Telegram."""
+    async def _send_message(self, bot_token: str, chat_id: int, text: str) -> bool:
+        """Отправить сообщение в Telegram; вернуть результат доставки."""
         client = TelegramClient(bot_token)
         try:
-            await client.send_message(chat_id=chat_id, text=text)
+            return bool(await client.send_message(chat_id=chat_id, text=text))
         finally:
             await client.close()

@@ -9,14 +9,27 @@ import { useToast } from '@/shared/hooks/use-toast';
 import { DataState } from '@/shared/components/ui';
 import { usePagePerformance } from '@/shared/hooks/use-page-performance';
 import { PagePerfProfiler } from '@/shared/components/ui/PagePerfProfiler';
+import { useAuth } from '@/features/auth/hooks/use-auth';
+import { CAPABILITIES } from '@/shared/lib/capabilities';
 
 const AgentFormModal = dynamic(
   () => import('./components/AgentFormModal').then((mod) => mod.AgentFormModal),
   { ssr: false }
 );
 
+const TelegramConnectionDialog = dynamic(
+  () =>
+    import('@/features/telegram/components/TelegramConnectionDialog').then(
+      (mod) => mod.TelegramConnectionDialog
+    ),
+  { ssr: false }
+);
+
 export function AgentsPage() {
   const { success, error } = useToast();
+  const { isAdmin, hasCapability } = useAuth();
+  const canManageIntegrations = isAdmin || hasCapability(CAPABILITIES.INTEGRATIONS_MANAGE);
+  const [telegramAgent, setTelegramAgent] = useState<Agent | null>(null);
   const { agents, isLoading, isError, refetch, deleteAgent, toggleAgent } = useAgents();
 
   usePagePerformance('agents', isLoading);
@@ -120,6 +133,7 @@ export function AgentsPage() {
               onEdit={handleEdit}
               onDelete={handleDelete}
               onChats={handleChats}
+              onTelegram={canManageIntegrations ? setTelegramAgent : undefined}
             />
           ))}
         </div>
@@ -130,6 +144,15 @@ export function AgentsPage() {
         onOpenChange={setIsCreateOpen}
         mode="create"
       />
+
+      {telegramAgent && (
+        <TelegramConnectionDialog
+          agentId={telegramAgent.id}
+          agentName={telegramAgent.name}
+          open
+          onOpenChange={() => setTelegramAgent(null)}
+        />
+      )}
 
       {editingAgent && (
         <AgentFormModal

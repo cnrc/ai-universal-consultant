@@ -21,6 +21,7 @@ from app.services.customer_account import (
     OrganizationNameTakenError,
 )
 from app.services.managers import EmailAlreadyRegisteredError
+from app.services.telegram_connection import TelegramWebhookRemovalError
 from app.models.phase2 import User
 
 router = APIRouter(
@@ -193,7 +194,10 @@ async def delete_customer(
             detail="Cannot delete organization you are not currently viewing",
         )
     service = CustomerAccountService(db)
-    deleted = await service.delete(customer_id)
+    try:
+        deleted = await service.delete(customer_id)
+    except TelegramWebhookRemovalError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from None
     if not deleted:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

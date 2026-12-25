@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.repositories.agent import AgentRepository
 from app.repositories.prompt_template import PromptTemplateRepository
 from app.repositories.llm_provider_config import LlmProviderConfigRepository
+from app.repositories.telegram import get_bot_config_by_agent_global
 from app.schemas.agent import (
     AgentCreate,
     AgentUpdate,
@@ -31,6 +32,12 @@ from app.services.pricing import PriceLookupService
 from app.services.chat import ChatService
 from app.services.orders import OrderService
 from app.services.escalation import EscalationService
+from app.services.telegram_connection import (
+    TelegramWebhookRemovalError,
+    config_known_bot_ids,
+)
+from app.services.telegram_lifecycle import remove_webhooks_for_agent
+from app.services.telegram_locks import acquire_telegram_locks, collect_lock_names
 
 logger = logging.getLogger(__name__)
 
@@ -213,10 +220,41 @@ class AgentService:
         return instance
 
     async def delete(self, id: UUID) -> bool:
-        result = await self._repo.delete(id)
-        if result:
-            await self._session.commit()
-        return result
+        # Сначала подтверждаем снятие webhook (если бот подключён), и только
+        # затем удаляем агента. Locks удерживаются на всю операцию, чтобы
+        # параллельный connect не мог создать webhook после снятия.
+        for _ in range(4):
+            await self._session.rollback()
+            pre = await get_bot_config_by_agent_global(self._session, id)
+            if pre is not None and pre.customer_id != self._customer_id:
+                pre = None
+            old_ids = config_known_bot_ids(pre)
+            lock_names = collect_lock_names(
+                customer_id=self._customer_id, agent_id=id, bot_ids=old_ids
+            )
+            restart = False
+            async with acquire_telegram_locks(self._session, *lock_names):
+                await self._session.rollback()
+                config = await get_bot_config_by_agent_global(self._session, id)
+                if config is not None and config.customer_id != self._customer_id:
+                    config = None
+                if config_known_bot_ids(config) != old_ids:
+                    restart = True
+                else:
+                    await remove_webhooks_for_agent(
+                        self._session, self._customer_id, id, config
+                    )
+                    result = await self._repo.delete(id)
+                    if result:
+                        await self._session.commit()
+                    return result
+            if not restart:
+                break
+        raise TelegramWebhookRemovalError(
+            409,
+            "connection_changed",
+            "Состояние подключения изменилось во время удаления. Повторите попытку.",
+        )
 
     async def reply(
         self,

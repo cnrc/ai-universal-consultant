@@ -193,16 +193,18 @@ class EscalationEventRepository(BaseTenantRepository[EscalationEvent]):
         status: str,
         skip: int = 0,
         limit: int = 100,
+        agent_id: Optional[UUID] = None,
     ) -> List[EscalationEvent]:
         """Получить эскалации по статусу с пагинацией."""
+        conditions = [
+            EscalationEvent.status == status,
+            EscalationEvent.customer_id == self.current_customer_id,
+        ]
+        if agent_id is not None:
+            conditions.append(EscalationEvent.agent_id == agent_id)
         stmt = (
             select(EscalationEvent)
-            .where(
-                and_(
-                    EscalationEvent.status == status,
-                    EscalationEvent.customer_id == self.current_customer_id,
-                )
-            )
+            .where(and_(*conditions))
             .order_by(EscalationEvent.created_at.desc())
             .offset(skip)
             .limit(limit)

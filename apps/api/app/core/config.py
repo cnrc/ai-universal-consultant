@@ -694,6 +694,10 @@ class Settings(BaseSettings):
                     "task": "tasks.cleanup_telegram_processed_updates",
                     "schedule": 86400,
                 },
+                "retry_telegram_webhook_removals": {
+                    "task": "tasks.retry_telegram_webhook_removals",
+                    "schedule": 60,
+                },
                 "reconcile_stale_background_tasks": {
                     "task": "tasks.reconcile_stale_background_tasks",
                     "schedule": 300,
@@ -713,6 +717,7 @@ class Settings(BaseSettings):
                 "send_order_notification": {"queue": "notifications"},
                 "tasks.health_check": {"queue": "default"},
                 "tasks.cleanup_telegram_processed_updates": {"queue": "default"},
+                "tasks.retry_telegram_webhook_removals": {"queue": "default"},
                 "tasks.dispatch_pipeline_outbox": {"queue": "default"},
             },
         }

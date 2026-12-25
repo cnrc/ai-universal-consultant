@@ -137,11 +137,17 @@ class EscalationService:
         status: Optional[str] = None,
         skip: int = 0,
         limit: int = 100,
+        agent_id: Optional[UUID] = None,
     ) -> List[EscalationEvent]:
-        """Список эскалаций."""
+        """Список эскалаций (с опциональным фильтром по агенту)."""
         if status:
-            return await self._escalation_repo.list_by_status(status, skip, limit)
-        return await self._escalation_repo.list_all(skip, limit)
+            return await self._escalation_repo.list_by_status(
+                status, skip, limit, agent_id=agent_id
+            )
+        escalations = await self._escalation_repo.list_all(skip, limit)
+        if agent_id is not None:
+            escalations = [e for e in escalations if e.agent_id == agent_id]
+        return escalations
 
     async def count_escalations(self, status: Optional[str] = None) -> int:
         """Подсчитать эскалации."""

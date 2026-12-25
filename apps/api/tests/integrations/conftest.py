@@ -65,6 +65,7 @@ async def _integration_cleanup(
             "preliminary_order",
             "notification_target",
             "telegram_processed_update",
+            "telegram_webhook_removal",
             "telegram_bot_config",
             "dialog_message",
             "dialog",
