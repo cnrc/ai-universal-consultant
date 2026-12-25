@@ -18,7 +18,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
-from app.core.crypto import decrypt_value
+from app.core.crypto import decrypt_value, encrypt_value
 from app.core.security import create_access_token
 from app.integrations.telegram.client import TelegramApiError
 from app.models.phase2 import Agent, CustomerAccount, User
@@ -31,9 +31,11 @@ from app.services.telegram_connection import (
 from tests.integrations.telegram_fake import (
     BOT_A,
     BOT_B,
+    BOT_C,
     TOKEN_A,
     TOKEN_A2,
     TOKEN_B,
+    TOKEN_C,
     FakeTelegram,
     expected_webhook_url,
     install_fake_telegram,
@@ -275,6 +277,54 @@ class TestConcurrencySerialization:
             row = await _config(session_factory, agent_id)
             assert row is None
             assert FakeTelegram.webhooks == {}
+
+    async def test_connect_does_not_wait_for_hung_foreign_cleanup_jobs(
+        self, session_factory
+    ):
+        user, (agent_id,) = await _seed_tenant(session_factory)
+        # Задания других организаций/ботов, чьи deleteWebhook «зависли».
+        FakeTelegram.delete_webhook_gates[TOKEN_A] = asyncio.Event()
+        FakeTelegram.delete_webhook_gates[TOKEN_C] = asyncio.Event()
+        async with session_factory() as session:
+            session.add_all(
+                [
+                    TelegramWebhookRemoval(
+                        customer_id=uuid4(),
+                        source_config_id=uuid4(),
+                        bot_telegram_id=BOT_A.bot_id,
+                        bot_token_encrypted=encrypt_value(TOKEN_A),
+                        reason="replace",
+                        attempts=1,
+                    ),
+                    TelegramWebhookRemoval(
+                        customer_id=uuid4(),
+                        source_config_id=uuid4(),
+                        bot_telegram_id=BOT_C.bot_id,
+                        bot_token_encrypted=encrypt_value(TOKEN_C),
+                        reason="replace",
+                        attempts=1,
+                    ),
+                ]
+            )
+            await session.commit()
+
+        FakeTelegram.calls = []
+        async with session_factory() as session:
+            service = TelegramConnectionService(session, user.customer_id, user)
+            state = await asyncio.wait_for(
+                service.connect(agent_id, TOKEN_B), timeout=2.0
+            )
+        assert state.status == "active"
+        assert ("set_webhook", TOKEN_B) in FakeTelegram.calls
+        assert ("delete_webhook", TOKEN_A) not in FakeTelegram.calls
+        assert ("delete_webhook", TOKEN_C) not in FakeTelegram.calls
+        # Задания не обрабатывались в HTTP-запросе и остались в очереди.
+        jobs = await _jobs(session_factory)
+        assert len(jobs) == 2
+        row = await _config(session_factory, agent_id)
+        assert row is not None
+        assert row.bot_telegram_id == BOT_B.bot_id
+        assert FakeTelegram.webhooks[BOT_B.bot_id]["secret"] == row.webhook_secret_token
 
 
 class TestTransactionFailureRecovery:

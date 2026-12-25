@@ -600,13 +600,14 @@ class TestReplacementSafety:
         assert state["bot"]["bot_id"] == BOT_A.bot_id
         assert "прежний бот остался подключён" in state["last_error"]
 
-    async def test_failed_replacement_transient_returns_502_and_keeps_old(
+    async def test_confirmed_replacement_rejection_returns_502_and_keeps_old(
         self, client, session_factory
     ):
         user, (agent_id,) = await _seed_tenant(session_factory)
         client.put(_url(agent_id), json={"bot_token": TOKEN_A}, headers=_headers(user))
         FakeTelegram.set_webhook_errors[TOKEN_B] = TelegramApiError(
-            "network_timeout", "Telegram не ответил вовремя. Повторите попытку."
+            "rate_limited",
+            "Telegram временно ограничил запросы. Подождите минуту и повторите.",
         )
         before = await _db_config(session_factory, agent_id)
         resp = client.put(
@@ -618,6 +619,8 @@ class TestReplacementSafety:
         assert decrypt_value(row.bot_token_encrypted) == TOKEN_A
         assert row.webhook_secret_token == before.webhook_secret_token
         assert row.is_active is True
+        assert row.pending_operation is None
+        assert decrypt_value(row.bot_token_encrypted) == TOKEN_A
 
     async def test_failed_replacement_same_bot_reissued_token_keeps_old_and_retry_succeeds(
         self, client, session_factory
@@ -696,18 +699,23 @@ class TestReplacementSafety:
         state = client.get(_url(agent_id), headers=_headers(user)).json()
         assert state["webhook"]["cleanup_pending"] is True
 
-        # Следующая операция/явная проверка повторяет снятие старого webhook.
+        # Фоновая задача/повтор cleanup снимает старый webhook; пользовательские
+        # HTTP-операции больше не запускают глобальный cleanup синхронно.
         FakeTelegram.delete_errors.pop(TOKEN_A)
+        async with session_factory() as session:
+            processed = await retry_pending_webhook_removals(session)
+        assert processed >= 1
+        assert BOT_A.bot_id not in FakeTelegram.webhooks
+        assert BOT_B.bot_id in FakeTelegram.webhooks
+        assert await _removal_jobs(session_factory) == []
         verify = client.post(
             _url(agent_id, "connection/webhook/verify"), headers=_headers(user)
         )
         assert verify.status_code == 200, verify.text
         assert verify.json()["status"] == "active"
-        assert BOT_A.bot_id not in FakeTelegram.webhooks
-        assert BOT_B.bot_id in FakeTelegram.webhooks
-        assert await _removal_jobs(session_factory) == []
         state = client.get(_url(agent_id), headers=_headers(user)).json()
         assert state["webhook"]["cleanup_pending"] is False
+        assert ("delete_webhook", TOKEN_A) in FakeTelegram.calls
 
     async def test_pending_cleanup_never_deletes_webhook_of_reconnected_bot(
         self, client, session_factory
@@ -1551,7 +1559,7 @@ class TestPendingReplacementWebhookRouting:
         )
         assert len(handled) == 3
 
-    async def test_pending_not_applied_is_cleared_keeping_old_active(
+    async def test_pending_rejected_by_telegram_is_cleared_keeping_old_active(
         self, client, session_factory, monkeypatch
     ):
         user, (agent_id,) = await _seed_tenant(session_factory)
@@ -1570,7 +1578,10 @@ class TestPendingReplacementWebhookRouting:
             row.pending_started_at = datetime.now(timezone.utc)
             await session.commit()
 
-        # FakeTelegram не имеет webhook для B -> pending не применён.
+        # Telegram подтверждённо отклонил повторное применение pending-webhook.
+        FakeTelegram.set_webhook_errors[TOKEN_B] = TelegramApiError(
+            "webhook_rejected", "Telegram отклонил webhook."
+        )
         verified = client.post(
             _url(agent_id, "connection/webhook/verify"), headers=_headers(user)
         )
@@ -1590,3 +1601,347 @@ class TestPendingReplacementWebhookRouting:
         assert (
             _webhook_post(client, cfg.id, "pending-b", update_id=6).status_code == 403
         )
+
+
+class TestLostSetWebhookResponse:
+    async def test_pending_reconnect_reapplies_secret_instead_of_trusting_url(
+        self, client, session_factory, monkeypatch
+    ):
+        user, (agent_id,) = await _seed_tenant(session_factory)
+        handled = _patch_webhook_handler(monkeypatch)
+        client.put(_url(agent_id), json={"bot_token": TOKEN_A}, headers=_headers(user))
+        cfg = await _db_config(session_factory, agent_id)
+        assert cfg is not None
+        active_secret = cfg.webhook_secret_token
+        assert active_secret
+        FakeTelegram.webhooks[BOT_A.bot_id] = {
+            "url": expected_webhook_url(cfg.id),
+            "secret": active_secret,
+            "token": TOKEN_A,
+        }
+
+        # Backend перезапустился после commit pending-переподключения того же
+        # бота, но ДО setWebhook: Telegram всё ещё использует старый secret S1.
+        pending_secret = "pending-reconnect-secret"
+        async with session_factory() as session:
+            row = await session.get(TelegramBotConfig, cfg.id)
+            assert row is not None
+            row.pending_bot_token_encrypted = encrypt_value(TOKEN_A2)
+            row.pending_bot_telegram_id = BOT_A.bot_id
+            row.pending_bot_username = BOT_A.username
+            row.pending_bot_first_name = BOT_A.first_name
+            row.pending_webhook_secret_token = pending_secret
+            row.pending_operation = "reconnect"
+            row.pending_started_at = datetime.now(timezone.utc)
+            await session.commit()
+
+        FakeTelegram.calls = []
+        verified = client.post(
+            _url(agent_id, "connection/webhook/verify"), headers=_headers(user)
+        )
+        assert verified.status_code == 200, verified.text
+        body = verified.json()
+        assert body["status"] == "active"
+        # Восстановление обязано повторно применить setWebhook с pending-секретом,
+        # а не доверять совпадению URL.
+        assert ("set_webhook", TOKEN_A2) in FakeTelegram.calls
+        assert FakeTelegram.webhooks[BOT_A.bot_id] == {
+            "url": expected_webhook_url(cfg.id),
+            "secret": pending_secret,
+            "token": TOKEN_A2,
+        }
+        row = await _db_config(session_factory, agent_id)
+        assert row is not None
+        assert row.pending_operation is None
+        assert decrypt_value(row.bot_token_encrypted) == TOKEN_A2
+        assert row.webhook_secret_token == pending_secret
+        assert row.webhook_status == "configured"
+        assert row.is_active is True
+
+        # Входящее обновление с фактическим секретом Telegram (новым) проходит.
+        actual_secret = FakeTelegram.webhooks[BOT_A.bot_id]["secret"]
+        assert (
+            _webhook_post(client, cfg.id, actual_secret, update_id=100).status_code
+            == 200
+        )
+        assert len(handled) == 1 and handled[0]["bot_token"] == TOKEN_A2
+
+    async def test_lost_response_on_connect_keeps_pending_and_processes_updates(
+        self, client, session_factory, monkeypatch
+    ):
+        user, (agent_id,) = await _seed_tenant(session_factory)
+        handled = _patch_webhook_handler(monkeypatch)
+        FakeTelegram.set_webhook_apply_then_errors[TOKEN_A] = TelegramApiError(
+            "network_timeout", "Telegram не ответил вовремя. Повторите попытку."
+        )
+        resp = client.put(
+            _url(agent_id), json={"bot_token": TOKEN_A}, headers=_headers(user)
+        )
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["status"] == "pending"
+        assert body["is_active"] is False
+        assert body["webhook"]["status"] == "pending"
+        assert body["webhook"]["last_error"]
+
+        cfg = await _db_config(session_factory, agent_id)
+        assert cfg is not None
+        assert cfg.webhook_status == "pending"
+        assert cfg.is_active is False
+        actual_secret = FakeTelegram.webhooks[BOT_A.bot_id]["secret"]
+        assert actual_secret == cfg.webhook_secret_token
+
+        # Telegram уже применил webhook и шлёт обновления — backend не должен
+        # отвечать 200 ignored; сообщение обрабатывается.
+        accepted = _webhook_post(
+            client, cfg.id, actual_secret, update_id=1, text_value="Привет"
+        )
+        assert accepted.status_code == 200
+        assert len(handled) == 1 and handled[0]["bot_token"] == TOKEN_A
+
+        FakeTelegram.set_webhook_apply_then_errors.pop(TOKEN_A)
+        verified = client.post(
+            _url(agent_id, "connection/webhook/verify"), headers=_headers(user)
+        )
+        assert verified.status_code == 200, verified.text
+        assert verified.json()["status"] == "active"
+        assert verified.json()["webhook"]["verified"] is True
+
+    async def test_lost_response_on_retry_keeps_pending_and_processes_updates(
+        self, client, session_factory, monkeypatch
+    ):
+        user, (agent_id,) = await _seed_tenant(session_factory)
+        handled = _patch_webhook_handler(monkeypatch)
+        client.put(_url(agent_id), json={"bot_token": TOKEN_A}, headers=_headers(user))
+        cfg = await _db_config(session_factory, agent_id)
+        assert cfg is not None
+        secret = cfg.webhook_secret_token
+        assert secret
+
+        FakeTelegram.set_webhook_apply_then_errors[TOKEN_A] = TelegramApiError(
+            "network_timeout", "Telegram не ответил вовремя. Повторите попытку."
+        )
+        retried = client.post(
+            _url(agent_id, "connection/webhook"), headers=_headers(user)
+        )
+        assert retried.status_code == 200, retried.text
+        body = retried.json()
+        assert body["status"] == "pending"
+        assert body["is_active"] is False
+        assert body["webhook"]["status"] == "pending"
+        assert body["webhook"]["last_error"]
+
+        row = await _db_config(session_factory, agent_id)
+        assert row is not None
+        assert row.webhook_status == "pending"
+        assert row.is_active is False
+        assert row.webhook_secret_token == secret
+        assert FakeTelegram.webhooks[BOT_A.bot_id]["secret"] == secret
+
+        accepted = _webhook_post(client, cfg.id, secret, update_id=2)
+        assert accepted.status_code == 200
+        assert len(handled) == 1 and handled[0]["bot_token"] == TOKEN_A
+
+        FakeTelegram.set_webhook_apply_then_errors.pop(TOKEN_A)
+        retried_ok = client.post(
+            _url(agent_id, "connection/webhook"), headers=_headers(user)
+        )
+        assert retried_ok.status_code == 200, retried_ok.text
+        assert retried_ok.json()["status"] == "active"
+        recovered = await _db_config(session_factory, agent_id)
+        assert recovered is not None
+        assert recovered.webhook_status == "configured"
+        assert recovered.is_active is True
+
+    async def test_lost_response_on_reconnect_same_bot_keeps_both_secrets_routed(
+        self, client, session_factory, monkeypatch
+    ):
+        user, (agent_id,) = await _seed_tenant(session_factory)
+        handled = _patch_webhook_handler(monkeypatch)
+        client.put(_url(agent_id), json={"bot_token": TOKEN_A}, headers=_headers(user))
+        cfg = await _db_config(session_factory, agent_id)
+        assert cfg is not None
+        secret_s1 = cfg.webhook_secret_token
+        assert secret_s1
+
+        FakeTelegram.set_webhook_apply_then_errors[TOKEN_A2] = TelegramApiError(
+            "network_timeout", "Telegram не ответил вовремя. Повторите попытку."
+        )
+        resp = client.put(
+            _url(agent_id), json={"bot_token": TOKEN_A2}, headers=_headers(user)
+        )
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["status"] == "pending"
+
+        row = await _db_config(session_factory, agent_id)
+        assert row is not None
+        # Старое подключение не потеряно, pending intent сохранён.
+        assert decrypt_value(row.bot_token_encrypted) == TOKEN_A
+        assert row.webhook_secret_token == secret_s1
+        assert row.pending_operation == "reconnect"
+        assert row.pending_bot_token_encrypted is not None
+        assert decrypt_value(row.pending_bot_token_encrypted) == TOKEN_A2
+        secret_s2 = row.pending_webhook_secret_token
+        assert secret_s2 and secret_s2 != secret_s1
+        # Telegram применил setWebhook новым токеном/секретом до таймаута.
+        assert FakeTelegram.webhooks[BOT_A.bot_id]["secret"] == secret_s2
+        assert FakeTelegram.webhooks[BOT_A.bot_id]["token"] == TOKEN_A2
+
+        # Новый секрет (фактический в Telegram) и старый секрет (на случай,
+        # если Telegram ещё не применил setWebhook) оба не теряют обновления.
+        assert _webhook_post(client, cfg.id, secret_s2, update_id=1).status_code == 200
+        assert _webhook_post(client, cfg.id, secret_s1, update_id=2).status_code == 200
+        assert [h["bot_token"] for h in handled] == [TOKEN_A2, TOKEN_A]
+
+        FakeTelegram.set_webhook_apply_then_errors.pop(TOKEN_A2)
+        verified = client.post(
+            _url(agent_id, "connection/webhook/verify"), headers=_headers(user)
+        )
+        assert verified.status_code == 200, verified.text
+        body = verified.json()
+        assert body["status"] == "active"
+        promoted = await _db_config(session_factory, agent_id)
+        assert promoted is not None
+        assert promoted.pending_operation is None
+        assert decrypt_value(promoted.bot_token_encrypted) == TOKEN_A2
+        assert promoted.webhook_secret_token == secret_s2
+        assert FakeTelegram.webhooks[BOT_A.bot_id]["secret"] == secret_s2
+        assert _webhook_post(client, cfg.id, secret_s1, update_id=3).status_code == 403
+        assert _webhook_post(client, cfg.id, secret_s2, update_id=3).status_code == 200
+        assert len(handled) == 3
+
+    async def test_lost_response_on_replace_different_bot_keeps_pending_and_recovers(
+        self, client, session_factory, monkeypatch
+    ):
+        user, (agent_id,) = await _seed_tenant(session_factory)
+        handled = _patch_webhook_handler(monkeypatch)
+        client.put(_url(agent_id), json={"bot_token": TOKEN_A}, headers=_headers(user))
+        cfg = await _db_config(session_factory, agent_id)
+        assert cfg is not None
+        secret_a = cfg.webhook_secret_token
+        assert secret_a
+
+        FakeTelegram.set_webhook_apply_then_errors[TOKEN_B] = TelegramApiError(
+            "network_timeout", "Telegram не ответил вовремя. Повторите попытку."
+        )
+        resp = client.put(
+            _url(agent_id), json={"bot_token": TOKEN_B}, headers=_headers(user)
+        )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["status"] == "pending"
+        row = await _db_config(session_factory, agent_id)
+        assert row is not None
+        assert row.pending_operation == "replace"
+        secret_b = row.pending_webhook_secret_token
+        assert secret_b
+        assert FakeTelegram.webhooks[BOT_B.bot_id]["secret"] == secret_b
+
+        assert _webhook_post(client, cfg.id, secret_b, update_id=1).status_code == 200
+        assert _webhook_post(client, cfg.id, secret_a, update_id=2).status_code == 200
+        assert [h["bot_token"] for h in handled] == [TOKEN_B, TOKEN_A]
+
+        FakeTelegram.set_webhook_apply_then_errors.pop(TOKEN_B)
+        verified = client.post(
+            _url(agent_id, "connection/webhook/verify"), headers=_headers(user)
+        )
+        assert verified.status_code == 200, verified.text
+        assert verified.json()["status"] == "active"
+        assert verified.json()["bot"]["bot_id"] == BOT_B.bot_id
+        assert BOT_A.bot_id not in FakeTelegram.webhooks
+        assert _webhook_post(client, cfg.id, secret_a, update_id=3).status_code == 403
+
+    async def test_inactive_intermediate_state_returns_503_not_200_ignored(
+        self, client, session_factory, monkeypatch
+    ):
+        user, (agent_id,) = await _seed_tenant(session_factory)
+        handled = _patch_webhook_handler(monkeypatch)
+        client.put(_url(agent_id), json={"bot_token": TOKEN_A}, headers=_headers(user))
+        cfg = await _db_config(session_factory, agent_id)
+        assert cfg is not None
+        secret = cfg.webhook_secret_token
+        assert secret
+
+        # Подтверждённый отказ retry переводит в error/inactive, но старый
+        # webhook в Telegram ещё может доставлять обновления.
+        FakeTelegram.set_webhook_errors[TOKEN_A] = TelegramApiError(
+            "webhook_rejected", "Telegram отклонил webhook."
+        )
+        failed = client.post(
+            _url(agent_id, "connection/webhook"), headers=_headers(user)
+        ).json()
+        assert failed["status"] == "webhook_error"
+        assert failed["is_active"] is False
+
+        blocked = _webhook_post(client, cfg.id, secret, update_id=1)
+        assert blocked.status_code == 503
+        assert handled == []
+
+        # После восстановления webhook то же обновление принимается и
+        # обрабатывается (не было подтверждено 200 и потеряно).
+        FakeTelegram.set_webhook_errors.pop(TOKEN_A)
+        ok = client.post(
+            _url(agent_id, "connection/webhook"), headers=_headers(user)
+        ).json()
+        assert ok["status"] == "active"
+        accepted = _webhook_post(client, cfg.id, secret, update_id=1)
+        assert accepted.status_code == 200
+        assert len(handled) == 1 and handled[0]["bot_token"] == TOKEN_A
+
+
+class TestDurableRemovalDiagnostics:
+    async def test_unreadable_removal_job_preserved_until_key_restored(
+        self, session_factory, monkeypatch
+    ):
+        import app.services.telegram_connection as telegram_connection
+
+        user, _ = await _seed_tenant(session_factory)
+        FakeTelegram.webhooks[BOT_A.bot_id] = {
+            "url": "https://app.example.com/api/v1/telegram/webhook/old",
+            "secret": "old-secret",
+            "token": TOKEN_A,
+        }
+        async with session_factory() as session:
+            job = TelegramWebhookRemoval(
+                customer_id=user.customer_id,
+                source_config_id=uuid4(),
+                bot_telegram_id=BOT_A.bot_id,
+                bot_token_encrypted=encrypt_value(TOKEN_A),
+                reason="replace",
+                attempts=1,
+            )
+            session.add(job)
+            await session.commit()
+            job_id = job.id
+
+        original_decrypt = telegram_connection.decrypt_value
+
+        def missing_key(_data: bytes) -> str:
+            raise ValueError("encryption key version unavailable")
+
+        # Ключ расшифровки временно недоступен.
+        monkeypatch.setattr(telegram_connection, "decrypt_value", missing_key)
+        FakeTelegram.calls = []
+        async with session_factory() as session:
+            processed = await retry_pending_webhook_removals(session)
+        assert processed == 1
+        assert ("delete_webhook", TOKEN_A) not in FakeTelegram.calls
+        assert BOT_A.bot_id in FakeTelegram.webhooks
+
+        async with session_factory() as session:
+            kept = await session.get(TelegramWebhookRemoval, job_id)
+            assert kept is not None
+            assert kept.attempts == 2
+            assert kept.last_error
+            assert "расшифровать" in kept.last_error or "ключ" in kept.last_error
+            assert TOKEN_A not in (kept.last_error or "")
+        assert len(await _removal_jobs(session_factory)) == 1
+
+        # Ключ восстановлен — задание выполняется и webhook снимается.
+        monkeypatch.setattr(telegram_connection, "decrypt_value", original_decrypt)
+        async with session_factory() as session:
+            processed2 = await retry_pending_webhook_removals(session)
+        assert processed2 == 1
+        assert ("delete_webhook", TOKEN_A) in FakeTelegram.calls
+        assert BOT_A.bot_id not in FakeTelegram.webhooks
+        assert await _removal_jobs(session_factory) == []

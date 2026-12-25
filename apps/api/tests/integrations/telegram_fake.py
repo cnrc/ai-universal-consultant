@@ -45,6 +45,8 @@ class FakeTelegram:
 
     webhook_error: Optional[TelegramApiError] = None
     set_webhook_errors: dict[str, TelegramApiError] = {}
+    # Ошибка после фактического применения setWebhook (потерянный ответ).
+    set_webhook_apply_then_errors: dict[str, TelegramApiError] = {}
     delete_errors: dict[str, TelegramApiError] = {}
     get_me_errors: dict[str, TelegramApiError] = {}
     get_webhook_errors: dict[str, TelegramApiError] = {}
@@ -69,6 +71,7 @@ class FakeTelegram:
         cls.last_webhook = None
         cls.webhook_error = None
         cls.set_webhook_errors = {}
+        cls.set_webhook_apply_then_errors = {}
         cls.delete_errors = {}
         cls.get_me_errors = {}
         cls.get_webhook_errors = {}
@@ -116,6 +119,9 @@ class FakeTelegram:
             result = callback(self._token, url, secret_token)
             if asyncio.iscoroutine(result):
                 await result
+        apply_then_error = FakeTelegram.set_webhook_apply_then_errors.get(self._token)
+        if apply_then_error is not None:
+            raise apply_then_error
 
     async def delete_webhook(self) -> None:
         FakeTelegram.calls.append(("delete_webhook", self._token))
