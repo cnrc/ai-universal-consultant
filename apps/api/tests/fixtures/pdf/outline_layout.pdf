@@ -1,0 +1,185 @@
+%PDF-1.3
+%‚„œ”
+1 0 obj
+<<
+/Producer (pypdf)
+>>
+endobj
+2 0 obj
+<<
+/Type /Pages
+/Count 2
+/Kids [ 5 0 R 7 0 R ]
+>>
+endobj
+3 0 obj
+<<
+/Type /Catalog
+/Pages 2 0 R
+/Outlines 11 0 R
+>>
+endobj
+4 0 obj
+<<
+/Type /Font
+/Subtype /Type1
+/BaseFont /Helvetica
+>>
+endobj
+5 0 obj
+<<
+/Type /Page
+/Resources <<
+/Font <<
+/F1 4 0 R
+>>
+>>
+/MediaBox [ 0.0 0.0 612 792 ]
+/Parent 2 0 R
+/Contents 6 0 R
+>>
+endobj
+6 0 obj
+<<
+/Length 113
+>>
+stream
+BT
+/F1 12 Tf
+72 720 Td
+16 TL
+(Introduction) Tj
+T* (First page body.) Tj
+T* (Details) Tj
+T* (Details body.) Tj
+ET
+
+endstream
+endobj
+7 0 obj
+<<
+/Type /Page
+/Resources <<
+/Font <<
+/F1 4 0 R
+>>
+>>
+/MediaBox [ 0.0 0.0 612 792 ]
+/Parent 2 0 R
+/Contents 8 0 R
+>>
+endobj
+8 0 obj
+<<
+/Length 105
+>>
+stream
+BT
+/F1 12 Tf
+72 720 Td
+16 TL
+(Continues on second page.) Tj
+T* (Later Section) Tj
+T* (Later body.) Tj
+ET
+
+endstream
+endobj
+9 0 obj
+<<
+/D [ 5 0 R /Fit ]
+/S /GoTo
+>>
+endobj
+10 0 obj
+<<
+/A 9 0 R
+/Title (Introduction)
+/Parent 11 0 R
+/Count 1
+/First 13 0 R
+/Last 13 0 R
+/Next 15 0 R
+>>
+endobj
+11 0 obj
+<<
+/First 10 0 R
+/Count 4
+/Last 17 0 R
+>>
+endobj
+12 0 obj
+<<
+/D [ 5 0 R /Fit ]
+/S /GoTo
+>>
+endobj
+13 0 obj
+<<
+/A 12 0 R
+/Title (Details)
+/Parent 10 0 R
+/Count 0
+>>
+endobj
+14 0 obj
+<<
+/D [ 5 0 R /Fit ]
+/S /GoTo
+>>
+endobj
+15 0 obj
+<<
+/A 14 0 R
+/Title (Missing Bookmark)
+/Prev 10 0 R
+/Parent 11 0 R
+/Count 0
+/Next 17 0 R
+>>
+endobj
+16 0 obj
+<<
+/D [ 7 0 R /Fit ]
+/S /GoTo
+>>
+endobj
+17 0 obj
+<<
+/A 16 0 R
+/Title (Later Section)
+/Prev 15 0 R
+/Parent 11 0 R
+/Count 0
+>>
+endobj
+xref
+0 18
+0000000000 65535 f 
+0000000015 00000 n 
+0000000054 00000 n 
+0000000119 00000 n 
+0000000185 00000 n 
+0000000255 00000 n 
+0000000387 00000 n 
+0000000551 00000 n 
+0000000683 00000 n 
+0000000839 00000 n 
+0000000887 00000 n 
+0000001004 00000 n 
+0000001062 00000 n 
+0000001111 00000 n 
+0000001184 00000 n 
+0000001233 00000 n 
+0000001341 00000 n 
+0000001390 00000 n 
+trailer
+<<
+/Size 18
+/Root 3 0 R
+/Info 1 0 R
+>>
+startxref
+1482
+%%EOF
