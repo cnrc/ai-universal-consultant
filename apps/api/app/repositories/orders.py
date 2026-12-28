@@ -194,6 +194,7 @@ class EscalationEventRepository(BaseTenantRepository[EscalationEvent]):
         skip: int = 0,
         limit: int = 100,
         agent_id: Optional[UUID] = None,
+        for_update: bool = False,
     ) -> List[EscalationEvent]:
         """Получить эскалации по статусу с пагинацией."""
         conditions = [
@@ -209,6 +210,8 @@ class EscalationEventRepository(BaseTenantRepository[EscalationEvent]):
             .offset(skip)
             .limit(limit)
         )
+        if for_update:
+            stmt = stmt.with_for_update()
         result = await self._session.execute(stmt)
         return list(result.scalars().all())
 

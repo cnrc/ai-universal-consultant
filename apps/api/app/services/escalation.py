@@ -138,11 +138,12 @@ class EscalationService:
         skip: int = 0,
         limit: int = 100,
         agent_id: Optional[UUID] = None,
+        for_update: bool = False,
     ) -> List[EscalationEvent]:
         """Список эскалаций (с опциональным фильтром по агенту)."""
         if status:
             return await self._escalation_repo.list_by_status(
-                status, skip, limit, agent_id=agent_id
+                status, skip, limit, agent_id=agent_id, for_update=for_update
             )
         escalations = await self._escalation_repo.list_all(skip, limit)
         if agent_id is not None:
