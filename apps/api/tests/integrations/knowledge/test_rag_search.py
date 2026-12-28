@@ -5,10 +5,9 @@ import pytest
 
 from app.core.enums import DocumentStatus
 from app.integrations.embeddings.hash import embed_text as _hash_embed
-from app.models.phase2 import KnowledgeDocument, KnowledgeChunk
+from app.models.phase2 import CustomerAccount, KnowledgeChunk, KnowledgeDocument
 from app.repositories.base import BaseRepository
 from app.services.knowledge.rag import RagService
-from app.models.phase2 import CustomerAccount
 from app.tasks.outbox import clear_pending_outbox
 
 pytestmark = [
@@ -518,3 +517,196 @@ class TestDocumentVersioning:
             )
             contents = [r.content for r in results]
             assert any("12 месяцев" in c for c in contents)
+
+
+class TestStructuredIndexingPersistence:
+    """End-to-end: реальный DOCX -> chunking -> persistence в PostgreSQL."""
+
+    async def test_docx_pipeline_persists_chunk_metadata_and_long_source(
+        self, session_factory
+    ):
+        from io import BytesIO
+
+        from docx import Document
+
+        import app.tasks.indexer as indexer_module
+        from app.core.config import settings
+        from app.tasks.chunker import count_tokens, get_chunking_version
+
+        class MemoryStorage:
+            def __init__(self, objects):
+                self.objects = dict(objects)
+
+            def get_bytes(self, key):
+                return self.objects[key]
+
+            def put_bytes(self, key, data, content_type=None):
+                self.objects[key] = data
+
+        async with session_factory() as session:
+            cid = await _create_tenant(session, "Structured Persistence Tenant")
+            source_url = "https://example.com/documents/" + "long-segment-" * 60
+            doc = KnowledgeDocument(
+                customer_id=cid,
+                file_name="structured.docx",
+                file_path="customers/knowledge/structured.docx",
+                source_url=source_url,
+                status=DocumentStatus.UPLOADED.value,
+            )
+            session.add(doc)
+            await session.flush()
+            await session.refresh(doc)
+            doc_id = doc.id
+            await session.commit()
+
+        document = Document()
+        document.add_heading("Введение", level=1)
+        document.add_paragraph("Первый абзац документа.")
+        document.add_heading("Подраздел", level=2)
+        document.add_paragraph(" ".join(f"слово{i}" for i in range(80)))
+        table = document.add_table(rows=2, cols=2)
+        table.cell(0, 0).text = "H1"
+        table.cell(0, 1).text = "H2"
+        table.cell(1, 0).text = "v1"
+        table.cell(1, 1).text = "v2"
+        buf = BytesIO()
+        document.save(buf)
+        storage = MemoryStorage(
+            {
+                "customers/knowledge/structured.docx": buf.getvalue(),
+            }
+        )
+
+        adapter = MagicMock()
+
+        async def fake_iter_embed_batches(texts, budget=None):
+            from app.tasks.embeddings import split_into_batches
+
+            for provider_batch in split_into_batches(texts):
+                vectors = [_hash_embed(t) for t in provider_batch]
+                yield [
+                    (texts.index(t), vector)
+                    for t, vector in zip(provider_batch, vectors)
+                ]
+
+        adapter.embed = MagicMock(
+            side_effect=lambda texts, budget=None: [_hash_embed(t) for t in texts]
+        )
+        adapter.embed_batch = adapter.embed
+        adapter.iter_embed_batches = fake_iter_embed_batches
+
+        with patch.object(
+            indexer_module, "get_storage_client", return_value=storage
+        ), patch.object(
+            indexer_module, "create_embedding_adapter", return_value=adapter
+        ), patch.object(
+            indexer_module, "SessionLocal", session_factory
+        ), patch.object(
+            indexer_module.chunk_document, "delay", return_value=MagicMock(id="c")
+        ), patch.object(
+            indexer_module.embed_document, "delay", return_value=MagicMock(id="e")
+        ), patch.object(
+            indexer_module.index_document, "delay", return_value=MagicMock(id="i")
+        ):
+            await indexer_module._run_parsing(
+                str(doc_id), str(cid), task_id="parse-structured"
+            )
+            await indexer_module._run_chunking(
+                str(doc_id), str(cid), parent_task_id="chunk-structured"
+            )
+            await indexer_module._run_embedding(
+                str(doc_id), str(cid), parent_task_id="embed-structured"
+            )
+            await indexer_module._run_indexing(
+                str(doc_id), str(cid), task_id="index-structured"
+            )
+
+        async with session_factory() as session:
+            from sqlalchemy import select
+
+            stored_doc = await session.get(KnowledgeDocument, doc_id)
+            assert stored_doc is not None
+            assert stored_doc.status == DocumentStatus.READY.value
+            assert stored_doc.active_document_version == stored_doc.document_version
+            assert stored_doc.chunking_version == get_chunking_version(
+                settings.KNOWLEDGE_CHUNK_SIZE, settings.KNOWLEDGE_CHUNK_OVERLAP
+            )
+            result = await session.execute(
+                select(KnowledgeChunk)
+                .where(
+                    KnowledgeChunk.customer_id == cid,
+                    KnowledgeChunk.document_id == doc_id,
+                )
+                .order_by(KnowledgeChunk.chunk_index)
+            )
+            chunks = list(result.scalars().all())
+            assert chunks
+            assert [c.chunk_index for c in chunks] == list(range(len(chunks)))
+            for chunk in chunks:
+                assert chunk.customer_id == cid
+                assert chunk.document_id == doc_id
+                assert chunk.document_version == stored_doc.document_version
+                assert chunk.source == source_url
+                assert len(chunk.source) > 500
+                assert chunk.token_count == count_tokens(chunk.content)
+                assert chunk.token_count <= settings.KNOWLEDGE_CHUNK_SIZE
+                assert chunk.embedding is not None
+                assert chunk.embedding_version == settings.EMBEDDING_VERSION
+            sub_chunks = [c for c in chunks if c.heading == "Подраздел"]
+            assert sub_chunks
+            assert all(c.section == "Введение > Подраздел" for c in sub_chunks)
+            assert any("| H1 | H2 |" in c.content for c in chunks)
+
+    async def test_algorithm_version_change_reindexes_same_content(
+        self, session_factory
+    ):
+        from app.core.config import settings
+        from app.tasks.chunker import get_chunking_version
+
+        async with session_factory() as session:
+            cid = await _create_tenant(session, "Algorithm Version Tenant")
+            doc_id = await _create_doc(
+                session,
+                cid,
+                "algorithm_version.txt",
+                status=DocumentStatus.UPLOADED,
+                active_document_version=None,
+            )
+            await session.commit()
+
+        content = "Документ про доставку заказов и возврат товара."
+        await _index_document(session_factory, doc_id, cid, content)
+
+        async with session_factory() as session:
+            doc = await session.get(KnowledgeDocument, doc_id)
+            assert doc is not None
+            assert doc.document_version == 1
+            assert doc.active_document_version == 1
+            doc.chunking_version = "v1-cs1000-ov200"
+            await session.commit()
+
+        async with session_factory() as session:
+            await _reopen_for_reindex(session, doc_id)
+
+        await _index_document(session_factory, doc_id, cid, content)
+
+        async with session_factory() as session:
+            from sqlalchemy import select
+
+            doc = await session.get(KnowledgeDocument, doc_id)
+            assert doc is not None
+            assert doc.document_version == 2
+            assert doc.active_document_version == 2
+            assert doc.status == DocumentStatus.READY.value
+            assert doc.chunking_version == get_chunking_version(
+                settings.KNOWLEDGE_CHUNK_SIZE, settings.KNOWLEDGE_CHUNK_OVERLAP
+            )
+            result = await session.execute(
+                select(KnowledgeChunk).where(
+                    KnowledgeChunk.customer_id == cid,
+                    KnowledgeChunk.document_id == doc_id,
+                )
+            )
+            chunks = list(result.scalars().all())
+            assert chunks
+            assert {c.document_version for c in chunks} == {2}
