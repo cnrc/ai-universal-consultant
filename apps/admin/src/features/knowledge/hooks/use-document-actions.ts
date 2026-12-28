@@ -1,13 +1,20 @@
 import { useCallback, useState } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQueryClient, type InfiniteData } from '@tanstack/react-query';
 import { knowledgeApi, type KnowledgeDocument } from '../api/knowledge-api';
-import { KNOWLEDGE_QUERY_KEY } from '../api/query-keys';
 import { mergeUpdatedDocument } from '../lib/documents-cache';
 import { useBackgroundTasks } from '@/features/tasks/providers/BackgroundTasksProvider';
 import { useToast } from '@/shared/hooks/use-toast';
 import { extractApiErrorMessage } from '@/shared/lib/schemas';
+import { queryKeys } from '@/shared/lib/query-keys';
 
 export type PipelineAction = 'retry' | 'reparse' | 'revectorize' | 'delete';
+
+type DocumentRow = KnowledgeDocument & {
+  organization_id: string;
+  organization_name: string;
+};
+
+type InfiniteDocuments = InfiniteData<DocumentRow[], number>;
 
 const RUNNERS: Record<
   Exclude<PipelineAction, 'delete'>,
@@ -32,7 +39,7 @@ const RUNNERS: Record<
 
 /**
  * Действия над документом. Результат точечно кладётся в кэш списка
- * (setQueryData) — без перезапроса всего списка — и сбрасывает backoff
+ * (setQueriesData) — без перезапроса всего списка — и сбрасывает backoff
  * опроса операций, чтобы новый прогресс появился сразу.
  */
 export function useDocumentActions() {
@@ -55,9 +62,17 @@ export function useDocumentActions() {
         const updated = await RUNNERS[action].call(id);
         // Слияние, а не замена: клиентские поля (organization_id и др.)
         // не приходят от API, но нужны таблице.
-        queryClient.setQueriesData<KnowledgeDocument[]>(
-          { queryKey: KNOWLEDGE_QUERY_KEY },
-          (old) => mergeUpdatedDocument(old, updated),
+        queryClient.setQueriesData<InfiniteDocuments>(
+          { queryKey: queryKeys.knowledge.documentsRoot },
+          (old) => {
+            if (!old) return old;
+            return {
+              ...old,
+              pages: old.pages.map(
+                (page) => mergeUpdatedDocument(page, updated) ?? page,
+              ),
+            };
+          },
         );
         success(RUNNERS[action].ok);
         pollNow();

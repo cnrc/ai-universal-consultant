@@ -1,10 +1,15 @@
 'use client';
 
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
+import dynamic from 'next/dynamic';
 import { Plus, Search } from 'lucide-react';
 import { useLLM, LLMProvider } from './hooks/use-llm';
 import { ProviderTable } from './components/ProviderTable';
-import { LLMFormModal } from './components/LLMFormModal';
+
+const LLMFormModal = dynamic(
+  () => import('./components/LLMFormModal').then((mod) => mod.LLMFormModal),
+  { ssr: false }
+);
 
 export function LLMPage() {
   const { providers, isLoading, deleteProvider } = useLLM();
@@ -12,11 +17,14 @@ export function LLMPage() {
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [editingProvider, setEditingProvider] = useState<LLMProvider | null>(null);
 
-  const filtered = providers.filter(
-    (provider) =>
-      provider.provider_type.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      provider.model_name.toLowerCase().includes(searchQuery.toLowerCase())
-  );
+  const filtered = useMemo(() => {
+    const query = searchQuery.toLowerCase();
+    return providers.filter(
+      (provider) =>
+        provider.provider_type.toLowerCase().includes(query) ||
+        provider.model_name.toLowerCase().includes(query)
+    );
+  }, [providers, searchQuery]);
 
   const handleEdit = (provider: LLMProvider) => {
     setEditingProvider(provider);
@@ -75,11 +83,13 @@ export function LLMPage() {
         onView={handleView}
       />
 
-      <LLMFormModal
-        open={isCreateOpen}
-        onOpenChange={setIsCreateOpen}
-        mode="create"
-      />
+      {isCreateOpen && (
+        <LLMFormModal
+          open
+          onOpenChange={setIsCreateOpen}
+          mode="create"
+        />
+      )}
 
       {editingProvider && (
         <LLMFormModal

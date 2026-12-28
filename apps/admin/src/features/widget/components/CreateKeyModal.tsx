@@ -4,7 +4,7 @@ import { useEffect } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { X } from 'lucide-react';
-import { useAgents } from '@/features/agents/hooks/use-agents';
+import { useAgentsList } from '@/features/agents/hooks/use-agents';
 import { useToast } from '@/shared/hooks/use-toast';
 import { createKeyFormSchema, extractApiErrorMessage, type CreateKeyFormValues } from '@/shared/lib/schemas';
 
@@ -22,7 +22,7 @@ export function CreateKeyModal({
   isCreating,
 }: CreateKeyModalProps) {
   const { success, error } = useToast();
-  const { agents, isLoading: agentsLoading } = useAgents();
+  const { agents, isLoading: agentsLoading } = useAgentsList();
 
   const {
     register,

@@ -1,5 +1,6 @@
 'use client';
 
+import { memo } from 'react';
 import Link from 'next/link';
 import { Card, CardContent } from '@/shared/components/ui';
 import { Icon, type IconName } from '@/shared/components/ui/Icons';
@@ -21,7 +22,7 @@ const LINKS: QuickLink[] = [
   { label: 'Прайс-лист', icon: 'Tag', href: '/pricing', sub: 'Товары, услуги и цены', capability: CAPABILITIES.PRICING_READ },
 ];
 
-export function QuickLinks() {
+function QuickLinksComponent() {
   const { isAdmin, hasCapability } = useAuth();
   const visibleLinks = LINKS.filter((link) => isAdmin || hasCapability(link.capability));
 
@@ -43,3 +44,5 @@ export function QuickLinks() {
     </div>
   );
 }
+
+export const QuickLinks = memo(QuickLinksComponent);

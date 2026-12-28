@@ -1,6 +1,7 @@
 import logging
 import os
 from collections.abc import Sequence
+from typing import Optional
 from uuid import UUID, uuid4
 
 from fastapi import HTTPException, UploadFile, status
@@ -206,7 +207,12 @@ class KnowledgeService:
             payload={"document_id": str(doc.id), "customer_id": str(doc.customer_id)},
         )
 
-    async def get_documents(self, customer_id: UUID) -> Sequence[KnowledgeDocument]:
+    async def get_documents(
+        self,
+        customer_id: UUID,
+        skip: int = 0,
+        limit: Optional[int] = None,
+    ) -> Sequence[KnowledgeDocument]:
         stmt = (
             select(KnowledgeDocument).where(
                 KnowledgeDocument.customer_id == customer_id
@@ -215,6 +221,10 @@ class KnowledgeService:
             # строки не должны «прыгать» между ответами.
             .order_by(KnowledgeDocument.created_at.desc(), KnowledgeDocument.id)
         )
+        if skip:
+            stmt = stmt.offset(skip)
+        if limit is not None:
+            stmt = stmt.limit(limit)
         result = await self.db.execute(stmt)
         return result.scalars().all()
 

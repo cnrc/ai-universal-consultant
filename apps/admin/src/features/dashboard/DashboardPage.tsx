@@ -1,5 +1,6 @@
 'use client';
 
+import { useMemo } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/features/auth/hooks/use-auth';
 import { useTenant } from '@/providers/TenantProvider';
@@ -10,8 +11,10 @@ import { QuickLinks } from './components/QuickLinks';
 import { AnalyticsPreview } from './components/AnalyticsPreview';
 import { Icon } from '@/shared/components/ui/Icons';
 import { Badge, DataState } from '@/shared/components/ui';
-import { useQuery } from '@tanstack/react-query';
-import { organizationsApi } from '@/features/organizations/api/organizations-api';
+import {
+  useMyOrganization,
+  useOrganizationDetail,
+} from '@/features/organizations/hooks/use-organizations';
 import { usePagePerformance } from '@/shared/hooks/use-page-performance';
 import { PagePerfProfiler } from '@/shared/components/ui/PagePerfProfiler';
 import { CAPABILITIES } from '@/shared/lib/capabilities';
@@ -24,22 +27,8 @@ export function DashboardPage() {
 
   usePagePerformance('dashboard', isLoading);
 
-  const { data: myOrganization } = useQuery({
-    queryKey: ['my-organization'],
-    queryFn: ({ signal }) => organizationsApi.getMyOrganization(signal),
-    enabled: !isAdmin && !!user,
-  });
-
-  const { data: currentOrg } = useQuery({
-    queryKey: ['current-organization', currentTenantId],
-    queryFn: ({ signal }) => {
-      if (currentTenantId) {
-        return organizationsApi.getById(currentTenantId, signal);
-      }
-      return null;
-    },
-    enabled: isAdmin && !!currentTenantId,
-  });
+  const { data: myOrganization } = useMyOrganization();
+  const { data: currentOrg } = useOrganizationDetail(currentTenantId, isAdmin);
 
   if (isAdmin && !currentTenantId) {
     return (
@@ -83,32 +72,36 @@ export function DashboardPage() {
 
   const orgDisplay = getOrgDisplay();
 
-  const statItems = [
-    {
-      label: 'Активные агенты',
-      value: stats.activeAgents,
-      sub: `из ${stats.totalAgents} созданных`,
-      capability: CAPABILITIES.AGENTS_READ,
-    },
-    {
-      label: 'Документов в базе',
-      value: stats.documents,
-      sub: 'проиндексировано',
-      capability: CAPABILITIES.KNOWLEDGE_READ,
-    },
-    {
-      label: 'Позиций в прайсе',
-      value: stats.pricingItems,
-      sub: 'товары и услуги',
-      capability: CAPABILITIES.PRICING_READ,
-    },
-    {
-      label: 'API-ключей',
-      value: stats.apiKeys,
-      sub: 'для виджета сайта',
-      capability: CAPABILITIES.INTEGRATIONS_MANAGE,
-    },
-  ].filter((item) => isAdmin || hasCapability(item.capability));
+  const statItems = useMemo(
+    () =>
+      [
+        {
+          label: 'Активные агенты',
+          value: stats.activeAgents,
+          sub: `из ${stats.totalAgents} созданных`,
+          capability: CAPABILITIES.AGENTS_READ,
+        },
+        {
+          label: 'Документов в базе',
+          value: stats.documents,
+          sub: 'проиндексировано',
+          capability: CAPABILITIES.KNOWLEDGE_READ,
+        },
+        {
+          label: 'Позиций в прайсе',
+          value: stats.pricingItems,
+          sub: 'товары и услуги',
+          capability: CAPABILITIES.PRICING_READ,
+        },
+        {
+          label: 'API-ключей',
+          value: stats.apiKeys,
+          sub: 'для виджета сайта',
+          capability: CAPABILITIES.INTEGRATIONS_MANAGE,
+        },
+      ].filter((item) => isAdmin || hasCapability(item.capability)),
+    [stats, isAdmin, hasCapability],
+  );
 
   return (
     <PagePerfProfiler id="dashboard">

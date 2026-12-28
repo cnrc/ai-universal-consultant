@@ -16,7 +16,6 @@ export interface AnalyticsOverview {
   activeChats: number;
   totalAgents: number;
   activeAgents: number;
-  totalDocuments: number;
   totalPrices: number;
 }
 

@@ -1,5 +1,6 @@
 'use client';
 
+import { memo } from 'react';
 import { useRouter } from 'next/navigation';
 import { Card, CardContent, CardHeader, CardTitle } from '@/shared/components/ui';
 import { Icon, type IconName } from '@/shared/components/ui/Icons';
@@ -24,7 +25,7 @@ interface AnalyticsItem {
   icon: IconName;
 }
 
-export function AnalyticsPreview({ data }: AnalyticsPreviewProps) {
+function AnalyticsPreviewComponent({ data }: AnalyticsPreviewProps) {
   const router = useRouter();
   const { isAdmin, hasCapability } = useAuth();
   const canOpenAnalyticsPage = isAdmin || hasCapability(CAPABILITIES.ANALYTICS_READ);
@@ -90,3 +91,5 @@ export function AnalyticsPreview({ data }: AnalyticsPreviewProps) {
     </Card>
   );
 }
+
+export const AnalyticsPreview = memo(AnalyticsPreviewComponent);

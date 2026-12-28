@@ -6,6 +6,7 @@ export interface Organization {
   description: string;
   status: 'active' | 'archived';
   created_at: string;
+  agents_count?: number | null;
   agentsCount?: number;
 }
 

@@ -13,11 +13,11 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTenant } from '@/providers/TenantProvider';
 import { useAuth } from '@/features/auth/hooks/use-auth';
 import { useToast } from '@/shared/hooks/use-toast';
-import { KNOWLEDGE_QUERY_KEY } from '@/features/knowledge/api/query-keys';
 import { tasksApi, type OperationItem, type OperationsOverview } from '../api/tasks-api';
 import { detectTransitions, nextPollDelay } from '../lib/backoff';
+import { queryKeys } from '@/shared/lib/query-keys';
 
-export const OPERATIONS_QUERY_KEY = ['background-operations'];
+export const OPERATIONS_QUERY_KEY = queryKeys.tasks.root;
 
 interface BackgroundTasksContextValue {
   active: OperationItem[];
@@ -54,7 +54,7 @@ export function BackgroundTasksProvider({ children }: { children: ReactNode }) {
   const prevSnapshotRef = useRef<OperationsOverview | null>(null);
 
   const queryKey = useMemo(
-    () => [...OPERATIONS_QUERY_KEY, currentTenantId],
+    () => queryKeys.tasks.overview(currentTenantId),
     [currentTenantId],
   );
 
@@ -103,13 +103,21 @@ export function BackgroundTasksProvider({ children }: { children: ReactNode }) {
       (id) => id.startsWith('doc:'),
     );
     if (touchesDocuments) {
-      queryClient.invalidateQueries({ queryKey: KNOWLEDGE_QUERY_KEY });
+      queryClient.invalidateQueries({ queryKey: queryKeys.knowledge.documentsRoot });
+    }
+
+    const finishedImports = [...transitions.completed, ...transitions.failed].filter(
+      (op) => op.kind === 'price_import',
+    );
+    if (finishedImports.length > 0) {
+      queryClient.invalidateQueries({ queryKey: queryKeys.pricing.root });
+      queryClient.invalidateQueries({ queryKey: queryKeys.dashboard.summaryRoot });
     }
   }, [data, queryClient, success, error]);
 
   const pollNow = useCallback(() => {
     unchangedRef.current = 0;
-    queryClient.invalidateQueries({ queryKey: OPERATIONS_QUERY_KEY });
+    queryClient.invalidateQueries({ queryKey: queryKeys.tasks.root });
   }, [queryClient]);
 
   const value = useMemo<BackgroundTasksContextValue>(() => {

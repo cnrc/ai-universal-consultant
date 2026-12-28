@@ -1,9 +1,9 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useMemo, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { Search, Filter, X } from 'lucide-react';
-import { useChats, Chat } from './hooks/use-chats';
+import { useChats, useChatMessages, Chat, ChatMessage } from './hooks/use-chats';
 import { ChatList } from './components/ChatList';
 import { ChatWindow } from './components/ChatWindow';
 import { OrdersTab } from '@/features/orders/components/OrdersTab';
@@ -17,51 +17,59 @@ const ClientCardModal = dynamic(
 );
 
 export function ChatsPage() {
-  const { chats, isLoading, isError, refetch, getMessagesAsync } = useChats();
+  const {
+    chats,
+    isLoading,
+    isError,
+    refetch,
+    hasNextPage,
+    fetchNextPage,
+    isFetchingNextPage,
+  } = useChats();
 
   usePagePerformance('chats', isLoading);
   const [selectedChat, setSelectedChat] = useState<Chat | null>(null);
-  const [selectedChatWithMessages, setSelectedChatWithMessages] = useState<Chat | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'closed' | 'escalated'>('all');
   const [showClientCard, setShowClientCard] = useState(false);
-  const [isLoadingMessages, setIsLoadingMessages] = useState(false);
   const [showOrders, setShowOrders] = useState(false); // ← состояние на уровне страницы
 
-  useEffect(() => {
-    if (selectedChat) {
-      setIsLoadingMessages(true);
-      getMessagesAsync(selectedChat.id)
-        .then((messages) => {
-          setSelectedChatWithMessages({
-            ...selectedChat,
-            messages: messages.map((m) => ({
-              id: m.id,
-              role: m.role === 'assistant' ? 'assistant' : m.role === 'system' ? 'system' : 'user',
-              content: m.content,
-              created_at: m.created_at,
-            })),
-          });
-        })
-        .catch(() => {
-          setSelectedChatWithMessages({
-            ...selectedChat,
-            messages: [],
-          });
-        })
-        .finally(() => {
-          setIsLoadingMessages(false);
-        });
-    }
-  }, [selectedChat, getMessagesAsync]);
+  const messagesQuery = useChatMessages(selectedChat?.id ?? null);
 
-  const filtered = chats.filter((chat) => {
-    const matchesSearch =
-      chat.lead_name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      chat.lead_phone.includes(searchQuery);
-    const matchesStatus = statusFilter === 'all' || chat.status === statusFilter;
-    return matchesSearch && matchesStatus;
-  });
+  const selectedMessages = useMemo<ChatMessage[]>(
+    () =>
+      (messagesQuery.data ?? []).map((message) => ({
+        id: message.id,
+        role:
+          message.role === 'assistant'
+            ? 'assistant'
+            : message.role === 'system'
+              ? 'system'
+              : 'user',
+        content: message.content,
+        created_at: message.created_at,
+      })),
+    [messagesQuery.data],
+  );
+
+  const selectedChatWithMessages = useMemo<Chat | null>(
+    () =>
+      selectedChat
+        ? { ...selectedChat, messages: selectedMessages }
+        : null,
+    [selectedChat, selectedMessages],
+  );
+
+  const filtered = useMemo(() => {
+    const query = searchQuery.toLowerCase();
+    return chats.filter((chat) => {
+      const matchesSearch =
+        chat.lead_name.toLowerCase().includes(query) ||
+        chat.lead_phone.includes(searchQuery);
+      const matchesStatus = statusFilter === 'all' || chat.status === statusFilter;
+      return matchesSearch && matchesStatus;
+    });
+  }, [chats, searchQuery, statusFilter]);
 
   const handleSendMessage = (chatId: string, message: string) => {
     console.log('Send message:', { chatId, message });
@@ -126,6 +134,11 @@ export function ChatsPage() {
               chats={filtered}
               selectedId={selectedChat?.id || null}
               onSelect={setSelectedChat}
+              hasNextPage={!!hasNextPage}
+              isLoadingMore={isFetchingNextPage}
+              onLoadMore={() => {
+                void fetchNextPage();
+              }}
             />
           )}
         </div>
@@ -137,7 +150,7 @@ export function ChatsPage() {
               chat={displayChat}
               onSendMessage={handleSendMessage}
               onShowClientCard={handleShowClientCard}
-              isLoading={isLoadingMessages}
+              isLoading={messagesQuery.isLoading}
               leadId={displayChat.lead_id}
               agentId={displayChat.agent_id}
               onOrdersToggle={() => setShowOrders(!showOrders)}

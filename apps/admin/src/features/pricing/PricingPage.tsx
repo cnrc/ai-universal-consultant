@@ -1,8 +1,8 @@
 'use client';
 
-import { useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import dynamic from 'next/dynamic';
-import { usePricing, Product, Service, PriceItem } from './hooks/use-pricing';
+import { usePricing, Product, Service } from './hooks/use-pricing';
 import { DataState } from '@/shared/components/ui';
 import { usePagePerformance } from '@/shared/hooks/use-page-performance';
 import { PagePerfProfiler } from '@/shared/components/ui/PagePerfProfiler';
@@ -17,7 +17,6 @@ const LookupTab = dynamic(() => import('./components/LookupTab').then((m) => m.L
 // Модалки нужны только когда открыты — не в первом бандле страницы.
 const ProductModal = dynamic(() => import('./components/ProductModal').then((m) => m.ProductModal), { ssr: false });
 const ServiceModal = dynamic(() => import('./components/ServiceModal').then((m) => m.ServiceModal), { ssr: false });
-const PriceModal = dynamic(() => import('./components/PriceModal').then((m) => m.PriceModal), { ssr: false });
 
 type TabType = 'products' | 'services' | 'prices' | 'import' | 'lookup';
 
@@ -39,19 +38,28 @@ interface ServiceModalState {
   service?: Service;
 }
 
-interface PriceModalState {
-  isOpen: boolean;
-  price?: PriceItem | null;
-}
-
 export function PricingPage() {
   const [activeTab, setActiveTab] = useState<TabType>('products');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('all');
-  
+
   const [productModal, setProductModal] = useState<ProductModalState>({ isOpen: false });
   const [serviceModal, setServiceModal] = useState<ServiceModalState>({ isOpen: false });
-  const [priceModal, setPriceModal] = useState<PriceModalState>({ isOpen: false });
+
+  // Какие каталоги реально нужны активной вкладке:
+  // - Товары/Услуги: products + services (общий список категорий);
+  // - Цены: products + services (имена позиций) + prices;
+  // - Импорт: только whitelist (внутри ImportTab);
+  // - Поиск цены: ничего до действия.
+  const queryOptions = useMemo(() => {
+    const catalogTab = activeTab === 'products' || activeTab === 'services';
+    return {
+      products: catalogTab || activeTab === 'prices',
+      services: catalogTab || activeTab === 'prices',
+      prices: activeTab === 'prices',
+      whitelist: false,
+    };
+  }, [activeTab]);
 
   const {
     products,
@@ -72,52 +80,86 @@ export function PricingPage() {
     updatePrice,
     deletePrice,
     refetch,
-  } = usePricing({
-    search: searchQuery,
-    category: selectedCategory === 'all' ? undefined : selectedCategory,
-  });
+  } = usePricing(
+    {
+      search: searchQuery,
+      category: selectedCategory === 'all' ? undefined : selectedCategory,
+    },
+    queryOptions,
+  );
 
   usePagePerformance('pricing', isLoading);
 
-  const handleSearch = (query: string) => {
+  const productOptions = useMemo(
+    () =>
+      allProducts.map((p) => ({
+        id: p.id,
+        name: p.name,
+        sku: p.sku,
+      })),
+    [allProducts],
+  );
+
+  const serviceOptions = useMemo(
+    () =>
+      allServices.map((s) => ({
+        id: s.id,
+        name: s.name,
+      })),
+    [allServices],
+  );
+
+  const handleSearch = useCallback((query: string) => {
     setSearchQuery(query);
-  };
+  }, []);
 
-  const handleFilterCategory = (category: string) => {
+  const handleFilterCategory = useCallback((category: string) => {
     setSelectedCategory(category);
-  };
+  }, []);
 
-  const handleDeleteProduct = (id: string) => {
-    if (window.confirm('Удалить товар?')) {
-      deleteProduct.mutate(id);
-    }
-  };
+  const handleDeleteProduct = useCallback(
+    (id: string) => {
+      if (window.confirm('Удалить товар?')) {
+        deleteProduct.mutate(id);
+      }
+    },
+    [deleteProduct],
+  );
 
-  const handleDeleteService = (id: string) => {
-    if (window.confirm('Удалить услугу?')) {
-      deleteService.mutate(id);
-    }
-  };
+  const handleDeleteService = useCallback(
+    (id: string) => {
+      if (window.confirm('Удалить услугу?')) {
+        deleteService.mutate(id);
+      }
+    },
+    [deleteService],
+  );
 
-  const handleDeletePrice = (id: string) => {
-    if (window.confirm('Удалить цену?')) {
-      deletePrice.mutate(id);
-    }
-  };
-  
-  const handleSavePrice = async (data: {
-    product_id?: string;
-    service_id?: string;
-    price: number;
-    currency?: string;
-  }) => {
-    if (priceModal.price) {
-      await updatePrice.mutateAsync({ id: priceModal.price.id, data });
-    } else {
-      await createPrice.mutateAsync(data);
-    }
-    setPriceModal({ isOpen: false, price: null });
-  };
+  const handleDeletePrice = useCallback(
+    (id: string) => {
+      if (window.confirm('Удалить цену?')) {
+        deletePrice.mutate(id);
+      }
+    },
+    [deletePrice],
+  );
+
+  const openCreateProduct = useCallback(
+    () => setProductModal({ isOpen: true, product: undefined }),
+    [],
+  );
+  const openEditProduct = useCallback(
+    (product: Product) => setProductModal({ isOpen: true, product }),
+    [],
+  );
+  const openCreateService = useCallback(
+    () => setServiceModal({ isOpen: true, service: undefined }),
+    [],
+  );
+  const openEditService = useCallback(
+    (service: Service) => setServiceModal({ isOpen: true, service }),
+    [],
+  );
 
   // Вкладки "Импорт" и "Поиск цены" не зависят от загрузки товаров/услуг/цен —
   // их не нужно блокировать, пока грузятся остальные данные.
@@ -130,8 +172,8 @@ export function PricingPage() {
           <ProductsTab
             products={products}
             categories={allCategories}
-            onAdd={() => setProductModal({ isOpen: true, product: undefined })}
-            onEdit={(product) => setProductModal({ isOpen: true, product })}
+            onAdd={openCreateProduct}
+            onEdit={openEditProduct}
             onDelete={handleDeleteProduct}
             onSearch={handleSearch}
             onFilterCategory={handleFilterCategory}
@@ -144,8 +186,8 @@ export function PricingPage() {
           <ServicesTab
             services={services}
             categories={allCategories}
-            onAdd={() => setServiceModal({ isOpen: true, service: undefined })}
-            onEdit={(service) => setServiceModal({ isOpen: true, service })}
+            onAdd={openCreateService}
+            onEdit={openEditService}
             onDelete={handleDeleteService}
             onSearch={handleSearch}
             onFilterCategory={handleFilterCategory}
@@ -157,15 +199,8 @@ export function PricingPage() {
         return (
           <PricesTab
             prices={prices}
-            products={allProducts.map((p) => ({
-              id: p.id,
-              name: p.name,
-              sku: p.sku,
-            }))}
-            services={allServices.map((s) => ({
-              id: s.id,
-              name: s.name,
-            }))}
+            products={productOptions}
+            services={serviceOptions}
             onAdd={async (data) => {
               await createPrice.mutateAsync(data);
             }}
@@ -225,52 +260,38 @@ export function PricingPage() {
       )}
 
       {/* Модалка товаров */}
-      <ProductModal
-        isOpen={productModal.isOpen}
-        onClose={() => setProductModal({ isOpen: false, product: undefined })}
-        initialData={productModal.product}
-        onSave={async (data) => {
-          if (productModal.product) {
-            await updateProduct.mutateAsync({ id: productModal.product.id, data });
-          } else {
-            await createProduct.mutateAsync(data);
-          }
-          setProductModal({ isOpen: false, product: undefined });
-        }}
-      />
+      {productModal.isOpen && (
+        <ProductModal
+          isOpen
+          onClose={() => setProductModal({ isOpen: false, product: undefined })}
+          initialData={productModal.product}
+          onSave={async (data) => {
+            if (productModal.product) {
+              await updateProduct.mutateAsync({ id: productModal.product.id, data });
+            } else {
+              await createProduct.mutateAsync(data);
+            }
+            setProductModal({ isOpen: false, product: undefined });
+          }}
+        />
+      )}
 
       {/* Модалка услуг */}
-      <ServiceModal
-        isOpen={serviceModal.isOpen}
-        onClose={() => setServiceModal({ isOpen: false, service: undefined })}
-        initialData={serviceModal.service}
-        onSave={async (data) => {
-          if (serviceModal.service) {
-            await updateService.mutateAsync({ id: serviceModal.service.id, data });
-          } else {
-            await createService.mutateAsync(data);
-          }
-          setServiceModal({ isOpen: false, service: undefined });
-        }}
-      />
-
-      {/* Модалка цен */}
-      <PriceModal
-        isOpen={priceModal.isOpen}
-        onClose={() => setPriceModal({ isOpen: false, price: null })}
-        onSave={handleSavePrice}
-        initialData={priceModal.price}
-        products={allProducts.map((p) => ({
-          id: p.id,
-          name: p.name,
-          sku: p.sku,
-        }))}
-        services={allServices.map((s) => ({
-          id: s.id,
-          name: s.name,
-        }))}
-        isLoading={createPrice.isPending || updatePrice.isPending}
-      />
+      {serviceModal.isOpen && (
+        <ServiceModal
+          isOpen
+          onClose={() => setServiceModal({ isOpen: false, service: undefined })}
+          initialData={serviceModal.service}
+          onSave={async (data) => {
+            if (serviceModal.service) {
+              await updateService.mutateAsync({ id: serviceModal.service.id, data });
+            } else {
+              await createService.mutateAsync(data);
+            }
+            setServiceModal({ isOpen: false, service: undefined });
+          }}
+        />
+      )}
     </div>
     </PagePerfProfiler>
   );

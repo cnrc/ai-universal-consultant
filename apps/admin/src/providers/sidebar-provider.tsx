@@ -20,8 +20,13 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
     open: () => setIsOpen(true),
   }), [])
 
+  const value = useMemo(
+    () => ({ isOpen, ...actions }),
+    [isOpen, actions]
+  )
+
   return (
-    <SidebarContext.Provider value={{ isOpen, ...actions }}>
+    <SidebarContext.Provider value={value}>
       {children}
     </SidebarContext.Provider>
   )

@@ -7,6 +7,7 @@ import { ApiKeysTab } from './components/ApiKeysTab';
 import { DomainsTab } from './components/DomainsTab';
 import { CreateKeyModal } from './components/CreateKeyModal';
 import { useToast } from '@/shared/hooks/use-toast';
+import { DataState } from '@/shared/components/ui';
 
 type TabType = 'keys' | 'domains';
 
@@ -17,33 +18,36 @@ const TABS: { id: TabType; label: string; icon: React.ReactNode }[] = [
 
 export function WidgetPage() {
   const { success, error } = useToast();
-  const { 
-    apiKeys, 
-    domains, 
-    isLoading, 
-    createKey, 
-    rotateKey, 
-    deleteKey, 
-    addDomain, 
+  const [activeTab, setActiveTab] = useState<TabType>('keys');
+  const {
+    apiKeys,
+    domains,
+    isKeysLoading,
+    isDomainsLoading,
+    isError,
+    refetch,
+    createKey,
+    rotateKey,
+    deleteKey,
+    addDomain,
     deleteDomain,
     isCreating,
     isAddingDomain,
-  } = useWidget();
-  const [activeTab, setActiveTab] = useState<TabType>('keys');
+  } = useWidget({ includeDomains: activeTab === 'domains' });
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const [newKey, setNewKey] = useState<{ api_key: string; name: string } | null>(null);
 
   const handleGenerateKey = async (data: { agent_id: string; name: string }) => {
     const result = await createKey.mutateAsync(data);
     setNewKey({ api_key: result.api_key, name: result.name });
-    
+
     try {
       await navigator.clipboard.writeText(result.api_key);
       success('Ключ скопирован в буфер обмена');
     } catch {
       // ignore
     }
-    
+
     setTimeout(() => setNewKey(null), 30000);
   };
 
@@ -52,13 +56,13 @@ export function WidgetPage() {
       const result = await rotateKey.mutateAsync(id);
       setNewKey({ api_key: result.api_key, name: result.name });
       success('Ключ обновлён');
-      
+
       try {
         await navigator.clipboard.writeText(result.api_key);
         success('Новый ключ скопирован в буфер обмена');
       } catch {
       }
-      
+
       setTimeout(() => setNewKey(null), 30000);
     } catch {
       error('Ошибка при ротации ключа');
@@ -94,17 +98,20 @@ export function WidgetPage() {
     success('Ключ скопирован');
   };
 
-  if (isLoading) {
-    return (
-      <div className="flex items-center justify-center min-h-[60vh]">
-        <div className="animate-pulse text-muted-foreground">Загрузка...</div>
-      </div>
-    );
-  }
-
   const renderTab = () => {
     switch (activeTab) {
       case 'keys':
+        if (isKeysLoading || isError) {
+          return (
+            <DataState
+              isLoading={isKeysLoading}
+              isError={isError}
+              onRetry={refetch}
+              loadingLabel="Загружаем API-ключи…"
+              errorLabel="Не удалось загрузить API-ключи"
+            />
+          );
+        }
         return (
           <>
             {newKey && (
@@ -134,15 +141,28 @@ export function WidgetPage() {
               onRevoke={handleDeleteKey}
               onRotate={handleRotateKey}
             />
-            <CreateKeyModal
-              open={isCreateModalOpen}
-              onOpenChange={setIsCreateModalOpen}
-              onCreate={handleGenerateKey}
-              isCreating={isCreating}
-            />
+            {isCreateModalOpen && (
+              <CreateKeyModal
+                open
+                onOpenChange={setIsCreateModalOpen}
+                onCreate={handleGenerateKey}
+                isCreating={isCreating}
+              />
+            )}
           </>
         );
       case 'domains':
+        if (isDomainsLoading || isError) {
+          return (
+            <DataState
+              isLoading={isDomainsLoading}
+              isError={isError}
+              onRetry={refetch}
+              loadingLabel="Загружаем домены…"
+              errorLabel="Не удалось загрузить домены"
+            />
+          );
+        }
         return (
           <DomainsTab
             domains={domains}

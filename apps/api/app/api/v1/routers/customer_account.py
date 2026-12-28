@@ -1,6 +1,7 @@
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies import (
@@ -21,7 +22,7 @@ from app.services.customer_account import (
     OrganizationNameTakenError,
 )
 from app.services.managers import EmailAlreadyRegisteredError
-from app.models.phase2 import User
+from app.models.phase2 import Agent, User
 
 router = APIRouter(
     prefix="/customers",
@@ -63,7 +64,19 @@ async def list_customers(
 ) -> list[CustomerAccountResponse]:
     service = CustomerAccountService(db)
     accounts = await service.list()
-    return [CustomerAccountResponse.model_validate(a) for a in accounts]
+
+    # Один group-by запрос вместо N запросов /agents/?customer_id=... с фронта.
+    rows = await db.execute(
+        select(Agent.customer_id, func.count(Agent.id)).group_by(Agent.customer_id)
+    )
+    counts = {customer_id: int(count) for customer_id, count in rows.all()}
+
+    return [
+        CustomerAccountResponse.model_validate(account).model_copy(
+            update={"agents_count": counts.get(account.id, 0)}
+        )
+        for account in accounts
+    ]
 
 
 @router.post(

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { memo, useState } from 'react';
 import { Plus, Edit, Trash2, Search, X } from 'lucide-react';
 import { Card, CardContent, Button } from '@/shared/components/ui';
 import { Service } from '../hooks/use-pricing';
@@ -15,7 +15,7 @@ interface ServicesTabProps {
   selectedCategory?: string;
 }
 
-export function ServicesTab({
+function ServicesTabComponent({
   services,
   categories,
   onAdd,
@@ -174,3 +174,5 @@ export function ServicesTab({
     </div>
   );
 }
+
+export const ServicesTab = memo(ServicesTabComponent);

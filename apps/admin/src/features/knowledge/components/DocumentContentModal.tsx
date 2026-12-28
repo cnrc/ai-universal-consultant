@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import { X } from 'lucide-react';
 import { knowledgeApi } from '../api/knowledge-api';
 import { DataState } from '@/shared/components/ui';
+import { queryKeys } from '@/shared/lib/query-keys';
 
 interface Props {
   documentId: string | null;
@@ -14,7 +15,7 @@ interface Props {
 /** Просмотр текста, извлечённого на стадии парсинга (предпросмотр, обрезается сервером). */
 export function DocumentContentModal({ documentId, fileName, onClose }: Props) {
   const { data, isLoading, isError, refetch } = useQuery({
-    queryKey: ['knowledge-content', documentId],
+    queryKey: queryKeys.knowledge.content(documentId),
     queryFn: ({ signal }) => knowledgeApi.getDocumentContent(documentId!, signal),
     enabled: !!documentId,
     // Содержимое меняется после Reparse — не держим его в кэше.

@@ -5,6 +5,7 @@ import QueryProvider from "@/providers/query-provider";
 import { SidebarProvider } from "@/providers/sidebar-provider"; 
 import { Toaster } from "sonner";
 import { TenantProvider } from "@/providers/TenantProvider";
+import { AuthProvider } from "@/providers/auth-provider";
 
 export default function RootLayout({
   children,
@@ -15,12 +16,14 @@ export default function RootLayout({
     <html lang="ru" className={cn("font-sans", GeistSans.variable)}>
       <body>
         <QueryProvider>
-          <TenantProvider>
-            <SidebarProvider>
-              {children}
-              <Toaster position="bottom-right" richColors />
-            </SidebarProvider>
-          </TenantProvider>
+          <AuthProvider>
+            <TenantProvider>
+              <SidebarProvider>
+                {children}
+                <Toaster position="bottom-right" richColors />
+              </SidebarProvider>
+            </TenantProvider>
+          </AuthProvider>
         </QueryProvider>
       </body>
     </html>

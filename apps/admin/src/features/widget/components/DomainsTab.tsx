@@ -1,8 +1,13 @@
 import { useState } from 'react';
+import dynamic from 'next/dynamic';
 import { Plus, Globe, Trash2, AlertTriangle } from 'lucide-react';
 import { Card, CardContent } from '@/shared/components/ui';
 import { ApiKeyDomain, ApiKey } from '../hooks/use-widget';
-import { AddDomainModal } from './AddDomainModal';
+
+const AddDomainModal = dynamic(
+  () => import('./AddDomainModal').then((m) => m.AddDomainModal),
+  { ssr: false },
+);
 
 interface DomainsTabProps {
   domains: ApiKeyDomain[];
@@ -116,13 +121,15 @@ export function DomainsTab({
         </div>
       </div>
 
-      <AddDomainModal
-        open={isModalOpen}
-        onOpenChange={setIsModalOpen}
-        apiKeys={apiKeys}
-        onAdd={onAdd || (async () => {})}
-        isAdding={isAdding}
-      />
+      {isModalOpen && (
+        <AddDomainModal
+          open
+          onOpenChange={setIsModalOpen}
+          apiKeys={apiKeys}
+          onAdd={onAdd || (async () => {})}
+          isAdding={isAdding}
+        />
+      )}
     </div>
   );
 }

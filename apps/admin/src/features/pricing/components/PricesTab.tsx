@@ -1,8 +1,13 @@
 import { useState } from 'react';
+import dynamic from 'next/dynamic';
 import { Plus, Edit, Trash2 } from 'lucide-react';
 import { Card, CardContent, Button } from '@/shared/components/ui';
 import { PriceItem } from '../hooks/use-pricing';
-import { PriceModal } from './PriceModal';
+
+const PriceModal = dynamic(
+  () => import('./PriceModal').then((m) => m.PriceModal),
+  { ssr: false },
+);
 
 interface PricesTabProps {
   prices: PriceItem[];
@@ -89,18 +94,20 @@ export function PricesTab({
         </div>
 
         {/* Модалка */}
-        <PriceModal
-          isOpen={modalOpen}
-          onClose={() => {
-            setModalOpen(false);
-            setEditingPrice(null);
-          }}
-          onSave={handleSave}
-          initialData={editingPrice}
-          products={products}
-          services={services}
-          isLoading={isCreating || isUpdating}
-        />
+        {modalOpen && (
+          <PriceModal
+            isOpen
+            onClose={() => {
+              setModalOpen(false);
+              setEditingPrice(null);
+            }}
+            onSave={handleSave}
+            initialData={editingPrice}
+            products={products}
+            services={services}
+            isLoading={isCreating || isUpdating}
+          />
+        )}
       </>
     );
   }
@@ -172,18 +179,20 @@ export function PricesTab({
       </Card>
 
       {/* Модалка */}
-      <PriceModal
-        isOpen={modalOpen}
-        onClose={() => {
-          setModalOpen(false);
-          setEditingPrice(null);
-        }}
-        onSave={handleSave}
-        initialData={editingPrice}
-        products={products}
-        services={services}
-        isLoading={isCreating || isUpdating}
-      />
+      {modalOpen && (
+        <PriceModal
+          isOpen
+          onClose={() => {
+            setModalOpen(false);
+            setEditingPrice(null);
+          }}
+          onSave={handleSave}
+          initialData={editingPrice}
+          products={products}
+          services={services}
+          isLoading={isCreating || isUpdating}
+        />
+      )}
     </div>
   );
 }
