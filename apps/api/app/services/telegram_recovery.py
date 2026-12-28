@@ -43,6 +43,7 @@ from app.services.telegram_connection import (
     TelegramConnectionError,
     TelegramConnectionService,
     _token_matches_info,
+    backfill_processed_updates_for_config,
     derive_bot_id_from_token,
     safe_decrypt_token,
 )
@@ -86,7 +87,20 @@ async def _other_legacy_uses_bot(
         if other_key >= current_key:
             continue
         token = safe_decrypt_token(row.bot_token_encrypted)
-        if derive_bot_id_from_token(token) == bot_id:
+        derived = derive_bot_id_from_token(token)
+        if derived == bot_id:
+            return True
+        if derived is None:
+            # Неизвестная идентичность более раннего legacy-подключения:
+            # консервативно считаем возможный конфликт, чтобы не выдать
+            # дубликат бота за свободный. Уже помеченные ошибкой неактивные
+            # строки (например, нечитаемый токен) не блокируют восстановление
+            # остальных.
+            if (
+                row.webhook_status == TelegramWebhookStatus.ERROR.value
+                and not row.is_active
+            ):
+                continue
             return True
     return False
 
@@ -106,6 +120,7 @@ async def _recover_one(
         agent_id=pre_agent_id,
         bot_ids=pre_bot_ids,
     )
+    await session.rollback()
     async with acquire_telegram_locks(session, *lock_names):
         await session.rollback()
         config = await get_bot_config_global(session, row_id)
@@ -133,7 +148,7 @@ async def _recover_one(
             return
 
         # Проверяем занятость бота другими строками (включая unresolved legacy).
-        owners = await list_configs_using_bot_id(session, bot_id)
+        owners = await list_configs_using_bot_id(session, bot_id, include_legacy=True)
         if any(owner.id != config.id for owner in owners) or (
             await _other_legacy_uses_bot(session, config=config, bot_id=bot_id)
         ):
@@ -195,6 +210,11 @@ async def _recover_one(
         # getWebhookInfo выполняется в админке.
         if config.webhook_status != TelegramWebhookStatus.ERROR.value:
             config.webhook_status = TelegramWebhookStatus.LEGACY_UNVERIFIED.value
+        # Дедупликация старых обновлений: переносим telegram_bot_id = NULL на
+        # восстановленный реальный id бота в той же транзакции.
+        await backfill_processed_updates_for_config(
+            session, config_id=config.id, bot_telegram_id=bot_id
+        )
         try:
             await session.commit()
         except IntegrityError:

@@ -13,18 +13,38 @@ Locks берутся через PostgreSQL advisory locks на отдельно�
 from __future__ import annotations
 
 import hashlib
-from collections.abc import AsyncIterator, Iterable
+from collections.abc import AsyncIterator, Callable, Iterable
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
-from typing import Any
+from typing import Any, Optional
 
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncSession
+from sqlalchemy.exc import DBAPIError
+from sqlalchemy.ext.asyncio import (
+    AsyncConnection,
+    AsyncEngine,
+    AsyncSession,
+    create_async_engine,
+)
+from sqlalchemy.pool import NullPool
 
 _HELD_KEYS: ContextVar[frozenset[int]] = ContextVar(
     "telegram_connection_held_lock_keys", default=frozenset()
 )
 _NAMESPACE = "telegram-connection-locks"
+
+
+class TelegramLockTimeoutError(RuntimeError):
+    """Не удалось дождаться advisory lock за отведённое время."""
+
+
+def _is_lock_timeout(exc: DBAPIError) -> bool:
+    orig = getattr(exc, "orig", None)
+    sqlstate = getattr(orig, "sqlstate", None) or getattr(orig, "pgcode", None)
+    if sqlstate == "57014":
+        return True
+    text_value = str(orig or exc).lower()
+    return "statement timeout" in text_value or "canceling statement" in text_value
 
 
 def _lock_key(name: str) -> int:
@@ -57,13 +77,22 @@ def _get_engine(session: AsyncSession) -> AsyncEngine:
 
 @asynccontextmanager
 async def acquire_telegram_locks(
-    session: AsyncSession, *names: str
+    session: AsyncSession,
+    *names: str,
+    timeout_error: Optional[Callable[[], Exception]] = None,
 ) -> AsyncIterator[None]:
     """Захватить advisory locks по именам (None/пустые имена игнорируются).
 
     Вложенный вызов с уже удерживаемыми ключами не открывает второе
     соединение. Новые ключи во вложенном вызове запрещены: это защищает от
     случайного нарушения порядка захвата и дедлайнов.
+
+    Соединение для блокировки берётся из отдельного NullPool-движка с тем же
+    URL, а не из пула бизнес-сессии. Иначе при маленьком пуле (например,
+    pool_size=2) ожидающая операция занимала бы соединение пула под advisory
+    lock, а удерживающая lock операция не могла бы получить второе соединение
+    под бизнес-запрос — возникает взаимное ожидание. Вызывающий код обязан
+    завершить транзакцию бизнес-сессии (rollback/commit) до входа сюда.
     """
     wanted = sorted({_lock_key(name) for name in names if name})
     if not wanted:
@@ -80,16 +109,35 @@ async def acquire_telegram_locks(
             "Nested telegram lock acquisition with new keys is not allowed"
         )
 
-    engine = _get_engine(session)
+    base_engine = _get_engine(session)
+    lock_engine = create_async_engine(base_engine.url, poolclass=NullPool)
     token = _HELD_KEYS.set(frozenset(wanted))
     try:
-        async with engine.connect() as lock_conn:
-            async with lock_conn.begin():
-                for key in wanted:
-                    await lock_conn.execute(
-                        text("SELECT pg_advisory_xact_lock(:key)"), {"key": key}
-                    )
-                yield
+        try:
+            async with lock_engine.connect() as lock_conn:
+                try:
+                    async with lock_conn.begin():
+                        # Ограничиваем ожидание advisory lock, чтобы зависшая
+                        # внешняя операция не блокировала остальные бесконечно.
+                        await lock_conn.execute(
+                            text("SET LOCAL statement_timeout = '15s'")
+                        )
+                        for key in wanted:
+                            await lock_conn.execute(
+                                text("SELECT pg_advisory_xact_lock(:key)"),
+                                {"key": key},
+                            )
+                        yield
+                except DBAPIError as exc:
+                    if not _is_lock_timeout(exc):
+                        raise
+                    if timeout_error is not None:
+                        raise timeout_error() from None
+                    raise TelegramLockTimeoutError(
+                        "Telegram connection lock timeout"
+                    ) from None
+        finally:
+            await lock_engine.dispose()
     finally:
         _HELD_KEYS.reset(token)
 

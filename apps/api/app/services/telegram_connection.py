@@ -22,10 +22,12 @@ from __future__ import annotations
 
 import re
 import secrets
-from datetime import datetime, timezone
-from typing import Any, Optional
+from datetime import datetime, timedelta, timezone
+from typing import Any, Optional, cast
 from uuid import UUID
 
+from sqlalchemy import text
+from sqlalchemy.engine import CursorResult
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -45,7 +47,6 @@ from app.repositories.telegram import (
     TelegramWebhookRemovalRepository,
     get_bot_config_by_agent_global,
     list_configs_using_bot_id,
-    list_unresolved_legacy_bot_configs_global,
 )
 from app.schemas.telegram_connection import (
     TelegramBotInfoResponse,
@@ -106,6 +107,35 @@ MSG_REMOVAL_TOKEN_UNREADABLE = (
     "Не удалось расшифровать токен задания или определить Telegram id бота. "
     "Проверьте ключи шифрования и повторите попытку."
 )
+MSG_LEGACY_RECONNECT_REQUIRED = (
+    "Это старое подключение Telegram-бота: оно отключено до обновления. "
+    "Введите Bot Token заново и подключите бота через админ-панель."
+)
+
+
+def is_legacy_bot_config(config: Optional[TelegramBotConfig]) -> bool:
+    """Legacy-подключение, которое игнорируется до переподключения.
+
+    Явный маркер — webhook_status='legacy_unverified' (выставляется миграцией
+    0024). Дополнительно legacy-подобной считается строка без реального id
+    активного бота, без pending-подключения (например, старые ручные вставки).
+    Строка с начатой заменой legacy→новый бот остаётся legacy по активной
+    части, но её pending-секрет обслуживает нового бота до завершения замены.
+    """
+    if config is None:
+        return False
+    if getattr(config, "webhook_status", None) == (
+        TelegramWebhookStatus.LEGACY_UNVERIFIED.value
+    ):
+        return True
+    has_active_id = _int_bot_id(getattr(config, "bot_telegram_id", None)) is not None
+    has_pending = bool(
+        _int_bot_id(getattr(config, "pending_bot_telegram_id", None))
+        or getattr(config, "pending_operation", None)
+        or getattr(config, "pending_webhook_secret_token", None)
+    )
+    return not has_active_id and not has_pending
+
 
 # Результат setWebhook неопределён: запрос мог дойти до Telegram, а ответ
 # потеряться (таймаут/обрыв сети/5xx прокси). Pending intent в этом случае
@@ -173,6 +203,44 @@ def safe_decrypt_token(encrypted: Optional[bytes]) -> Optional[str]:
     except Exception:  # noqa: BLE001 - повреждённый шифртекст/недоступный ключ
         return None
     return value if isinstance(value, str) and value else None
+
+
+async def backfill_processed_updates_for_config(
+    session: AsyncSession, *, config_id: UUID, bot_telegram_id: int
+) -> int:
+    """Перенести дедупликацию legacy-обновлений на реальный id бота.
+
+    У legacy-строк bot_telegram_id был NULL, поэтому telegram_processed_update
+    получили telegram_bot_id = NULL. После восстановления идентичности
+    (recovery, verify, повторное подключение того же бота) старые записи
+    привязываются к реальному боту. Дубликаты, конфликтующие с уже
+    привязанными записями того же бота, удаляются в пользу привязанных.
+    """
+    await session.execute(
+        text(
+            "DELETE FROM telegram_processed_update p "
+            "WHERE p.bot_id = :config_id AND p.telegram_bot_id IS NULL "
+            "AND EXISTS ("
+            "  SELECT 1 FROM telegram_processed_update q "
+            "  WHERE q.bot_id = :config_id "
+            "    AND q.telegram_bot_id = :bot_id "
+            "    AND q.update_id = p.update_id"
+            ")"
+        ),
+        {"config_id": config_id, "bot_id": bot_telegram_id},
+    )
+    result = cast(
+        CursorResult[Any],
+        await session.execute(
+            text(
+                "UPDATE telegram_processed_update "
+                "SET telegram_bot_id = :bot_id "
+                "WHERE bot_id = :config_id AND telegram_bot_id IS NULL"
+            ),
+            {"config_id": config_id, "bot_id": bot_telegram_id},
+        ),
+    )
+    return int(result.rowcount or 0)
 
 
 def encrypt_token_or_error(token: str) -> bytes:
@@ -326,6 +394,11 @@ def to_state(
     verified = (
         webhook_status == TelegramWebhookStatus.CONFIGURED and verified_at is not None
     )
+    signature_verified_at = getattr(config, "webhook_secret_verified_at", None)
+    signature_verified = (
+        webhook_status == TelegramWebhookStatus.CONFIGURED
+        and signature_verified_at is not None
+    )
 
     return TelegramConnectionState(
         agent_id=agent_id,
@@ -341,6 +414,8 @@ def to_state(
             last_error=_str_or_none(getattr(config, "webhook_last_error", None)),
             verified_at=verified_at,
             verified=verified,
+            signature_verified_at=signature_verified_at,
+            signature_verified=signature_verified,
             cleanup_pending=cleanup_pending,
         ),
     )
@@ -448,18 +523,8 @@ class TelegramConnectionService:
                 "Этот бот уже подключён к другому агенту. Отключите его там "
                 "или используйте другого бота.",
             )
-        legacy_rows = await list_unresolved_legacy_bot_configs_global(self._session)
-        for row in legacy_rows:
-            if row.agent_id == agent_id:
-                continue
-            token = safe_decrypt_token(row.bot_token_encrypted)
-            if derive_bot_id_from_token(token) == bot_id:
-                raise TelegramConnectionError(
-                    409,
-                    "bot_already_connected",
-                    "Этот бот уже подключён к другому агенту. Отключите его там "
-                    "или используйте другого бота.",
-                )
+        # Legacy-подключения игнорируются до переподключения через админку и
+        # не участвуют в глобальной уникальности.
 
     def _audit(
         self, action: AuditAction, config: TelegramBotConfig, extra: dict | None = None
@@ -562,7 +627,19 @@ class TelegramConnectionService:
                 bot_ids=[*old_ids, info.bot_id],
             )
             restart = False
-            async with acquire_telegram_locks(self._session, *lock_names):
+            # Освобождаем соединение бизнес-сессии до ожидания advisory lock:
+            # иначе при маленьком пуле ждущие lock операции займут весь пул.
+            await self._session.rollback()
+            async with acquire_telegram_locks(
+                self._session,
+                *lock_names,
+                timeout_error=lambda: TelegramConnectionError(
+                    503,
+                    "lock_timeout",
+                    "Другая операция с подключением ещё выполняется. "
+                    "Повторите попытку.",
+                ),
+            ):
                 await self._session.rollback()
                 await self._require_agent(agent_id)
                 config = await get_bot_config_by_agent_global(self._session, agent_id)
@@ -615,6 +692,7 @@ class TelegramConnectionService:
                 "webhook_status": status,
                 "webhook_configured_at": None,
                 "webhook_verified_at": None,
+                "webhook_secret_verified_at": None,
                 "webhook_last_error": base_error,
                 "last_operation_error": None,
                 "is_active": False,
@@ -641,6 +719,7 @@ class TelegramConnectionService:
                 config.webhook_status = TelegramWebhookStatus.CONFIGURED.value
                 config.webhook_configured_at = done_at
                 config.webhook_verified_at = done_at
+                config.webhook_secret_verified_at = done_at
                 config.webhook_last_error = None
                 config.last_operation_error = None
                 config.is_active = True
@@ -654,6 +733,7 @@ class TelegramConnectionService:
                 config.webhook_status = TelegramWebhookStatus.PENDING.value
                 config.webhook_configured_at = None
                 config.webhook_verified_at = None
+                config.webhook_secret_verified_at = None
                 config.webhook_last_error = _truncate_error(
                     MSG_WEBHOOK_RESULT_UNCERTAIN
                 )
@@ -670,6 +750,7 @@ class TelegramConnectionService:
             config.webhook_status = TelegramWebhookStatus.ERROR.value
             config.webhook_configured_at = None
             config.webhook_verified_at = None
+            config.webhook_secret_verified_at = None
             config.webhook_last_error = _truncate_error(error.user_message)
             config.last_operation_error = None
             config.is_active = False
@@ -678,7 +759,8 @@ class TelegramConnectionService:
             return to_state(agent_id, config)
 
         # --- Замена/переподключение существующего агента ------------------
-        old_token = safe_decrypt_token(config.bot_token_encrypted)
+        old_encrypted = bytes(config.bot_token_encrypted or b"")
+        old_token = safe_decrypt_token(old_encrypted)
         old_bot_id = config_active_bot_id(config)
         same_bot = old_bot_id is not None and old_bot_id == info.bot_id
         pending_operation = "reconnect" if same_bot else "replace"
@@ -738,22 +820,37 @@ class TelegramConnectionService:
         # Новый бот (или тот же бот с перевыпущенным токеном) подтверждён.
         # Для другого бота снимаем старый webhook ДО фиксации результата и
         # сохраняем durable-задачу на повтор, если Telegram временно недоступен.
+        # Если задачу сохранить не удалось, замена не фиксируется: pending
+        # остаётся (оба секрета принимаются), старые credentials не теряются.
         cleanup_pending = False
         removal_error: Optional[TelegramApiError] = None
-        if not same_bot and old_token is not None and old_bot_id != info.bot_id:
-            removal_error = await self._call_delete_webhook(old_token)
-            if removal_error is not None and removal_error.code != "invalid_token":
+        if not same_bot and old_bot_id != info.bot_id:
+            if old_token is not None:
+                removal_error = await self._call_delete_webhook(old_token)
+                if removal_error is not None and removal_error.code != "invalid_token":
+                    cleanup_pending = True
+                    job = await self._add_removal_job_locked(
+                        old_token,
+                        old_bot_id,
+                        reason="replace",
+                        source_config_id=config.id,
+                    )
+                    job.last_error = _truncate_error(removal_error.user_message)
+            elif old_encrypted:
+                # Старый токен не расшифровывается: снять его webhook сейчас
+                # нельзя, но и терять credentials нельзя. Сохраняем durable
+                # задание с исходным шифртекстом — после восстановления ключа
+                # cleanup попробует снять webhook старого бота.
                 cleanup_pending = True
-                job = await self._add_removal_job_locked(
-                    old_token,
+                job = await self._create_removal_job_locked(
+                    old_encrypted,
                     old_bot_id,
                     reason="replace",
                     source_config_id=config.id,
                 )
-                if job is not None:
-                    job.last_error = _truncate_error(removal_error.user_message)
+                job.last_error = _truncate_error(MSG_TOKEN_UNREADABLE)
 
-        self._promote_pending_fields(config, now)
+        await self._promote_pending_fields(config, now)
         await self._commit("replace_result")
         self._audit(
             AuditAction.TELEGRAM_BOT_REPLACED,
@@ -773,29 +870,54 @@ class TelegramConnectionService:
             )
         return to_state(agent_id, config, cleanup_pending=cleanup_pending)
 
+    async def _create_removal_job_locked(
+        self,
+        encrypted: bytes,
+        bot_id: Optional[int],
+        reason: str,
+        source_config_id: Optional[UUID] = None,
+    ) -> TelegramWebhookRemoval:
+        """Сохранить durable-задачу снятия webhook с готовым шифртекстом."""
+        try:
+            return await self._removals.create(
+                customer_id=self._customer_id,
+                bot_telegram_id=bot_id,
+                bot_token_encrypted=bytes(encrypted),
+                reason=reason,
+                source_config_id=source_config_id,
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.error(
+                "telegram_removal_job_create_failed",
+                error_type=type(exc).__name__,
+            )
+            try:
+                await self._session.rollback()
+            except Exception:  # noqa: BLE001
+                pass
+            raise TelegramConnectionError(
+                503,
+                "storage_error",
+                "Не удалось сохранить задачу снятия webhook прежнего бота. "
+                "Замена не завершена, повторите попытку.",
+            ) from None
+
     async def _add_removal_job_locked(
         self,
         token: str,
         bot_id: Optional[int],
         reason: str,
         source_config_id: Optional[UUID] = None,
-    ) -> Optional[TelegramWebhookRemoval]:
+    ) -> TelegramWebhookRemoval:
+        """Сохранить durable-задачу снятия webhook.
+
+        Ошибка сохранения не подавляется: вызывающий код не должен объявлять
+        замену завершённой, если intent очистки старого бота не зафиксирован.
+        """
         encrypted = encrypt_token_or_error(token)
-        try:
-            job = await self._removals.create(
-                customer_id=self._customer_id,
-                bot_telegram_id=bot_id,
-                bot_token_encrypted=encrypted,
-                reason=reason,
-                source_config_id=source_config_id,
-            )
-            return job
-        except Exception as exc:  # noqa: BLE001
-            logger.error(
-                "telegram_removal_job_create_failed",
-                error_type=type(exc).__name__,
-            )
-            return None
+        return await self._create_removal_job_locked(
+            encrypted, bot_id, reason=reason, source_config_id=source_config_id
+        )
 
     @staticmethod
     def _clear_pending_fields(config: TelegramBotConfig) -> None:
@@ -807,8 +929,29 @@ class TelegramConnectionService:
         config.pending_operation = None
         config.pending_started_at = None
 
-    @staticmethod
-    def _promote_pending_fields(config: TelegramBotConfig, now: datetime) -> None:
+    async def _promote_pending_fields(
+        self, config: TelegramBotConfig, now: datetime
+    ) -> None:
+        # Legacy-строка того же бота: старые processed updates имеют
+        # telegram_bot_id = NULL, их нужно привязать к восстановленному id,
+        # иначе повторно доставленные обновления не дедуплицируются.
+        previous_identity = config_active_bot_id(config)
+        pending_identity = _int_bot_id(config.pending_bot_telegram_id) or (
+            derive_bot_id_from_token(
+                safe_decrypt_token(config.pending_bot_token_encrypted)
+            )
+        )
+        if (
+            config.bot_telegram_id is None
+            and previous_identity is not None
+            and pending_identity is not None
+            and previous_identity == pending_identity
+        ):
+            await backfill_processed_updates_for_config(
+                self._session,
+                config_id=config.id,
+                bot_telegram_id=pending_identity,
+            )
         config.bot_token_encrypted = bytes(config.pending_bot_token_encrypted or b"")
         config.bot_telegram_id = config.pending_bot_telegram_id
         config.bot_username = config.pending_bot_username
@@ -818,6 +961,7 @@ class TelegramConnectionService:
         config.webhook_status = TelegramWebhookStatus.CONFIGURED.value
         config.webhook_configured_at = now
         config.webhook_verified_at = now
+        config.webhook_secret_verified_at = now
         config.webhook_last_error = None
         config.last_operation_error = None
         config.is_active = True
@@ -836,8 +980,9 @@ class TelegramConnectionService:
           старый webhook);
         - неопределённый результат (таймаут/сеть/5xx) -> pending сохраняется,
           старое подключение не трогаем, можно повторить;
-        - подтверждённый отказ Telegram -> pending очищается, старое
-          подключение остаётся рабочим.
+        - подтверждённый отказ повторной попытки -> pending сохраняется:
+          предыдущая попытка с потерянным ответом могла уже применить
+          pending-секрет, поэтому принимаются оба варианта.
 
         Возвращает (config, promoted): promoted=True только если pending
         реально подтверждён и активирован.
@@ -887,36 +1032,59 @@ class TelegramConnectionService:
                     error.code,
                     _truncate_error(f"{MSG_RECONCILE_UNCERTAIN} {error.user_message}"),
                 ) from None
-            self._clear_pending_fields(config)
+            # Подтверждённый отказ повторной попытки НЕ доказывает, что
+            # предыдущая попытка (ответ на которую был потерян) не применила
+            # pending-секрет в Telegram. Поэтому pending не очищается: backend
+            # продолжает принимать и старый, и pending-секрет, а замена может
+            # быть завершена повтором/отключением.
             config.last_operation_error = _truncate_error(
-                f"Незавершённая замена отменена: {error.user_message}"
+                f"{MSG_RECONCILE_UNCERTAIN} {error.user_message}"
             )
-            await self._commit("reconcile_pending_rejected")
+            await self._commit("reconcile_pending_rejected_unresolved")
             logger.info(
-                "telegram_pending_reconcile_rejected",
+                "telegram_pending_reconcile_rejected_unresolved",
                 bot_config_id=str(config.id),
                 code=error.code,
             )
-            return config, False
+            http_status = 502 if error.temporary else 422
+            raise TelegramConnectionError(
+                http_status,
+                error.code,
+                _truncate_error(
+                    f"Незавершённая замена webhook не подтверждена Telegram. "
+                    f"Оба варианта webhook остаются активными: {error.user_message}"
+                ),
+            ) from None
 
         # setWebhook с pending-секретом подтверждён — завершаем замену.
-        old_token = safe_decrypt_token(config.bot_token_encrypted)
+        old_encrypted = bytes(config.bot_token_encrypted or b"")
+        old_token = safe_decrypt_token(old_encrypted)
         old_bot_id = config_active_bot_id(config)
         pending_operation = config.pending_operation
         cleanup_pending = False
-        if pending_operation == "replace" and old_token is not None:
-            if old_bot_id != pending_bot_id:
+        if pending_operation == "replace" and old_bot_id != pending_bot_id:
+            if old_token is not None:
                 removal_error = await self._call_delete_webhook(old_token)
                 if removal_error is not None and removal_error.code != "invalid_token":
                     cleanup_pending = True
-                    await self._add_removal_job_locked(
+                    job = await self._add_removal_job_locked(
                         old_token,
                         old_bot_id,
                         reason="replace",
                         source_config_id=config.id,
                     )
+                    job.last_error = _truncate_error(removal_error.user_message)
+            elif old_encrypted:
+                cleanup_pending = True
+                job = await self._create_removal_job_locked(
+                    old_encrypted,
+                    old_bot_id,
+                    reason="replace",
+                    source_config_id=config.id,
+                )
+                job.last_error = _truncate_error(MSG_TOKEN_UNREADABLE)
         now = _utcnow()
-        self._promote_pending_fields(config, now)
+        await self._promote_pending_fields(config, now)
         await self._commit("reconcile_pending_promoted")
         self._audit(
             AuditAction.TELEGRAM_BOT_REPLACED,
@@ -945,7 +1113,17 @@ class TelegramConnectionService:
                 bot_ids=old_ids,
             )
             restart = False
-            async with acquire_telegram_locks(self._session, *lock_names):
+            await self._session.rollback()
+            async with acquire_telegram_locks(
+                self._session,
+                *lock_names,
+                timeout_error=lambda: TelegramConnectionError(
+                    503,
+                    "lock_timeout",
+                    "Другая операция с подключением ещё выполняется. "
+                    "Повторите попытку.",
+                ),
+            ):
                 await self._session.rollback()
                 await self._require_agent(agent_id)
                 config = await get_bot_config_by_agent_global(self._session, agent_id)
@@ -964,7 +1142,12 @@ class TelegramConnectionService:
                         )
                     config, promoted = await self._reconcile_pending_locked(config)
                     if promoted:
-                        return to_state(agent_id, config)
+                        cleanup_pending = await self._cleanup_pending_for_configs(
+                            [config]
+                        )
+                        return to_state(
+                            agent_id, config, cleanup_pending=cleanup_pending
+                        )
                     state = await self._configure_locked(agent_id, config)
                     return state
             if not restart:
@@ -978,6 +1161,10 @@ class TelegramConnectionService:
     async def _configure_locked(
         self, agent_id: UUID, config: TelegramBotConfig
     ) -> TelegramConnectionState:
+        if is_legacy_bot_config(config):
+            raise TelegramConnectionError(
+                409, "legacy_reconnect_required", MSG_LEGACY_RECONNECT_REQUIRED
+            )
         token = safe_decrypt_token(config.bot_token_encrypted)
         if token is None:
             logger.error("telegram_token_decrypt_failed", bot_config_id=str(config.id))
@@ -996,6 +1183,7 @@ class TelegramConnectionService:
         config.webhook_status = TelegramWebhookStatus.PENDING.value
         config.webhook_configured_at = None
         config.webhook_verified_at = None
+        config.webhook_secret_verified_at = None
         config.webhook_last_error = None
         config.last_operation_error = None
         config.is_active = False
@@ -1007,6 +1195,7 @@ class TelegramConnectionService:
             config.webhook_status = TelegramWebhookStatus.CONFIGURED.value
             config.webhook_configured_at = done_at
             config.webhook_verified_at = done_at
+            config.webhook_secret_verified_at = done_at
             config.webhook_last_error = None
             config.last_operation_error = None
             config.is_active = True
@@ -1021,6 +1210,7 @@ class TelegramConnectionService:
             config.webhook_status = TelegramWebhookStatus.PENDING.value
             config.webhook_configured_at = None
             config.webhook_verified_at = None
+            config.webhook_secret_verified_at = None
             config.webhook_last_error = _truncate_error(MSG_WEBHOOK_RESULT_UNCERTAIN)
             config.last_operation_error = None
             config.is_active = False
@@ -1041,6 +1231,7 @@ class TelegramConnectionService:
         config.webhook_status = TelegramWebhookStatus.ERROR.value
         config.webhook_configured_at = None
         config.webhook_verified_at = None
+        config.webhook_secret_verified_at = None
         config.webhook_last_error = _truncate_error(message)
         config.is_active = False
 
@@ -1049,6 +1240,7 @@ class TelegramConnectionService:
         config.webhook_status = TelegramWebhookStatus.ERROR.value
         config.webhook_configured_at = None
         config.webhook_verified_at = None
+        config.webhook_secret_verified_at = None
         config.webhook_last_error = _truncate_error(message)
         config.last_operation_error = _truncate_error(message)
         config.is_active = False
@@ -1072,7 +1264,17 @@ class TelegramConnectionService:
                 bot_ids=old_ids,
             )
             restart = False
-            async with acquire_telegram_locks(self._session, *lock_names):
+            await self._session.rollback()
+            async with acquire_telegram_locks(
+                self._session,
+                *lock_names,
+                timeout_error=lambda: TelegramConnectionError(
+                    503,
+                    "lock_timeout",
+                    "Другая операция с подключением ещё выполняется. "
+                    "Повторите попытку.",
+                ),
+            ):
                 await self._session.rollback()
                 await self._require_agent(agent_id)
                 config = await get_bot_config_by_agent_global(self._session, agent_id)
@@ -1091,7 +1293,12 @@ class TelegramConnectionService:
                         )
                     config, promoted = await self._reconcile_pending_locked(config)
                     if promoted:
-                        return to_state(agent_id, config)
+                        cleanup_pending = await self._cleanup_pending_for_configs(
+                            [config]
+                        )
+                        return to_state(
+                            agent_id, config, cleanup_pending=cleanup_pending
+                        )
                     state = await self._verify_locked(agent_id, config)
                     return state
             if not restart:
@@ -1105,6 +1312,10 @@ class TelegramConnectionService:
     async def _verify_locked(
         self, agent_id: UUID, config: TelegramBotConfig
     ) -> TelegramConnectionState:
+        if is_legacy_bot_config(config):
+            raise TelegramConnectionError(
+                409, "legacy_reconnect_required", MSG_LEGACY_RECONNECT_REQUIRED
+            )
         token = safe_decrypt_token(config.bot_token_encrypted)
         if token is None:
             logger.error("telegram_token_decrypt_failed", bot_config_id=str(config.id))
@@ -1160,47 +1371,63 @@ class TelegramConnectionService:
             )
             config.webhook_configured_at = None
             config.webhook_verified_at = None
+            config.webhook_secret_verified_at = None
             config.webhook_last_error = message
             config.last_operation_error = None
             config.is_active = False
             await self._commit("verify_webhook_absent")
             return to_state(agent_id, config)
 
-        # URL совпадает. Для legacy без секрета переустанавливаем webhook с
-        # новым секретом, иначе входящие обновления нечем проверить.
-        if not config.webhook_secret_token:
-            new_secret = secrets.token_hex(32)
-            config.webhook_secret_token = new_secret
-            error = await self._call_set_webhook(token, new_secret, url)
-            if error is not None:
-                self._mark_webhook_error(config, error.user_message)
-                await self._commit("verify_secret_set_error")
-                return to_state(agent_id, config)
-
-        # Разрешаем legacy-идентичность (bot_telegram_id мог быть NULL).
+        # URL совпадает. Сначала валидируем/разрешаем идентичность бота, и
+        # только потом (при необходимости) меняем секрет/webhook.
         token_bot_id = derive_bot_id_from_token(token)
-        if token_bot_id is not None and config.bot_telegram_id is None:
-            owners = await list_configs_using_bot_id(self._session, token_bot_id)
-            conflict = any(owner.id != config.id for owner in owners)
-            if conflict:
-                config.last_operation_error = (
-                    "Обнаружен конфликт: этот бот уже привязан к другому агенту. "
-                    "Освободите бота или замените токен."
-                )
-                await self._commit("verify_legacy_conflict")
+        if token_bot_id is not None:
+            if (
+                config.bot_telegram_id is not None
+                and config.bot_telegram_id != token_bot_id
+            ):
+                # Реальный id токена не совпал с сохранённым — не доверяем.
+                self._mark_webhook_error(config, MSG_TOKEN_INVALID)
+                config.last_operation_error = MSG_TOKEN_INVALID
+                await self._commit("verify_bot_id_mismatch")
                 return to_state(agent_id, config)
-            config.bot_telegram_id = token_bot_id
-        elif token_bot_id is not None and config.bot_telegram_id != token_bot_id:
-            # Реальный id токена не совпал с сохранённым — не доверяем.
-            self._mark_webhook_error(config, MSG_TOKEN_INVALID)
-            config.last_operation_error = MSG_TOKEN_INVALID
-            await self._commit("verify_bot_id_mismatch")
-            return to_state(agent_id, config)
+            if config.bot_telegram_id is None:
+                try:
+                    await self._ensure_bot_free(token_bot_id, agent_id)
+                except TelegramConnectionError:
+                    config.last_operation_error = (
+                        "Обнаружен конфликт: этот бот уже привязан к другому "
+                        "подключению либо есть непроверенное legacy-подключение. "
+                        "Освободите бота или замените токен."
+                    )
+                    await self._commit("verify_legacy_conflict")
+                    return to_state(agent_id, config)
+                config.bot_telegram_id = token_bot_id
+                await backfill_processed_updates_for_config(
+                    self._session,
+                    config_id=config.id,
+                    bot_telegram_id=token_bot_id,
+                )
 
+        # URL совпадает, но секрета нет (legacy): переустанавливаем webhook.
+        # Действуем через durable configure — секрет и pending-состояние
+        # коммитятся в БД ДО внешнего setWebhook, поэтому потерянный ответ или
+        # сбой commit не оставляют Telegram с неизвестным БД секретом.
+        if not config.webhook_secret_token:
+            state = await self._configure_locked(agent_id, config)
+            return state
+
+        # URL подтверждён getWebhookInfo. Секрет этот метод не возвращает,
+        # поэтому webhook_secret_verified_at не обновляется: UI различает
+        # подтверждение URL и подтверждение конкретного секрета setWebhook.
         done_at = _utcnow()
         config.webhook_status = TelegramWebhookStatus.CONFIGURED.value
         config.webhook_configured_at = config.webhook_configured_at or done_at
         config.webhook_verified_at = done_at
+        # getWebhookInfo подтвердил только URL. Секрет этим вызовом не
+        # проверялся, поэтому снимаем подтверждение секрета: UI предложит
+        # повторно применить webhook при подозрении на расхождение.
+        config.webhook_secret_verified_at = None
         config.webhook_last_error = None
         config.last_operation_error = None
         config.is_active = True
@@ -1230,7 +1457,17 @@ class TelegramConnectionService:
                 bot_ids=old_ids,
             )
             restart = False
-            async with acquire_telegram_locks(self._session, *lock_names):
+            await self._session.rollback()
+            async with acquire_telegram_locks(
+                self._session,
+                *lock_names,
+                timeout_error=lambda: TelegramConnectionError(
+                    503,
+                    "lock_timeout",
+                    "Другая операция с подключением ещё выполняется. "
+                    "Повторите попытку.",
+                ),
+            ):
                 await self._session.rollback()
                 await self._require_agent(agent_id)
                 config = await get_bot_config_by_agent_global(self._session, agent_id)
@@ -1253,6 +1490,11 @@ class TelegramConnectionService:
     ) -> TelegramConnectionState:
         active_token = safe_decrypt_token(config.bot_token_encrypted)
         pending_token = safe_decrypt_token(config.pending_bot_token_encrypted)
+        legacy = is_legacy_bot_config(config)
+        if legacy:
+            return await self._disconnect_legacy_locked(
+                agent_id, config, active_token, pending_token
+            )
         if active_token is None and pending_token is None:
             logger.error("telegram_token_decrypt_failed", bot_config_id=str(config.id))
             msg = (
@@ -1262,6 +1504,24 @@ class TelegramConnectionService:
             self._mark_token_error(config, msg)
             config.last_operation_error = msg
             await self._commit("disconnect_unreadable")
+            raise TelegramConnectionError(409, "token_unreadable", msg)
+
+        has_pending = bool(
+            config.pending_bot_token_encrypted
+            or config.pending_operation
+            or _int_bot_id(config.pending_bot_telegram_id)
+        )
+        if has_pending and pending_token is None:
+            # Активный токен читается, но незавершённая замена могла уже
+            # установить webhook другого бота: удалять конфигурацию нельзя,
+            # пока состояние всех связанных ботов не разрешено.
+            msg = (
+                "Не удалось прочитать токен незавершённой замены, поэтому снятие "
+                "webhook не подтверждено. Восстановите ключ шифрования или "
+                "обратитесь к администратору."
+            )
+            config.last_operation_error = msg
+            await self._commit("disconnect_pending_unreadable")
             raise TelegramConnectionError(409, "token_unreadable", msg)
 
         pending_bot = _int_bot_id(config.pending_bot_telegram_id) or (
@@ -1283,6 +1543,15 @@ class TelegramConnectionService:
                 and pending_bot is not None
                 and stored_active_id == pending_bot
             )
+        if not active_covered:
+            msg = (
+                "Не удалось прочитать сохранённый токен, поэтому снятие webhook "
+                "не подтверждено. Замените токен или обратитесь к администратору."
+            )
+            self._mark_token_error(config, msg)
+            config.last_operation_error = msg
+            await self._commit("disconnect_active_unreadable")
+            raise TelegramConnectionError(409, "token_unreadable", msg)
 
         failed: Optional[TelegramApiError] = None
         for token in tokens:
@@ -1302,15 +1571,68 @@ class TelegramConnectionService:
             )
             await self._commit("disconnect_failed")
             raise _telegram_api_error_to_connection_error(failed)
-        if not active_covered:
-            msg = (
-                "Не удалось прочитать сохранённый токен, поэтому снятие webhook "
-                "не подтверждено. Замените токен или обратитесь к администратору."
+
+        audit_snapshot = (config.id, config.agent_id)
+        await self._session.delete(config)
+        await self._commit("disconnect_delete")
+        record_audit_event(
+            AuditEvent(
+                action=AuditAction.TELEGRAM_BOT_DISCONNECTED,
+                customer_id=self._customer_id,
+                actor_user_id=self._actor_id,
+                entity_type="telegram_bot",
+                entity_id=audit_snapshot[0],
+                payload={"agent_id": str(audit_snapshot[1])},
             )
-            self._mark_token_error(config, msg)
+        )
+        return to_state(agent_id, None)
+
+    async def _disconnect_legacy_locked(
+        self,
+        agent_id: UUID,
+        config: TelegramBotConfig,
+        active_token: Optional[str],
+        pending_token: Optional[str],
+    ) -> TelegramConnectionState:
+        """Legacy-бот игнорируется; при отключении снимаем webhook best-effort.
+
+        Для pending-подключения нового бота ошибка снятия остаётся значимой
+        (чтобы не потерять credentials и возможность повтора).
+        """
+        has_pending = bool(
+            config.pending_bot_token_encrypted
+            or config.pending_operation
+            or _int_bot_id(config.pending_bot_telegram_id)
+        )
+        if has_pending and pending_token is None:
+            msg = (
+                "Не удалось прочитать токен незавершённой замены, поэтому снятие "
+                "webhook не подтверждено. Восстановите ключ шифрования или "
+                "обратитесь к администратору."
+            )
             config.last_operation_error = msg
-            await self._commit("disconnect_active_unreadable")
+            await self._commit("disconnect_pending_unreadable")
             raise TelegramConnectionError(409, "token_unreadable", msg)
+
+        if pending_token is not None:
+            error = await self._call_delete_webhook(pending_token)
+            if error is not None and error.code != "invalid_token":
+                config.last_operation_error = _truncate_error(
+                    f"Не удалось снять webhook: {error.user_message}"
+                )
+                await self._commit("disconnect_failed")
+                raise _telegram_api_error_to_connection_error(error)
+
+        # Активный legacy-токен/подключение игнорируется: снимаем webhook
+        # best-effort, не считая его рабочей связью.
+        if active_token is not None and active_token != pending_token:
+            error = await self._call_delete_webhook(active_token)
+            if error is not None and error.code != "invalid_token":
+                logger.warning(
+                    "telegram_legacy_delete_webhook_best_effort_failed",
+                    bot_config_id=str(config.id),
+                    code=error.code,
+                )
 
         audit_snapshot = (config.id, config.agent_id)
         await self._session.delete(config)
@@ -1382,14 +1704,13 @@ class TelegramConnectionService:
 
 async def _bot_in_use_globally(session: AsyncSession, bot_telegram_id: int) -> bool:
     owners = await list_configs_using_bot_id(session, bot_telegram_id)
-    if any(owner.id is not None for owner in owners):
-        return True
-    legacy_rows = await list_unresolved_legacy_bot_configs_global(session)
-    for row in legacy_rows:
-        token = safe_decrypt_token(row.bot_token_encrypted)
-        if derive_bot_id_from_token(token) == bot_telegram_id:
-            return True
-    return False
+    return any(owner.id is not None for owner in owners)
+
+
+def _removal_backoff(attempts: int, now: datetime) -> datetime:
+    """Экспоненциальный backoff для повторной попытки cleanup (до 1 часа)."""
+    delay_seconds = min(60 * (2 ** max(attempts - 1, 0)), 3600)
+    return now + timedelta(seconds=delay_seconds)
 
 
 async def retry_pending_webhook_removals(
@@ -1397,21 +1718,36 @@ async def retry_pending_webhook_removals(
     *,
     bot_telegram_id: Optional[int] = None,
     limit: int = 50,
+    now: Optional[datetime] = None,
 ) -> int:
     """Повторить снятие webhook по durable-заданиям.
 
     Никогда не удаляет webhook бота, который уже используется активным/pending
     подключением (защита от удаления нового webhook после переподключения).
+
+    Задания выбираются только готовые к попытке (next_attempt_at) и
+    обрабатываются по идентификаторам-снимкам: rollback внутри цикла
+    истекает ORM-объекты, поэтому к ним обращаться нельзя.
     """
     repo = TelegramWebhookRemovalRepository(session)
+    current_time = now or _utcnow()
     await session.rollback()
-    jobs = await repo.list_pending(bot_telegram_id=bot_telegram_id, limit=limit)
+    jobs = await repo.list_pending(
+        bot_telegram_id=bot_telegram_id, limit=limit, now=current_time
+    )
+    job_ids = [job.id for job in jobs]
+    await session.rollback()
     processed = 0
-    for job in jobs:
-        job_id = job.id
+    for job_id in job_ids:
+        await session.rollback()
+        job = await repo.get(job_id)
+        if job is None:
+            continue
         token = safe_decrypt_token(job.bot_token_encrypted)
-        resolved_bot_id = _int_bot_id(job.bot_telegram_id) or derive_bot_id_from_token(
-            token
+        # Реальный id берём из токена (именно им вызывается deleteWebhook);
+        # сохранённое поле — только резерв, если префикс токена не разобран.
+        resolved_bot_id = derive_bot_id_from_token(token) or _int_bot_id(
+            job.bot_telegram_id
         )
         if token is None or resolved_bot_id is None:
             # Не удаляем задание: ключ шифрования может быть временно
@@ -1422,19 +1758,18 @@ async def retry_pending_webhook_removals(
                 job_id=str(job_id),
                 reason=job.reason,
             )
-            current = await repo.get(job_id)
-            if current is not None:
-                current.attempts = (current.attempts or 0) + 1
-                current.last_error = _truncate_error(MSG_REMOVAL_TOKEN_UNREADABLE)
-                try:
-                    await session.commit()
-                except Exception as exc:  # noqa: BLE001
-                    await session.rollback()
-                    logger.error(
-                        "telegram_removal_job_commit_failed",
-                        job_id=str(job_id),
-                        error_type=type(exc).__name__,
-                    )
+            job.attempts = (job.attempts or 0) + 1
+            job.last_error = _truncate_error(MSG_REMOVAL_TOKEN_UNREADABLE)
+            job.next_attempt_at = _removal_backoff(job.attempts, current_time)
+            try:
+                await session.commit()
+            except Exception as exc:  # noqa: BLE001
+                await session.rollback()
+                logger.error(
+                    "telegram_removal_job_commit_failed",
+                    job_id=str(job_id),
+                    error_type=type(exc).__name__,
+                )
             processed += 1
             continue
 
@@ -1486,6 +1821,9 @@ async def retry_pending_webhook_removals(
                     error.user_message
                     if error is not None
                     else "Не удалось снять webhook в Telegram."
+                )
+                current.next_attempt_at = _removal_backoff(
+                    current.attempts, current_time
                 )
             try:
                 await session.commit()
