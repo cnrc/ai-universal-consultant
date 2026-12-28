@@ -1,7 +1,8 @@
+from datetime import datetime, timezone
 from typing import Optional
 from uuid import UUID
 
-from sqlalchemy import or_, select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.telegram import TelegramBotConfig, TelegramWebhookRemoval
@@ -113,24 +114,44 @@ async def list_legacy_bot_configs_global(
 async def list_unresolved_legacy_bot_configs_global(
     session: AsyncSession,
 ) -> list[TelegramBotConfig]:
+    """Строки с неразрешённым активным Telegram id.
+
+    Pending-поля намеренно не фильтруются: legacy-бот A, для которого уже
+    начата замена на B (pending_bot_telegram_id = B), остаётся активным, пока
+    замена не подтверждена. Его идентичность по-прежнему определяется из
+    активного токена и должна учитываться глобальной уникальностью.
+    """
     result = await session.execute(
         select(TelegramBotConfig)
-        .where(
-            TelegramBotConfig.bot_telegram_id.is_(None),
-            TelegramBotConfig.pending_bot_telegram_id.is_(None),
-        )
+        .where(TelegramBotConfig.bot_telegram_id.is_(None))
         .order_by(TelegramBotConfig.created_at, TelegramBotConfig.id)
     )
     return list(result.scalars().all())
 
 
 async def list_configs_using_bot_id(
-    session: AsyncSession, bot_telegram_id: int
+    session: AsyncSession,
+    bot_telegram_id: int,
+    *,
+    include_legacy: bool = False,
 ) -> list[TelegramBotConfig]:
+    """Конфигурации, занимающие реального бота.
+
+    Legacy-строки (webhook_status = 'legacy_unverified') игнорируются до
+    переподключения через админку и не блокируют подключение того же бота
+    другим агентом. ``include_legacy=True`` используется только recovery для
+    обнаружения конфликтов старых записей.
+    """
+    active_condition = TelegramBotConfig.bot_telegram_id == bot_telegram_id
+    if not include_legacy:
+        active_condition = and_(
+            active_condition,
+            TelegramBotConfig.webhook_status != "legacy_unverified",
+        )
     result = await session.execute(
         select(TelegramBotConfig).where(
             or_(
-                TelegramBotConfig.bot_telegram_id == bot_telegram_id,
+                active_condition,
                 TelegramBotConfig.pending_bot_telegram_id == bot_telegram_id,
             )
         )
@@ -151,6 +172,7 @@ class TelegramWebhookRemovalRepository:
         reason: str,
         source_config_id: Optional[UUID] = None,
         last_error: Optional[str] = None,
+        next_attempt_at: Optional[datetime] = None,
     ) -> TelegramWebhookRemoval:
         job = TelegramWebhookRemoval(
             customer_id=customer_id,
@@ -160,6 +182,7 @@ class TelegramWebhookRemovalRepository:
             reason=reason,
             attempts=1,
             last_error=last_error,
+            next_attempt_at=next_attempt_at,
         )
         self._session.add(job)
         await self._session.flush()
@@ -172,10 +195,34 @@ class TelegramWebhookRemovalRepository:
         return result.scalar_one_or_none()
 
     async def list_pending(
-        self, *, bot_telegram_id: Optional[int] = None, limit: int = 50
+        self,
+        *,
+        bot_telegram_id: Optional[int] = None,
+        limit: int = 50,
+        now: Optional[datetime] = None,
     ) -> list[TelegramWebhookRemoval]:
-        stmt = select(TelegramWebhookRemoval).order_by(
-            TelegramWebhookRemoval.created_at, TelegramWebhookRemoval.id
+        """Задания, готовые к попытке сейчас.
+
+        Порядок: сначала давно не пытавшиеся (next_attempt_at NULL или
+        наименьший), затем по числу попыток и времени создания. Задания с
+        будущим next_attempt_at не занимают лимит выборки, поэтому
+        неисправимые записи не блокируют остальную очередь.
+        """
+        current_time = now or datetime.now(timezone.utc)
+        stmt = (
+            select(TelegramWebhookRemoval)
+            .where(
+                or_(
+                    TelegramWebhookRemoval.next_attempt_at.is_(None),
+                    TelegramWebhookRemoval.next_attempt_at <= current_time,
+                )
+            )
+            .order_by(
+                TelegramWebhookRemoval.next_attempt_at.asc().nullsfirst(),
+                TelegramWebhookRemoval.attempts.asc(),
+                TelegramWebhookRemoval.created_at.asc(),
+                TelegramWebhookRemoval.id.asc(),
+            )
         )
         if bot_telegram_id is not None:
             stmt = stmt.where(TelegramWebhookRemoval.bot_telegram_id == bot_telegram_id)

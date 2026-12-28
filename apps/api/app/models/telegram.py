@@ -11,6 +11,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    Uuid,
     text,
 )
 from sqlalchemy.dialects.postgresql import BYTEA
@@ -79,6 +80,12 @@ class TelegramBotConfig(BaseModel):
     webhook_verified_at: Mapped[Optional[datetime]] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    # Когда именно текущий webhook вместе с секретом был применён setWebhook.
+    # getWebhookInfo подтверждает только URL и не возвращает secret_token,
+    # поэтому это отдельное, более узкое подтверждение.
+    webhook_secret_verified_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     # Безопасный (без токена/URL) текст последней ошибки настройки webhook.
     webhook_last_error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     # Безопасный текст последней ошибки операции (замена/отключение/проверка).
@@ -124,7 +131,10 @@ class TelegramBotConfig(BaseModel):
             "uq_telegram_bot_config_bot_telegram_id",
             "bot_telegram_id",
             unique=True,
-            postgresql_where=text("bot_telegram_id IS NOT NULL"),
+            postgresql_where=text(
+                "bot_telegram_id IS NOT NULL "
+                "AND webhook_status <> 'legacy_unverified'"
+            ),
         ),
         Index(
             "uq_telegram_bot_config_pending_bot_telegram_id",
@@ -152,7 +162,36 @@ class TelegramProcessedUpdate(BaseModelNoUpdate):
     # Для legacy-строк, обработанных до миграции, значение может быть NULL.
     telegram_bot_id: Mapped[Optional[int]] = mapped_column(BigInteger, nullable=True)
     update_id: Mapped[int] = mapped_column(Integer, nullable=False)
+    # processing | pending_delivery | delivering | delivered | failed.
+    # 200 Telegram подтверждается только после фактической доставки ответа,
+    # а при сбое отправки ответ сохраняется для повторной доставки без
+    # повторного выполнения агента и дублирования заказов/эскалаций.
+    status: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="delivered", server_default="delivered"
+    )
+    response_text: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    chat_id: Mapped[Optional[int]] = mapped_column(BigInteger, nullable=True)
+    # client | manager. Для manager-плана хранятся параметры доставки, чтобы
+    # повторная обработка того же update не выбирала другую эскалацию/менеджера.
+    delivery_kind: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="client", server_default="client"
+    )
+    client_chat_id: Mapped[Optional[int]] = mapped_column(BigInteger, nullable=True)
+    manager_escalation_id: Mapped[Optional[UUID]] = mapped_column(Uuid, nullable=True)
+    manager_dialog_id: Mapped[Optional[UUID]] = mapped_column(Uuid, nullable=True)
+    manager_user_id: Mapped[Optional[UUID]] = mapped_column(Uuid, nullable=True)
+    # Fencing-токен текущего захвата: устаревшая обработка не может
+    # перезаписать состояние строки, перехваченной другой попыткой.
+    claim_token: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    delivery_attempts: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
     processed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        nullable=False,
+    )
+    updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         server_default=func.now(),
         nullable=False,
@@ -164,6 +203,10 @@ class TelegramProcessedUpdate(BaseModelNoUpdate):
             "update_id",
             name="uq_telegram_processed_update_telegram_bot_update",
         ),
+        # Индекс по bot_id нужен для FK и каскадного удаления при удалении
+        # конфигурации/агента/организации (старая уникальность с ведущим
+        # bot_id снята в 0024).
+        Index("ix_telegram_processed_update_bot_id", "bot_id"),
     )
 
 
@@ -185,8 +228,14 @@ class TelegramWebhookRemoval(BaseModel):
     reason: Mapped[str] = mapped_column(String(32), nullable=False)
     attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     last_error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    # Следующая попытка (backoff), чтобы неисправимые задания не занимали
+    # начало очереди и не блокировали обработку остальных.
+    next_attempt_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
 
     __table_args__ = (
         Index("ix_telegram_webhook_removal_bot", "bot_telegram_id"),
         Index("ix_telegram_webhook_removal_source_config", "source_config_id"),
+        Index("ix_telegram_webhook_removal_next_attempt", "next_attempt_at"),
     )

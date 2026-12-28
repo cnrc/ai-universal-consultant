@@ -57,8 +57,13 @@ class TelegramWebhookState(BaseModel):
     last_error: Optional[str] = None
     # Когда webhook последний раз подтверждался внешним вызовом Telegram
     # (setWebhook/getWebhookInfo). None у legacy-строк и после ошибки.
+    # getWebhookInfo подтверждает только URL, а не secret_token.
     verified_at: Optional[datetime] = None
     verified: bool = False
+    # Отдельное подтверждение того, что Telegram применил именно сохранённый
+    # secret_token (успешный setWebhook). getWebhookInfo секрет не возвращает.
+    signature_verified_at: Optional[datetime] = None
+    signature_verified: bool = False
     # Есть ли незавершённое снятие webhook старого бота после замены.
     cleanup_pending: bool = False
 
