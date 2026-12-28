@@ -9,16 +9,16 @@
 * индекс telegram_processed_update(bot_id) для FK и каскадного удаления;
 * next_attempt_at в очереди снятия webhook для честного backoff.
 
-Revision ID: 0025
-Revises: 0024
-Create Date: 2026-11-05 00:00:00.000000
+Revision ID: 0027
+Revises: 0026
+Create Date: 2026-12-28 00:00:00.000000
 """
 
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0025"
-down_revision = "0024"
+revision = "0027"
+down_revision = "0026"
 branch_labels = None
 depends_on = None
 
@@ -33,7 +33,7 @@ def upgrade() -> None:
             "webhook_secret_verified_at", sa.DateTime(timezone=True), nullable=True
         ),
     )
-    # Не переносим webhook_verified_at в webhook_secret_verified_at: до 0025
+    # Не переносим webhook_verified_at в webhook_secret_verified_at: до 0027
     # статус configured выставлялся и по getWebhookInfo (только URL, без
     # подтверждения секрета), поэтому такой backfill дал бы ложное подтверждение.
 

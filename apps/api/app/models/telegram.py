@@ -205,7 +205,7 @@ class TelegramProcessedUpdate(BaseModelNoUpdate):
         ),
         # Индекс по bot_id нужен для FK и каскадного удаления при удалении
         # конфигурации/агента/организации (старая уникальность с ведущим
-        # bot_id снята в 0024).
+        # bot_id снята в 0026).
         Index("ix_telegram_processed_update_bot_id", "bot_id"),
     )
 

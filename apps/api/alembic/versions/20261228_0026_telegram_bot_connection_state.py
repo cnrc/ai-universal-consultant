@@ -10,20 +10,20 @@ webhook_last_error, last_operation_error), безопасное двухфазн
 Legacy-строки (созданные старым seed/.env) не шифруются SQL-миграцией и не
 могут получить bot_telegram_id здесь: они помечаются webhook_status =
 'legacy_unverified' (наличие webhook_secret_token НЕ считается доказательством
-настроенного webhook) и восстанавливаются приложением
-(app.scripts.recover_telegram_connections) и/или явной проверкой в админке.
+настроенного webhook) и игнорируются приложением до переподключения через
+админ-панель.
 
-Revision ID: 0024
-Revises: 0023
-Create Date: 2026-11-01 00:00:00.000000
+Revision ID: 0026
+Revises: 0025
+Create Date: 2026-12-28 00:00:00.000000
 """
 
 import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects.postgresql import BYTEA
 
-revision = "0024"
-down_revision = "0023"
+revision = "0026"
+down_revision = "0025"
 branch_labels = None
 depends_on = None
 
