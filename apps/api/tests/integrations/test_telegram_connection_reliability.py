@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import cast
 from uuid import uuid4
 
@@ -250,8 +250,8 @@ class TestLegacyAndRecovery:
         assert inactive["status"] == "legacy_unverified"
         assert inactive["is_active"] is False
 
-    async def test_legacy_bot_blocked_for_other_agent_and_same_agent_reconnect_keeps_webhook(
-        self, client, session_factory
+    async def test_legacy_bot_is_ignored_and_does_not_block_new_connection(
+        self, client, session_factory, monkeypatch
     ):
         user_a, (agent_a,) = await _seed_tenant(session_factory)
         user_b, (agent_b,) = await _seed_tenant(session_factory)
@@ -264,49 +264,63 @@ class TestLegacyAndRecovery:
         }
         old_secret = cfg.webhook_secret_token
 
-        # Тот же бот (legacy без bot_telegram_id) не может быть уведён другому агенту.
-        blocked = client.put(
+        # Legacy-бот игнорируется и не блокирует подключение того же бота
+        # другим агентом через новую версию.
+        connected = client.put(
             _url(agent_b), json={"bot_token": TOKEN_A}, headers=_headers(user_b)
         )
-        assert blocked.status_code == 409
-        assert not any(c[0] == "set_webhook" for c in FakeTelegram.calls)
-        assert not any(c[0] == "delete_webhook" for c in FakeTelegram.calls)
-        check_blocked = client.post(
-            _url(agent_b, "connection/check"),
-            json={"bot_token": TOKEN_A},
-            headers=_headers(user_b),
+        assert connected.status_code == 200, connected.text
+        assert connected.json()["status"] == "active"
+        new_cfg = await _db_config(session_factory, agent_b)
+        assert new_cfg is not None
+        assert new_cfg.bot_telegram_id == BOT_A.bot_id
+        assert FakeTelegram.webhooks[BOT_A.bot_id]["url"] == expected_webhook_url(
+            new_cfg.id
         )
-        assert check_blocked.status_code == 409
-        row = await _db_config(session_factory, agent_a)
-        assert row is not None and row.bot_telegram_id is None
-        assert decrypt_value(row.bot_token_encrypted) == TOKEN_A
-        assert row.webhook_secret_token == old_secret
+        assert (
+            FakeTelegram.webhooks[BOT_A.bot_id]["secret"]
+            == new_cfg.webhook_secret_token
+        )
+        legacy_row = await _db_config(session_factory, agent_a)
+        assert legacy_row is not None
+        assert legacy_row.bot_telegram_id is None
+        assert legacy_row.webhook_status == "legacy_unverified"
+        assert legacy_row.webhook_secret_token == old_secret
 
-        # Переподключение того же бота к тому же агенту — это НЕ замена другого
-        # бота: webhook того же бота удалять нельзя.
-        FakeTelegram.calls = []
-        ok = client.put(
-            _url(agent_a), json={"bot_token": TOKEN_A}, headers=_headers(user_a)
+        # Входящие на legacy-строку игнорируются и не обрабатываются.
+        handled = _patch_webhook_handler(monkeypatch)
+        ignored = _webhook_post(client, cfg.id, "legacy_secret", update_id=1)
+        assert ignored.status_code == 200
+        assert "legacy" in ignored.json()["status"]
+        assert handled == []
+
+    async def test_legacy_reconnect_by_token_converts_to_regular_connection(
+        self, client, session_factory
+    ):
+        user, (agent_id,) = await _seed_tenant(session_factory)
+        cfg = await _insert_legacy(session_factory, user.customer_id, agent_id)
+        old_secret = cfg.webhook_secret_token
+
+        reconnected = client.put(
+            _url(agent_id), json={"bot_token": TOKEN_A}, headers=_headers(user)
         )
-        assert ok.status_code == 200, ok.text
-        assert ok.json()["status"] == "active"
-        assert ("delete_webhook", TOKEN_A) not in FakeTelegram.calls
-        row = await _db_config(session_factory, agent_a)
+        assert reconnected.status_code == 200, reconnected.text
+        assert reconnected.json()["status"] == "active"
+        row = await _db_config(session_factory, agent_id)
         assert row is not None
         assert row.bot_telegram_id == BOT_A.bot_id
-        assert decrypt_value(row.bot_token_encrypted) == TOKEN_A
+        assert row.webhook_status == "configured"
         assert row.webhook_secret_token != old_secret
-        assert FakeTelegram.webhooks[BOT_A.bot_id]["url"] == url
         assert FakeTelegram.webhooks[BOT_A.bot_id]["secret"] == row.webhook_secret_token
 
-        # Перевыпущенный токен того же бота — тоже не удаляем webhook.
+        # Перевыпущенный токен того же бота — замена без deleteWebhook.
         FakeTelegram.calls = []
         reissued = client.put(
-            _url(agent_a), json={"bot_token": TOKEN_A2}, headers=_headers(user_a)
+            _url(agent_id), json={"bot_token": TOKEN_A2}, headers=_headers(user)
         )
         assert reissued.status_code == 200, reissued.text
         assert not any(c[0] == "delete_webhook" for c in FakeTelegram.calls)
-        row = await _db_config(session_factory, agent_a)
+        row = await _db_config(session_factory, agent_id)
         assert row is not None
         assert decrypt_value(row.bot_token_encrypted) == TOKEN_A2
         assert row.bot_telegram_id == BOT_A.bot_id
@@ -480,12 +494,10 @@ class TestLegacyAndRecovery:
         assert verified["status"] == "active"
         assert verified["webhook"]["verified"] is True
 
-    async def test_verify_legacy_webhook_confirms_identity_and_recovers_active(
+    async def test_legacy_verify_and_configure_require_reconnection(
         self, client, session_factory
     ):
-        user, (agent_id, agent_no_secret) = await _seed_tenant(
-            session_factory, agents=2
-        )
+        user, (agent_id,) = await _seed_tenant(session_factory)
         cfg = await _insert_legacy(session_factory, user.customer_id, agent_id)
         FakeTelegram.webhooks[BOT_A.bot_id] = {
             "url": expected_webhook_url(cfg.id),
@@ -493,52 +505,22 @@ class TestLegacyAndRecovery:
             "token": TOKEN_A,
         }
         FakeTelegram.calls = []
-        resp = client.post(
+        verified = client.post(
             _url(agent_id, "connection/webhook/verify"), headers=_headers(user)
         )
-        assert resp.status_code == 200, resp.text
-        body = resp.json()
-        assert body["status"] == "active"
-        assert body["bot"]["bot_id"] == BOT_A.bot_id
-        assert body["webhook"]["status"] == "configured"
-        assert body["webhook"]["verified"] is True
-        assert body["webhook"]["verified_at"] is not None
-        assert body["webhook"]["configured_at"] is not None
-        assert not any(c[0] == "set_webhook" for c in FakeTelegram.calls)
+        assert verified.status_code == 409, verified.text
+        assert "Введите Bot Token заново" in verified.json()["detail"]
+        configured = client.post(
+            _url(agent_id, "connection/webhook"), headers=_headers(user)
+        )
+        assert configured.status_code == 409, configured.text
+        assert not any(
+            c[0] in ("set_webhook", "get_webhook_info") for c in FakeTelegram.calls
+        )
         row = await _db_config(session_factory, agent_id)
         assert row is not None
-        assert row.bot_telegram_id == BOT_A.bot_id
-        assert row.webhook_status == "configured"
+        assert row.webhook_status == "legacy_unverified"
         assert row.is_active is True
-        assert row.webhook_verified_at is not None
-
-        # Legacy без секрета: при подтверждённом URL переустанавливаем webhook
-        # с новым секретом, иначе входящие обновления нечем проверить.
-        cfg2 = await _insert_legacy(
-            session_factory,
-            user.customer_id,
-            agent_no_secret,
-            token=TOKEN_B,
-            secret=None,
-        )
-        FakeTelegram.webhooks[BOT_B.bot_id] = {
-            "url": expected_webhook_url(cfg2.id),
-            "secret": "",
-            "token": TOKEN_B,
-        }
-        FakeTelegram.calls = []
-        resp2 = client.post(
-            _url(agent_no_secret, "connection/webhook/verify"),
-            headers=_headers(user),
-        )
-        assert resp2.status_code == 200, resp2.text
-        assert resp2.json()["status"] == "active"
-        assert ("set_webhook", TOKEN_B) in FakeTelegram.calls
-        row2 = await _db_config(session_factory, agent_no_secret)
-        assert row2 is not None and row2.webhook_secret_token is not None
-        assert (
-            FakeTelegram.webhooks[BOT_B.bot_id]["secret"] == row2.webhook_secret_token
-        )
 
 
 # ---------------------------------------------------------------------------
@@ -1559,15 +1541,16 @@ class TestPendingReplacementWebhookRouting:
         )
         assert len(handled) == 3
 
-    async def test_pending_rejected_by_telegram_is_cleared_keeping_old_active(
+    async def test_pending_rejected_by_telegram_keeps_pending_and_both_secrets(
         self, client, session_factory, monkeypatch
     ):
         user, (agent_id,) = await _seed_tenant(session_factory)
-        _patch_webhook_handler(monkeypatch)
+        handled = _patch_webhook_handler(monkeypatch)
         client.put(_url(agent_id), json={"bot_token": TOKEN_A}, headers=_headers(user))
         cfg = await _db_config(session_factory, agent_id)
         assert cfg is not None
         active_secret = cfg.webhook_secret_token
+        assert active_secret
         async with session_factory() as session:
             row = await session.get(TelegramBotConfig, cfg.id)
             assert row is not None
@@ -1579,28 +1562,36 @@ class TestPendingReplacementWebhookRouting:
             await session.commit()
 
         # Telegram подтверждённо отклонил повторное применение pending-webhook.
+        # Отказ повтора не доказывает, что предыдущая (с потерянным ответом)
+        # попытка не применила pending-секрет, поэтому pending сохраняется и
+        # backend продолжает принимать оба секрета.
         FakeTelegram.set_webhook_errors[TOKEN_B] = TelegramApiError(
             "webhook_rejected", "Telegram отклонил webhook."
         )
         verified = client.post(
             _url(agent_id, "connection/webhook/verify"), headers=_headers(user)
         )
-        assert verified.status_code == 200, verified.text
-        body = verified.json()
-        assert body["status"] == "active"
-        assert body["bot"]["bot_id"] == BOT_A.bot_id
+        assert verified.status_code == 422, verified.text
         row = await _db_config(session_factory, agent_id)
         assert row is not None
-        assert row.pending_operation is None
+        assert row.pending_operation == "replace"
+        assert row.pending_webhook_secret_token == "pending-b"
         assert decrypt_value(row.bot_token_encrypted) == TOKEN_A
+        assert row.pending_bot_token_encrypted is not None
+        assert decrypt_value(row.pending_bot_token_encrypted) == TOKEN_B
         assert row.webhook_secret_token == active_secret
-        assert FakeTelegram.webhooks[BOT_A.bot_id]["secret"] == active_secret
+        assert row.is_active is True
+        assert row.last_operation_error
+
         assert (
             _webhook_post(client, cfg.id, active_secret, update_id=5).status_code == 200
         )
         assert (
-            _webhook_post(client, cfg.id, "pending-b", update_id=6).status_code == 403
+            _webhook_post(client, cfg.id, "pending-b", update_id=6).status_code == 200
         )
+        assert [h["bot_token"] for h in handled] == [TOKEN_A, TOKEN_B]
+        state = client.get(_url(agent_id), headers=_headers(user)).json()
+        assert state["status"] == "pending"
 
 
 class TestLostSetWebhookResponse:
@@ -1937,10 +1928,12 @@ class TestDurableRemovalDiagnostics:
             assert TOKEN_A not in (kept.last_error or "")
         assert len(await _removal_jobs(session_factory)) == 1
 
-        # Ключ восстановлен — задание выполняется и webhook снимается.
+        # Ключ восстановлен — задание выполняется и webhook снимается после
+        # истечения backoff (следующий плановый проход).
         monkeypatch.setattr(telegram_connection, "decrypt_value", original_decrypt)
+        later = datetime.now(timezone.utc) + timedelta(minutes=10)
         async with session_factory() as session:
-            processed2 = await retry_pending_webhook_removals(session)
+            processed2 = await retry_pending_webhook_removals(session, now=later)
         assert processed2 == 1
         assert ("delete_webhook", TOKEN_A) in FakeTelegram.calls
         assert BOT_A.bot_id not in FakeTelegram.webhooks

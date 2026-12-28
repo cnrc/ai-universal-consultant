@@ -269,3 +269,69 @@ class TestMultiBotManagerRouting:
             chat_id == MANAGER_CHAT_ID and "Ответ отправлен клиенту" in text
             for _, chat_id, text in sends
         )
+
+    async def test_manager_reply_for_widget_escalation_keeps_it_open_and_history_clean(
+        self, session_factory, fake_sender
+    ):
+        async with session_factory() as session:
+            (
+                tenant,
+                _manager,
+                agent_a,
+                _agent_b,
+                cfg_a,
+                _cfg_b,
+            ) = await _seed_two_bots(session_factory)
+            chat = ChatService(session, tenant.id)
+            lead = await chat.get_or_create_lead(
+                external_id="visitor-1", platform="widget", name="Widget Client"
+            )
+            dialog = await chat.get_or_create_active_dialog(
+                agent_id=agent_a.id,
+                lead_id=lead.id,
+                platform="widget",
+            )
+            await chat.append_message(
+                dialog_id=dialog.id, role="user", content="Нужен менеджер"
+            )
+            escalation = await EscalationService(session, tenant.id).create_escalation(
+                dialog_id=dialog.id,
+                lead_id=lead.id,
+                agent_id=agent_a.id,
+                reason="help",
+            )
+            await session.commit()
+            escalation_id, dialog_id = escalation.id, dialog.id
+
+            await TelegramService(session).handle_webhook(
+                bot_config=cfg_a,
+                chat_id=MANAGER_CHAT_ID,
+                text="Ответ через Telegram",
+                from_id=MANAGER_TELEGRAM_ID,
+                from_name="Manager",
+                bot_token=TOKEN_A,
+            )
+
+        async with session_factory() as session:
+            escalation_after = await session.get(EscalationEvent, escalation_id)
+            assert escalation_after is not None
+            assert escalation_after.status == "open"
+            messages = await ChatService(session, tenant.id).get_dialog_messages(
+                dialog_id
+            )
+            assert [m.role for m in messages] == ["user"]
+            assert all("Ответ через Telegram" not in m.content for m in messages)
+
+        sends = fake_sender.sends
+        assert any(
+            chat_id == MANAGER_CHAT_ID
+            and "невозможна" in text
+            and "Эскалация осталась открытой" in text
+            for _, chat_id, text in sends
+        )
+        assert not any(
+            chat_id == MANAGER_CHAT_ID and "Ответ отправлен клиенту" in text
+            for _, chat_id, text in sends
+        )
+        # Клиенту widget-канала через Telegram ничего не отправлялось.
+        assert not any(chat_id != MANAGER_CHAT_ID for _, chat_id, _ in sends)
