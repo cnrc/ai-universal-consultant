@@ -41,18 +41,40 @@ describe('describeTelegramStatus', () => {
     expect(desc.detail).toContain('Снятие webhook');
   });
 
-  it('legacy_unverified различает активное и неактивное старое подключение', () => {
+  it('active без подтверждения секрета показывает предупреждение и советует повторить настройку', () => {
+    const desc = describeTelegramStatus(
+      base({
+        status: 'active',
+        is_active: true,
+        webhook: {
+          status: 'configured',
+          configured_at: '2026-12-01T10:00:00Z',
+          last_error: null,
+          verified_at: '2026-12-01T10:00:00Z',
+          verified: true,
+          signature_verified: false,
+          cleanup_pending: false,
+        },
+      })
+    );
+    expect(desc.tone).toBe('warning');
+    expect(desc.title).toContain('адрес webhook подтверждён');
+    expect(desc.detail).toContain('только URL webhook');
+    expect(desc.detail).toContain('повторите настройку webhook');
+  });
+
+  it('legacy_unverified сообщает об отключённом старом подключении и переподключении', () => {
     const active = describeTelegramStatus(
       base({ status: 'legacy_unverified', is_active: true })
     );
     expect(active.tone).toBe('warning');
-    expect(active.title).toContain('не проверено');
+    expect(active.title).toContain('отключено');
+    expect(active.detail).toContain('Введите Bot Token заново');
 
     const inactive = describeTelegramStatus(
       base({ status: 'legacy_unverified', is_active: false })
     );
-    expect(inactive.tone).toBe('neutral');
-    expect(inactive.title).toContain('неактивно');
+    expect(inactive.title).toContain('отключено');
   });
 
   it('webhook_error показывает безопасную ошибку настройки', () => {

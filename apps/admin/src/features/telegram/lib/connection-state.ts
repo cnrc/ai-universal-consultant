@@ -32,15 +32,29 @@ export type ConnectionMutationOutcome =
   | 'not_connected'
   | 'unchanged';
 
+export interface MutationExpectation {
+  /**
+   * Telegram bot id из проверенного токена. `null` — проверки не было, тогда
+   * ни одно состояние не считается подтверждением операции.
+   */
+  botId: number | null;
+}
+
 /**
- * Классифицирует состояние после изменяющей операции относительно прежнего.
- * `pending` — это сохранённое намерение, а НЕ подтверждённое подключение;
- * `webhook_error` — подтверждённая ошибка; `legacy_unverified` — непроверенное
- * состояние. Только `active` с реальными изменениями считается `applied`.
+ * Классифицирует состояние после изменяющей операции относительно прежнего и
+ * ожидаемого бота. `pending` — это сохранённое намерение, а НЕ подтверждённое
+ * подключение; `webhook_error` — подтверждённая ошибка; `legacy_unverified` —
+ * непроверенное состояние.
+ *
+ * `applied` только для `active` с ожидаемым ботом, и только если бот поменялся
+ * или обновлено verified_at самого подключения. Изменение webhook.verified_at
+ * (например, проверку webhook сделал другой администратор) не считается: оно
+ * не говорит, какой бот сейчас подключён. Активный чужой бот — `unverified`.
  */
 export function classifyConnectionMutation(
   previous: TelegramConnectionState | null | undefined,
-  current: TelegramConnectionState | null | undefined
+  current: TelegramConnectionState | null | undefined,
+  expected: MutationExpectation
 ): ConnectionMutationOutcome {
   if (!current) return 'unverified';
   if (current.status === 'pending') return 'pending';
@@ -52,12 +66,15 @@ export function classifyConnectionMutation(
       : 'unchanged';
   }
   // current.status === 'active'
-  if (!previous || previous.status !== 'active') return 'applied';
-  const changed =
-    previous.bot?.bot_id !== current.bot?.bot_id ||
-    previous.verified_at !== current.verified_at ||
-    previous.webhook.status !== current.webhook.status ||
-    previous.webhook.verified_at !== current.webhook.verified_at ||
-    previous.webhook.configured_at !== current.webhook.configured_at;
-  return changed ? 'applied' : 'unchanged';
+  if (expected.botId === null || current.bot?.bot_id !== expected.botId) {
+    return 'unverified';
+  }
+  if (
+    !previous ||
+    previous.status !== 'active' ||
+    previous.bot?.bot_id !== expected.botId
+  ) {
+    return 'applied';
+  }
+  return previous.verified_at !== current.verified_at ? 'applied' : 'unchanged';
 }

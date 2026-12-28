@@ -13,28 +13,30 @@ export function describeTelegramStatus(
   state: TelegramConnectionState
 ): TelegramStatusDescription {
   if (state.status === 'active') {
+    const details: string[] = [];
+    const secretUnverified = state.webhook.signature_verified === false;
+    if (secretUnverified) {
+      details.push(
+        'Проверка подтверждает только URL webhook: секрет через getWebhookInfo не проверяется. Если клиенты не получают ответы, повторите настройку webhook.'
+      );
+    }
+    if (state.webhook.cleanup_pending) {
+      details.push('Снятие webhook прежнего бота будет повторено автоматически.');
+    }
     return {
-      tone: 'success',
-      title: 'Бот подключён, webhook подтверждён Telegram.',
-      detail: state.webhook.cleanup_pending
-        ? 'Снятие webhook прежнего бота будет повторено автоматически.'
-        : null,
+      tone: secretUnverified ? 'warning' : 'success',
+      title: secretUnverified
+        ? 'Бот подключён, адрес webhook подтверждён Telegram.'
+        : 'Бот подключён, webhook подтверждён Telegram.',
+      detail: details.length > 0 ? details.join(' ') : null,
     };
   }
   if (state.status === 'legacy_unverified') {
-    if (state.is_active) {
-      return {
-        tone: 'warning',
-        title: 'Старое подключение: состояние webhook не проверено.',
-        detail:
-          'Токен и настройки сохранены из прежней установки. Нажмите «Проверить состояние webhook», чтобы подтвердить работу.',
-      };
-    }
     return {
-      tone: 'neutral',
-      title: 'Старое подключение неактивно.',
+      tone: 'warning',
+      title: 'Старое подключение отключено — требуется переподключение.',
       detail:
-        'Состояние webhook не проверено. Можно проверить состояние, настроить webhook заново или заменить токен.',
+        'Старые legacy-подключения не используются. Введите Bot Token заново и подключите бота через админ-панель.',
     };
   }
   if (state.status === 'pending') {

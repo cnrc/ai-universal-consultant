@@ -275,24 +275,39 @@ function TelegramConnectionDialogInner({
     onEscape: handleClose,
   });
 
-  if (!open || !mounted) return null;
-
-  const freshState =
-    stateQuery.isSuccess && !stateQuery.isFetching && !stateQuery.isError
-      ? state
-      : undefined;
+  // Данные кэша остаются на экране во время фонового refetch, чтобы форма и
+  // uncontrolled-поле токена не размонтировались и не теряли ввод. Если refetch
+  // завершился ошибкой, форма скрывается, а эффект ниже синхронно стирает
+  // токен/подтверждение в контроллере.
+  // При ошибке refetch cached data не считается подтверждённым состоянием:
+  // форма и действия скрываются до успешного обновления.
+  const freshState = stateQuery.isError ? undefined : state;
   const isConnected = !!freshState && freshState.status !== 'not_connected';
   const showForm = !!freshState && (!isConnected || snapshot.editing);
+
+  useEffect(() => {
+    if (!open || !mounted) return;
+    if (!showForm) controller.detachTokenField();
+    // busy в зависимостях: если форма скрылась во время запроса, очистка
+    // должна выполниться и после его завершения.
+  }, [open, mounted, showForm, snapshot.busy, controller]);
+
+  if (!open || !mounted) return null;
+
   const busy = snapshot.busy !== null;
-  const loading = stateQuery.isPending || stateQuery.isFetching;
+  const loading =
+    (stateQuery.isPending && !state) ||
+    (stateQuery.isError && stateQuery.isFetching);
+  const refreshing =
+    stateQuery.isFetching && !!state && !stateQuery.isError;
   const queryError = stateQuery.isError && !stateQuery.isFetching;
-  const canRetryWebhook =
-    !!freshState &&
-    (freshState.status === 'webhook_error' ||
-      freshState.status === 'pending' ||
-      freshState.webhook.status === 'error' ||
-      freshState.webhook.status === 'not_configured' ||
-      freshState.webhook.status === 'pending');
+  // Legacy-подключения полностью игнорируются до переподключения: для них
+  // доступно только повторное подключение токеном и отключение.
+  const isLegacy = freshState?.status === 'legacy_unverified';
+  // Повторная настройка webhook доступна для подключённого не-legacy бота:
+  // getWebhookInfo подтверждает только URL, а секрет можно восстановить
+  // повторным setWebhook с сохранённым токеном.
+  const canRetryWebhook = !!freshState && isConnected && !isLegacy;
 
   return createPortal(
     <div
@@ -340,6 +355,15 @@ function TelegramConnectionDialogInner({
               состояние…
             </div>
           )}
+          {refreshing && (
+            <div
+              role="status"
+              className="flex items-center gap-2 text-xs text-muted-foreground"
+            >
+              <Loader2 className="w-3 h-3 animate-spin" /> Обновляем
+              состояние…
+            </div>
+          )}
 
           {queryError && (
             <div className="text-sm text-destructive space-y-2">
@@ -377,19 +401,21 @@ function TelegramConnectionDialogInner({
               />
               <StatusBlock state={freshState} />
               <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  className={btn}
-                  onClick={() => void controller.verifyWebhook()}
-                  disabled={busy}
-                >
-                  {snapshot.busy === 'verify' ? (
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                  ) : (
-                    <ShieldCheck className="w-4 h-4" />
-                  )}
-                  Проверить состояние webhook
-                </button>
+                {!isLegacy && (
+                  <button
+                    type="button"
+                    className={btn}
+                    onClick={() => void controller.verifyWebhook()}
+                    disabled={busy}
+                  >
+                    {snapshot.busy === 'verify' ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <ShieldCheck className="w-4 h-4" />
+                    )}
+                    Проверить состояние webhook
+                  </button>
+                )}
                 {canRetryWebhook && (
                   <button
                     type="button"
@@ -412,7 +438,7 @@ function TelegramConnectionDialogInner({
                     onClick={() => controller.startEditing()}
                     disabled={busy}
                   >
-                    Заменить токен
+                    {isLegacy ? 'Подключить заново' : 'Заменить токен'}
                   </button>
                 )}
                 <button

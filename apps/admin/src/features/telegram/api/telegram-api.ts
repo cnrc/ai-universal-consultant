@@ -30,6 +30,8 @@ export interface TelegramWebhookState {
   last_error: string | null;
   verified_at?: string | null;
   verified?: boolean;
+  signature_verified_at?: string | null;
+  signature_verified?: boolean;
   cleanup_pending?: boolean;
 }
 

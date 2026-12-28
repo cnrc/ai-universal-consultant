@@ -174,6 +174,11 @@ describe('TelegramDialogController — token lifecycle', () => {
     expect(snapshot.formatOk).toBe(true);
     expect(JSON.stringify(snapshot)).not.toContain(TOKEN_A);
     expect(JSON.stringify(snapshot)).not.toContain('AAH_tokenA');
+    // Токен не хранится перечислимым свойством контроллера (React DevTools).
+    expect(Object.keys(ctx.controller)).not.toContain('token');
+    expect(
+      (ctx.controller as unknown as Record<string, unknown>).token
+    ).toBeUndefined();
   });
 
   it('невалидный формат не вызывает API и показывает безопасную ошибку', async () => {
@@ -478,6 +483,37 @@ describe('TelegramDialogController — save/connect/replace', () => {
     expect(ctx.toasts.some(([kind]) => kind === 'success')).toBe(false);
   });
 
+  it('замена A→B с timeout не показывает успех, если другой админ обновил только webhook.verified_at у A', async () => {
+    const oldState = connectedState(BOT_A);
+    const refreshedOld = connectedState(BOT_A, {
+      webhook: {
+        ...connectedState(BOT_A).webhook,
+        verified_at: '2026-12-02T10:00:00Z',
+      },
+    });
+    const ctx = setup({
+      initial: oldState,
+      overrides: {
+        checkToken: vi.fn(async () => checkResult(BOT_B)),
+        connectToken: vi.fn(async () => {
+          throw new Error('timeout');
+        }),
+        isUncertainError: () => true,
+        fetchConnectionState: vi.fn(async () => refreshedOld),
+      },
+    });
+    ctx.controller.startEditing();
+    ctx.controller.setToken(TOKEN_B);
+    await ctx.controller.check();
+    await ctx.controller.save();
+    const snap = ctx.controller.getSnapshot();
+    expect(snap.error).toBeNull();
+    expect(snap.notice).not.toBe(MSG_TIMEOUT_CONNECT_APPLIED);
+    expect(snap.notice ?? '').not.toContain('применены');
+    expect(ctx.toasts.some(([kind]) => kind === 'success')).toBe(false);
+    expect(ctx.toasts.some(([kind]) => kind === 'error')).toBe(false);
+  });
+
   it('failed refetch с cached data не принимается за «подключение не изменилось»', async () => {
     const cached = notConnectedState();
     const ctx = setup({
@@ -541,6 +577,20 @@ describe('TelegramDialogController — webhook actions', () => {
     expect(snap.busy).toBeNull();
     expect(snap.error).toContain('webhook не подтверждён');
     expect(ctx.toasts).toContainEqual(['error', snap.error]);
+  });
+
+  it('retryWebhook с ответом pending не показывает подтверждённый отказ', async () => {
+    const ctx = setup({
+      initial: pendingState(BOT_A),
+      overrides: { retryWebhook: vi.fn(async () => pendingState(BOT_A)) },
+    });
+    await ctx.controller.retryWebhook();
+    const snap = ctx.controller.getSnapshot();
+    expect(snap.busy).toBeNull();
+    expect(snap.error).toBeNull();
+    expect(snap.notice).toBe(MSG_PENDING_UNCONFIRMED);
+    expect(ctx.toasts).toHaveLength(0);
+    expect(ctx.deps.onState).toHaveBeenCalledWith(pendingState(BOT_A));
   });
 
   it('retryWebhook timeout + failed refetch не выводит ложный вердикт о webhook', async () => {

@@ -119,6 +119,10 @@ function defaultIsUncertainError(err: unknown): boolean {
   );
 }
 
+// Токен хранится вне перечислимых полей контроллера (WeakMap по экземпляру),
+// чтобы не попадать в React DevTools/инспекторы как свойство memoized state.
+const tokenStore = new WeakMap<object, string>();
+
 export class TelegramDialogController {
   private deps: TelegramDialogDeps;
   private readonly listeners = new Set<() => void>();
@@ -127,7 +131,6 @@ export class TelegramDialogController {
   private requestSeq = 0;
   private abortController: AbortController | null = null;
 
-  private token = '';
   private revision = 0;
   private verifiedRevision = -1;
   private verifiedBot: TelegramBotInfo | null = null;
@@ -156,9 +159,19 @@ export class TelegramDialogController {
 
   getSnapshot = (): TelegramDialogSnapshot => this.snapshot;
 
+  private getToken(): string {
+    return tokenStore.get(this) ?? '';
+  }
+
+  private writeToken(value: string): void {
+    if (value) tokenStore.set(this, value);
+    else tokenStore.delete(this);
+  }
+
   private buildSnapshot(): TelegramDialogSnapshot {
-    const hasToken = this.token.length > 0;
-    const formatOk = isBotTokenFormatValid(this.token);
+    const currentToken = this.getToken();
+    const hasToken = currentToken.length > 0;
+    const formatOk = isBotTokenFormatValid(currentToken);
     const verified =
       hasToken &&
       this.verifiedRevision === this.revision &&
@@ -193,9 +206,10 @@ export class TelegramDialogController {
       secrets.add(token);
       secrets.add(normalizeBotToken(token));
     }
-    if (this.token) {
-      secrets.add(this.token);
-      secrets.add(normalizeBotToken(this.token));
+    const currentToken = this.getToken();
+    if (currentToken) {
+      secrets.add(currentToken);
+      secrets.add(normalizeBotToken(currentToken));
     }
     for (const secret of secrets) {
       if (secret) out = out.split(secret).join('••••');
@@ -246,7 +260,7 @@ export class TelegramDialogController {
   }
 
   private wipeToken(): void {
-    this.token = '';
+    this.writeToken('');
     this.revision += 1;
     this.verifiedRevision = -1;
     this.verifiedBot = null;
@@ -291,8 +305,8 @@ export class TelegramDialogController {
 
   setToken(value: string): void {
     if (this.busy !== null || this.disposed) return;
-    if (value === this.token) return;
-    this.token = value;
+    if (value === this.getToken()) return;
+    this.writeToken(value);
     this.revision += 1;
     this.verifiedRevision = -1;
     this.verifiedBot = null;
@@ -305,6 +319,23 @@ export class TelegramDialogController {
   toggleShowToken(): void {
     if (this.disposed) return;
     this.showToken = !this.showToken;
+    this.emit();
+  }
+
+  /**
+   * Поле ввода токена размонтировано (например, форма скрыта из-за смены
+   * состояния подключения). Нельзя оставлять проверенный токен доступным для
+   * сохранения, если пользователь больше не видит поле.
+   */
+  detachTokenField(): void {
+    if (this.disposed || this.busy !== null) return;
+    const hadSecretState =
+      this.getToken().length > 0 ||
+      this.verifiedRevision !== -1 ||
+      this.verifiedBot !== null ||
+      this.showToken;
+    if (!hadSecretState) return;
+    this.wipeToken();
     this.emit();
   }
 
@@ -325,7 +356,7 @@ export class TelegramDialogController {
 
   async check(): Promise<void> {
     if (this.busy !== null || this.disposed) return;
-    const raw = this.token;
+    const raw = this.getToken();
     const normalized = normalizeBotToken(raw);
     if (!isBotTokenFormatValid(raw)) {
       this.error =
@@ -379,12 +410,13 @@ export class TelegramDialogController {
     ) {
       return;
     }
-    const raw = this.token;
+    const raw = this.getToken();
     const normalized = normalizeBotToken(raw);
     const revisionAtStart = this.revision;
     const previousState = this.deps.getConnectionState() ?? null;
     const wasConnected =
       !!previousState && previousState.status !== 'not_connected';
+    const expectedBotId = snapshot.verifiedBot?.bot_id ?? null;
     const request = this.newRequest();
     this.busy = 'connect';
     this.error = null;
@@ -442,7 +474,9 @@ export class TelegramDialogController {
           this.error = MSG_TIMEOUT_CONNECT_REFRESH_FAILED;
           this.toast('error', MSG_TIMEOUT_CONNECT_REFRESH_FAILED);
         } else {
-          const outcome = classifyConnectionMutation(previousState, refreshed);
+          const outcome = classifyConnectionMutation(previousState, refreshed, {
+            botId: expectedBotId,
+          });
           if (outcome === 'applied') {
             this.notice = MSG_TIMEOUT_CONNECT_APPLIED;
             this.toast('success', MSG_TIMEOUT_CONNECT_APPLIED);
@@ -477,7 +511,9 @@ export class TelegramDialogController {
         if (!this.isCurrent(request)) return;
         this.busy = null;
         const outcome = refreshed
-          ? classifyConnectionMutation(previousState, refreshed)
+          ? classifyConnectionMutation(previousState, refreshed, {
+              botId: expectedBotId,
+            })
           : 'unverified';
         if (outcome === 'applied') {
           this.wipeAllForm();
@@ -524,6 +560,10 @@ export class TelegramDialogController {
       this.busy = null;
       if (result.status === 'active') {
         this.toast('success', 'Webhook настроен');
+      } else if (result.status === 'pending') {
+        // Pending — неопределённый результат setWebhook, а не подтверждённый
+        // отказ: Telegram мог уже применять webhook и доставлять обновления.
+        this.notice = MSG_PENDING_UNCONFIRMED;
       } else {
         this.toast('error', 'Webhook по-прежнему не настроен');
       }
