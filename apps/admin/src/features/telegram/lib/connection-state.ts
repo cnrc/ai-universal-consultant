@@ -38,6 +38,13 @@ export interface MutationExpectation {
    * ни одно состояние не считается подтверждением операции.
    */
   botId: number | null;
+  /**
+   * Идентификатор конкретной операции подключения, отправленный с запросом.
+   * После timeout только совпадение connection_operation_id подтверждает, что
+   * применена именно эта операция (а не переподключение того же бота другим
+   * администратором).
+   */
+  operationId?: string | null;
 }
 
 /**
@@ -69,6 +76,21 @@ export function classifyConnectionMutation(
   if (expected.botId === null || current.bot?.bot_id !== expected.botId) {
     return 'unverified';
   }
+  if (expected.operationId != null) {
+    if (current.connection_operation_id !== expected.operationId) {
+      return 'unverified';
+    }
+    if (
+      previous &&
+      previous.status === 'active' &&
+      previous.bot?.bot_id === expected.botId &&
+      previous.connection_operation_id === expected.operationId &&
+      previous.verified_at === current.verified_at
+    ) {
+      return 'unchanged';
+    }
+    return 'applied';
+  }
   if (
     !previous ||
     previous.status !== 'active' ||
@@ -76,5 +98,7 @@ export function classifyConnectionMutation(
   ) {
     return 'applied';
   }
-  return previous.verified_at !== current.verified_at ? 'applied' : 'unchanged';
+  // Без operation_id нельзя подтвердить перевыпуск токена того же бота по
+  // одному лишь изменению verified_at: его мог выполнить другой администратор.
+  return previous.verified_at !== current.verified_at ? 'unverified' : 'unchanged';
 }

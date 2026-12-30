@@ -43,6 +43,8 @@ export interface TelegramConnectionState {
   token_masked: string | null;
   verified_at: string | null;
   webhook: TelegramWebhookState;
+  connection_operation_id?: string | null;
+  pending_operation?: string | null;
   last_error?: string | null;
 }
 
@@ -65,10 +67,18 @@ export const telegramApi = {
       signal,
     }),
 
-  connect: (agentId: string, botToken: string, signal?: AbortSignal) =>
+  connect: (
+    agentId: string,
+    botToken: string,
+    signal?: AbortSignal,
+    operationId?: string
+  ) =>
     apiClient<TelegramConnectionState>(base(agentId), {
       method: 'PUT',
-      body: JSON.stringify({ bot_token: botToken }),
+      body: JSON.stringify({
+        bot_token: botToken,
+        ...(operationId ? { operation_id: operationId } : {}),
+      }),
       signal,
     }),
 
@@ -87,6 +97,12 @@ export const telegramApi = {
   disconnect: (agentId: string, signal?: AbortSignal) =>
     apiClient<TelegramConnectionState>(base(agentId), {
       method: 'DELETE',
+      signal,
+    }),
+
+  cancelPending: (agentId: string, signal?: AbortSignal) =>
+    apiClient<TelegramConnectionState>(`${base(agentId)}/pending/cancel`, {
+      method: 'POST',
       signal,
     }),
 };

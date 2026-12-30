@@ -50,8 +50,8 @@ export function useTelegramConnection(agentId: string, enabled = true) {
   );
 
   const connectToken = useCallback(
-    (token: string, signal?: AbortSignal) =>
-      telegramApi.connect(agentId, token, signal),
+    (token: string, signal?: AbortSignal, operationId?: string) =>
+      telegramApi.connect(agentId, token, signal, operationId),
     [agentId]
   );
 
@@ -70,6 +70,11 @@ export function useTelegramConnection(agentId: string, enabled = true) {
     [agentId]
   );
 
+  const cancelPending = useCallback(
+    (signal?: AbortSignal) => telegramApi.cancelPending(agentId, signal),
+    [agentId]
+  );
+
   return {
     stateQuery,
     applyState,
@@ -79,5 +84,6 @@ export function useTelegramConnection(agentId: string, enabled = true) {
     retryWebhook,
     verifyWebhook,
     disconnect,
+    cancelPending,
   };
 }

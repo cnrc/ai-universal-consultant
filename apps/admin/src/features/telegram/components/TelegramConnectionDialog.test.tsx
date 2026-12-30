@@ -42,6 +42,7 @@ const mockConnect = vi.fn();
 const mockRetry = vi.fn();
 const mockVerify = vi.fn();
 const mockDisconnect = vi.fn();
+const mockCancelPending = vi.fn();
 
 vi.mock('../api/telegram-api', () => ({
   telegramApi: {
@@ -51,6 +52,7 @@ vi.mock('../api/telegram-api', () => ({
     retryWebhook: (...args: unknown[]) => mockRetry(...args),
     verifyWebhook: (...args: unknown[]) => mockVerify(...args),
     disconnect: (...args: unknown[]) => mockDisconnect(...args),
+    cancelPending: (...args: unknown[]) => mockCancelPending(...args),
   },
 }));
 
@@ -107,6 +109,7 @@ describe('TelegramConnectionDialog — refetch и согласованность
     mockRetry.mockReset();
     mockVerify.mockReset();
     mockDisconnect.mockReset();
+    mockCancelPending.mockReset();
   });
 
   afterEach(() => {

@@ -22,6 +22,8 @@ const base = (
     verified: false,
     cleanup_pending: false,
   },
+  connection_operation_id: null,
+  pending_operation: null,
   last_error: null,
   ...over,
 });
@@ -41,6 +43,7 @@ const active = (over: Partial<TelegramConnectionState> = {}) =>
       verified: true,
       cleanup_pending: false,
     },
+    connection_operation_id: 'op-a',
     ...over,
   });
 
@@ -75,8 +78,8 @@ describe('readRefetchedConnectionState', () => {
 });
 
 describe('classifyConnectionMutation', () => {
-  const expectedBotA = { botId: 111 };
-  const expectedBotB = { botId: 222 };
+  const expectedBotA = { botId: 111, operationId: 'op-a' };
+  const expectedBotB = { botId: 222, operationId: 'op-b' };
 
   it('pending — это намерение, а не применение операции', () => {
     const pending = base({
@@ -114,7 +117,7 @@ describe('classifyConnectionMutation', () => {
     ).toBe('not_connected');
   });
 
-  it('active применяется только для ожидаемого бота и при реальном изменении', () => {
+  it('active применяется только для ожидаемого бота и operation_id', () => {
     const before = active();
     expect(
       classifyConnectionMutation(base(), active(), expectedBotA)
@@ -125,7 +128,10 @@ describe('classifyConnectionMutation', () => {
     expect(
       classifyConnectionMutation(
         before,
-        active({ bot: { bot_id: 222, username: 'bot2', first_name: 'Bot2' } }),
+        active({
+          bot: { bot_id: 222, username: 'bot2', first_name: 'Bot2' },
+          connection_operation_id: 'op-b',
+        }),
         expectedBotB
       )
     ).toBe('applied');
@@ -134,10 +140,11 @@ describe('classifyConnectionMutation', () => {
         before,
         active({
           verified_at: '2026-01-02T00:00:00Z',
+          connection_operation_id: 'op-new',
         }),
         expectedBotA
       )
-    ).toBe('applied');
+    ).toBe('unverified');
   });
 
   it('замена A→B не подтверждается, если активен прежний бот A', () => {
@@ -150,6 +157,33 @@ describe('classifyConnectionMutation', () => {
     });
     expect(
       classifyConnectionMutation(active(), refreshedOld, expectedBotB)
+    ).toBe('unverified');
+  });
+
+  it('reconnect того же бота другим администратором не подтверждает нашу операцию', () => {
+    const before = active({ connection_operation_id: 'op-old' });
+    const otherAdminReconnected = active({
+      verified_at: '2026-01-02T00:00:00Z',
+      connection_operation_id: 'op-other-admin',
+    });
+    expect(
+      classifyConnectionMutation(
+        before,
+        otherAdminReconnected,
+        { botId: 111, operationId: 'op-mine' }
+      )
+    ).toBe('unverified');
+
+    // Без operation_id одного нового verified_at тоже недостаточно.
+    expect(
+      classifyConnectionMutation(
+        active({ connection_operation_id: null }),
+        active({
+          verified_at: '2026-01-02T00:00:00Z',
+          connection_operation_id: null,
+        }),
+        { botId: 111 }
+      )
     ).toBe('unverified');
   });
 
@@ -167,8 +201,11 @@ describe('classifyConnectionMutation', () => {
   });
 
   it('без ожидаемого botId active не считается применённой операцией', () => {
-    expect(classifyConnectionMutation(base(), active(), { botId: null })).toBe(
-      'unverified'
-    );
+    expect(
+      classifyConnectionMutation(base(), active(), {
+        botId: null,
+        operationId: 'op-a',
+      })
+    ).toBe('unverified');
   });
 });

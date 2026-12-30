@@ -24,6 +24,7 @@ export type TelegramBusyAction =
   | null
   | 'check'
   | 'connect'
+  | 'cancel_pending'
   | 'retry'
   | 'verify'
   | 'disconnect';
@@ -56,11 +57,13 @@ export interface TelegramDialogDeps {
   ) => Promise<TelegramTokenCheck>;
   connectToken: (
     token: string,
-    signal: AbortSignal
+    signal: AbortSignal,
+    operationId?: string
   ) => Promise<TelegramConnectionState>;
   retryWebhook: (signal: AbortSignal) => Promise<TelegramConnectionState>;
   verifyWebhook: (signal: AbortSignal) => Promise<TelegramConnectionState>;
   disconnect: (signal: AbortSignal) => Promise<TelegramConnectionState>;
+  cancelPending: (signal: AbortSignal) => Promise<TelegramConnectionState>;
   onState: (state: TelegramConnectionState) => void;
   onToast?: (kind: 'success' | 'error', message: string) => void;
   extractError?: (err: unknown, fallback?: string) => string;
@@ -94,6 +97,22 @@ export const MSG_TIMEOUT_DISCONNECT_REFRESH_FAILED =
   'Ответ не получен вовремя. Не удалось подтвердить отключение — обновите состояние.';
 export const MSG_PENDING_UNCONFIRMED =
   'Настройка webhook не подтверждена. Проверьте состояние webhook или повторите настройку.';
+export const MSG_PENDING_CANCELLED =
+  'Незавершённая замена отменена. Прежний бот остался подключён.';
+export const MSG_PENDING_CANCEL_UNCONFIRMED =
+  'Ответ не получен вовремя. Не удалось подтвердить отмену замены — обновите данные.';
+
+function newOperationId(): string {
+  const cryptoObj = globalThis.crypto as
+    | { randomUUID?: () => string }
+    | undefined;
+  if (cryptoObj && typeof cryptoObj.randomUUID === 'function') {
+    return cryptoObj.randomUUID();
+  }
+  return `op-${Date.now().toString(36)}-${Math.random()
+    .toString(36)
+    .slice(2, 12)}`;
+}
 
 function defaultExtractError(err: unknown, fallback = 'Что-то пошло не так'): string {
   if (err instanceof Error && err.message) return err.message;
@@ -417,6 +436,7 @@ export class TelegramDialogController {
     const wasConnected =
       !!previousState && previousState.status !== 'not_connected';
     const expectedBotId = snapshot.verifiedBot?.bot_id ?? null;
+    const operationId = newOperationId();
     const request = this.newRequest();
     this.busy = 'connect';
     this.error = null;
@@ -426,7 +446,8 @@ export class TelegramDialogController {
     try {
       const result = await this.deps.connectToken(
         normalized,
-        request.controller.signal
+        request.controller.signal,
+        operationId
       );
       if (!this.isCurrent(request) || revisionAtStart !== this.revision) return;
       this.deps.onState(result);
@@ -476,6 +497,7 @@ export class TelegramDialogController {
         } else {
           const outcome = classifyConnectionMutation(previousState, refreshed, {
             botId: expectedBotId,
+            operationId,
           });
           if (outcome === 'applied') {
             this.notice = MSG_TIMEOUT_CONNECT_APPLIED;
@@ -513,6 +535,7 @@ export class TelegramDialogController {
         const outcome = refreshed
           ? classifyConnectionMutation(previousState, refreshed, {
               botId: expectedBotId,
+              operationId,
             })
           : 'unverified';
         if (outcome === 'applied') {
@@ -642,6 +665,59 @@ export class TelegramDialogController {
         err,
         'Не удалось проверить состояние webhook'
       );
+      this.toast('error', this.error);
+      this.emit();
+    } finally {
+      this.finishRequest(request.controller);
+    }
+  }
+
+  // ------------------------------------------------- cancel pending change
+
+  async cancelPending(): Promise<void> {
+    if (this.busy !== null || this.disposed) return;
+    const request = this.newRequest();
+    this.busy = 'cancel_pending';
+    this.error = null;
+    this.notice = null;
+    this.confirmDisconnect = false;
+    this.emit();
+    try {
+      const result = await this.deps.cancelPending(request.controller.signal);
+      if (!this.isCurrent(request)) return;
+      this.deps.onState(result);
+      this.busy = null;
+      this.notice = result.webhook.cleanup_pending
+        ? `${MSG_PENDING_CANCELLED} Снятие webhook отменённого бота будет повторено автоматически.`
+        : MSG_PENDING_CANCELLED;
+      this.toast('success', MSG_PENDING_CANCELLED);
+      this.emit();
+    } catch (err) {
+      if (!this.isCurrent(request) || this.isAbort(err)) {
+        if (this.isCurrent(request)) {
+          this.busy = null;
+          this.emit();
+        }
+        return;
+      }
+      if (this.isUncertain(err)) {
+        const refreshed = await this.refreshStateSafe();
+        if (!this.isCurrent(request)) return;
+        this.busy = null;
+        if (refreshed && !refreshed.pending_operation) {
+          this.notice = MSG_PENDING_CANCELLED;
+          this.toast('success', MSG_PENDING_CANCELLED);
+        } else {
+          this.error = MSG_PENDING_CANCEL_UNCONFIRMED;
+          this.toast('error', this.error);
+        }
+        this.emit();
+        return;
+      }
+      await this.refreshStateSafe();
+      if (!this.isCurrent(request)) return;
+      this.busy = null;
+      this.error = this.safeError(err, 'Не удалось отменить незавершённую замену');
       this.toast('error', this.error);
       this.emit();
     } finally {

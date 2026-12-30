@@ -185,6 +185,7 @@ function TelegramConnectionDialogInner({
     retryWebhook,
     verifyWebhook,
     disconnect,
+    cancelPending,
   } = useTelegramConnection(agentId, open);
 
   const state = stateQuery.data;
@@ -197,6 +198,7 @@ function TelegramConnectionDialogInner({
     retryWebhook,
     verifyWebhook,
     disconnect,
+    cancelPending,
     onToast: (kind: 'success' | 'error', message: string) => {
       if (kind === 'success') success(message);
       else toastError(message);
@@ -211,6 +213,7 @@ function TelegramConnectionDialogInner({
     retryWebhook,
     verifyWebhook,
     disconnect,
+    cancelPending,
     onToast: (kind: 'success' | 'error', message: string) => {
       if (kind === 'success') success(message);
       else toastError(message);
@@ -227,11 +230,12 @@ function TelegramConnectionDialogInner({
           latestRef.current.fetchConnectionState(),
         checkToken: (token, signal) =>
           latestRef.current.checkToken(token, signal),
-        connectToken: (token, signal) =>
-          latestRef.current.connectToken(token, signal),
+        connectToken: (token, signal, operationId) =>
+          latestRef.current.connectToken(token, signal, operationId),
         retryWebhook: (signal) => latestRef.current.retryWebhook(signal),
         verifyWebhook: (signal) => latestRef.current.verifyWebhook(signal),
         disconnect: (signal) => latestRef.current.disconnect(signal),
+        cancelPending: (signal) => latestRef.current.cancelPending(signal),
         onState: (next) => latestRef.current.applyState(next),
         onToast: (kind, message) => latestRef.current.onToast(kind, message),
         extractError: extractApiErrorMessage,
@@ -429,6 +433,21 @@ function TelegramConnectionDialogInner({
                       <RefreshCw className="w-4 h-4" />
                     )}
                     Повторить настройку webhook
+                  </button>
+                )}
+                {freshState.pending_operation && (
+                  <button
+                    type="button"
+                    className={btn}
+                    onClick={() => void controller.cancelPending()}
+                    disabled={busy}
+                  >
+                    {snapshot.busy === 'cancel_pending' ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <X className="w-4 h-4" />
+                    )}
+                    Отменить незавершённую замену
                   </button>
                 )}
                 {!snapshot.editing && (

@@ -11,6 +11,7 @@ import {
   MSG_TIMEOUT_CONNECT_NO_CHANGE,
   MSG_TIMEOUT_CONNECT_PENDING,
   MSG_TIMEOUT_CONNECT_REFRESH_FAILED,
+  MSG_TIMEOUT_CONNECT_UNVERIFIED,
   MSG_TIMEOUT_DISCONNECT_ACTIVE,
   MSG_TIMEOUT_DISCONNECT_REFRESH_FAILED,
   MSG_TIMEOUT_RETRY_REFRESH_FAILED,
@@ -134,6 +135,7 @@ function setup(options: {
     retryWebhook: vi.fn(async () => connectedState()),
     verifyWebhook: vi.fn(async () => connectedState()),
     disconnect: vi.fn(async () => notConnectedState()),
+    cancelPending: vi.fn(async () => connectedState()),
     onState: vi.fn((state: TelegramConnectionState) => {
       currentState = state;
       states.push(state);
@@ -289,7 +291,8 @@ describe('TelegramDialogController — save/connect/replace', () => {
     await ctx.controller.save();
     expect(ctx.deps.connectToken).toHaveBeenCalledWith(
       TOKEN_A,
-      expect.any(AbortSignal)
+      expect.any(AbortSignal),
+      expect.any(String)
     );
     expect(ctx.deps.onState).toHaveBeenCalledWith(connectedState(BOT_A));
     const snap = ctx.controller.getSnapshot();
@@ -369,19 +372,27 @@ describe('TelegramDialogController — save/connect/replace', () => {
   });
 
   it('таймаут подключения: перечитывает состояние, применяет изменения и очищает токен', async () => {
-    const applied = connectedState(BOT_A);
+    let sentOperationId: string | undefined;
+    let applied = connectedState(BOT_A);
     const ctx = setup({
       overrides: {
-        connectToken: vi.fn(async () => {
+        connectToken: vi.fn(async (_token, _signal, operationId) => {
+          sentOperationId = operationId;
           throw new Error('timeout');
         }),
         isUncertainError: () => true,
-        fetchConnectionState: vi.fn(async () => applied),
+        fetchConnectionState: vi.fn(async () => {
+          applied = connectedState(BOT_A, {
+            connection_operation_id: sentOperationId ?? null,
+          });
+          return applied;
+        }),
       },
     });
     ctx.controller.setToken(TOKEN_A);
     await ctx.controller.check();
     await ctx.controller.save();
+    expect(sentOperationId).toBeTruthy();
     const snap = ctx.controller.getSnapshot();
     expect(snap.hasToken).toBe(false);
     expect(snap.editing).toBe(false);
@@ -389,6 +400,39 @@ describe('TelegramDialogController — save/connect/replace', () => {
     expect(snap.notice).toBe(MSG_TIMEOUT_CONNECT_APPLIED);
     expect(ctx.deps.onState).toHaveBeenCalledWith(applied);
     expect(ctx.toasts).toContainEqual(['success', MSG_TIMEOUT_CONNECT_APPLIED]);
+  });
+
+  it('таймаут reconnect того же бота другим администратором: unverified без успеха', async () => {
+    const oldState = connectedState(BOT_A, {
+      connection_operation_id: 'op-old',
+    });
+    let sentOperationId: string | undefined;
+    const otherAdminState = connectedState(BOT_A, {
+      verified_at: '2026-12-02T10:00:00Z',
+      connection_operation_id: 'op-other-admin',
+    });
+    const ctx = setup({
+      initial: oldState,
+      overrides: {
+        connectToken: vi.fn(async (_token, _signal, operationId) => {
+          sentOperationId = operationId;
+          throw new Error('timeout');
+        }),
+        isUncertainError: () => true,
+        fetchConnectionState: vi.fn(async () => otherAdminState),
+      },
+    });
+    ctx.controller.startEditing();
+    ctx.controller.setToken(TOKEN_A);
+    await ctx.controller.check();
+    await ctx.controller.save();
+    expect(sentOperationId).toBeTruthy();
+    expect(sentOperationId).not.toBe('op-other-admin');
+    const snap = ctx.controller.getSnapshot();
+    expect(snap.error).toBeNull();
+    expect(snap.notice).toBe(MSG_TIMEOUT_CONNECT_UNVERIFIED);
+    expect(snap.notice).not.toBe(MSG_TIMEOUT_CONNECT_APPLIED);
+    expect(ctx.toasts.some(([kind]) => kind === 'success')).toBe(false);
   });
 
   it('таймаут подключения без изменений: очищает токен и даёт безопасный повтор', async () => {
@@ -652,7 +696,42 @@ describe('TelegramDialogController — webhook actions', () => {
   });
 });
 
-describe('TelegramDialogController — disconnect', () => {
+describe('TelegramDialogController - cancel pending', () => {
+  it('отменяет зависшую замену и сохраняет прежнего бота', async () => {
+    const ctx = setup({
+      initial: connectedState(BOT_A, {
+        pending_operation: 'replace',
+      }),
+    });
+    await ctx.controller.cancelPending();
+    expect(ctx.deps.cancelPending).toHaveBeenCalled();
+    expect(ctx.deps.onState).toHaveBeenCalled();
+    const snap = ctx.controller.getSnapshot();
+    expect(snap.busy).toBeNull();
+    expect(snap.notice).toContain('Незавершённая замена отменена');
+    expect(ctx.toasts).toContainEqual([
+      'success',
+      'Незавершённая замена отменена. Прежний бот остался подключён.',
+    ]);
+  });
+
+  it('ошибка отмены показывает безопасный текст ошибки', async () => {
+    const ctx = setup({
+      initial: connectedState(BOT_A, { pending_operation: 'replace' }),
+      overrides: {
+        cancelPending: vi.fn(async () => {
+          throw new Error('Не удалось отменить');
+        }),
+      },
+    });
+    await ctx.controller.cancelPending();
+    const snap = ctx.controller.getSnapshot();
+    expect(snap.busy).toBeNull();
+    expect(snap.error).toBe('Не удалось отменить');
+  });
+});
+
+describe('TelegramDialogController - disconnect', () => {
   it('требует подтверждения; отмена не вызывает API', async () => {
     const ctx = setup({ initial: connectedState(BOT_A) });
     ctx.controller.requestDisconnect();
