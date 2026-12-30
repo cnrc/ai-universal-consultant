@@ -19,10 +19,8 @@ from app.core.security import (
     hash_password,
 )
 from app.core.crypto import encrypt_value
-from app.models.telegram import TelegramBotConfig
 
 TIMEWEB_API_KEY_PLAIN = os.getenv("TIMEWEB_API_KEY_PLAIN", "")
-TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")
 
 ADMIN_EMAIL = os.getenv("ADMIN_EMAIL", "admin@ai-consultant.com")
 ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", "admin123")
@@ -37,11 +35,6 @@ async def run_seed() -> None:
         )
         return
 
-    if not TELEGRAM_BOT_TOKEN:
-        print(
-            "⚠️ ВНИМАНИЕ: TELEGRAM_BOT_TOKEN не задан в .env. Telegram бот не будет создан."
-        )
-
     CUSTOMER_ID = UUID("11111111-2222-3333-4444-555555555555")
     CUSTOMER_ID2 = UUID("11111111-2222-4444-3333-555555555555")
     LLM_CONFIG_ID = UUID("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb")
@@ -50,8 +43,6 @@ async def run_seed() -> None:
 
     ADMIN_USER_ID = UUID("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")
     MANAGER_USER_ID = UUID("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb")
-
-    TELEGRAM_BOT_ID = UUID("cccccccc-cccc-cccc-cccc-cccccccccccc")  # ОДИН бот
 
     PUBLIC_ID = "a1b2c3d4e5f6g7h8"
     SECRET_PART = "securetokenforwebwidget32bytes"
@@ -209,32 +200,6 @@ async def run_seed() -> None:
             print("✓ Домен 'localhost' добавлен в белый список.")
 
         await session.flush()
-
-        # 7. ОДИН Telegram бот
-        if TELEGRAM_BOT_TOKEN:
-            bot_result = await session.execute(
-                select(TelegramBotConfig).where(TelegramBotConfig.id == TELEGRAM_BOT_ID)
-            )
-            bot: Optional[TelegramBotConfig] = bot_result.scalar_one_or_none()
-            if not bot:
-                bot = TelegramBotConfig(
-                    id=TELEGRAM_BOT_ID,
-                    customer_id=CUSTOMER_ID,
-                    agent_id=AGENT_ID,
-                    bot_token_encrypted=encrypt_value(TELEGRAM_BOT_TOKEN),
-                    bot_username="@AIConsultantBot",
-                    is_active=True,
-                    created_at=datetime.now(timezone.utc),
-                    updated_at=datetime.now(timezone.utc),
-                )
-                session.add(bot)
-                print("✓ Telegram бот создан (ОДИН бот для двух режимов)")
-                print("   🤖 Клиенты → ИИ-агент")
-                print("   👤 Менеджеры → ответ на эскалации")
-            else:
-                print("ℹ️ Telegram бот уже существует.")
-        else:
-            print("⚠️ Пропуск создания Telegram бота (токен не задан)")
 
         await session.commit()
 

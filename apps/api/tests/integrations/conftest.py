@@ -56,15 +56,20 @@ def integration_session_factory(
 async def _integration_cleanup(
     integration_session_factory: async_sessionmaker[AsyncSession],
 ) -> AsyncGenerator[None]:
-    """Очистка всех тестовых таблиц перед каждым тестом."""
+    """Очистка всех тестовых таблиц и in-memory rate limiter перед тестом."""
+    from app.core.rate_limit import webhook_rate_limiter
+
+    webhook_rate_limiter.reset()
     async with integration_session_factory() as session:
         tables = (
             "notification_log",
             "order_item",
+            "telegram_manager_escalation_selection",
             "escalation_event",
             "preliminary_order",
             "notification_target",
             "telegram_processed_update",
+            "telegram_webhook_removal",
             "telegram_bot_config",
             "dialog_message",
             "dialog",

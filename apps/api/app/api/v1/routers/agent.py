@@ -11,6 +11,7 @@ from app.api.dependencies import (
 from app.core.capabilities import Capability
 from app.schemas.agent import AgentCreate, AgentUpdate, AgentResponse
 from app.services.agent import AgentService
+from app.services.telegram_connection import TelegramWebhookRemovalError
 from app.models.phase2 import User
 
 router = APIRouter(
@@ -131,7 +132,10 @@ async def delete_agent(
     _: User = Depends(require_capability(Capability.AGENTS_MANAGE)),
 ) -> None:
     service = AgentService(db, customer_id)
-    deleted = await service.delete(agent_id)
+    try:
+        deleted = await service.delete(agent_id)
+    except TelegramWebhookRemovalError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from None
     if not deleted:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

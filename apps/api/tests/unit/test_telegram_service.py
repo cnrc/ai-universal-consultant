@@ -4,6 +4,7 @@ from uuid import UUID, uuid4
 import pytest
 
 from app.api.v1.routers.telegram import telegram_webhook
+from app.core.crypto import encrypt_value
 from app.models.telegram import TelegramBotConfig
 from app.schemas.agent import AgentReplyResponse
 from app.schemas.telegram import (
@@ -16,6 +17,8 @@ from app.schemas.telegram import (
 from app.services.telegram import TelegramService
 
 pytestmark = pytest.mark.unit
+
+UNIT_TOKEN = "123456789:AAH_unit_test_token_0123456789abcdef"
 
 
 @pytest.fixture
@@ -34,8 +37,17 @@ def bot_config(customer_id: UUID, agent_id: UUID) -> MagicMock:
     config.id = uuid4()
     config.customer_id = customer_id
     config.agent_id = agent_id
-    config.bot_token_encrypted = b"v1:encrypted_token"
+    config.bot_telegram_id = 123456789
+    config.pending_bot_telegram_id = None
+    config.pending_operation = None
+    config.pending_webhook_secret_token = None
+    config.pending_bot_token_encrypted = None
+    config.bot_username = "unit_bot"
+    config.bot_first_name = "Unit Bot"
+    # В router-тесте decrypt_value не патчится, поэтому шифртекст реальный.
+    config.bot_token_encrypted = encrypt_value(UNIT_TOKEN)
     config.is_active = True
+    config.webhook_status = "configured"
     config.webhook_secret_token = None
     return config
 
@@ -218,24 +230,36 @@ class TestTelegramWebhookRouter:
             r.scalar_one_or_none.return_value = bot_config
             return r
 
-        async def insert_result(rowcount: int):
-            r = MagicMock()
-            r.rowcount = rowcount
-            return r
+        from uuid import uuid4
+
+        from app.services.telegram_updates import TelegramUpdateClaim
 
         mock_svc_instance = AsyncMock()
+        process_claim = TelegramUpdateClaim(
+            action="process", row_id=uuid4(), claim_token="claim-1", chat_id=222
+        )
+        duplicate_claim = TelegramUpdateClaim(
+            action="duplicate", row_id=uuid4(), chat_id=222
+        )
 
         with (
             patch(
                 "app.api.v1.routers.telegram.TelegramService",
                 return_value=mock_svc_instance,
             ),
+            patch(
+                "app.api.v1.routers.telegram.claim_telegram_update",
+                AsyncMock(side_effect=[process_claim, duplicate_claim]),
+            ) as mock_claim,
+            patch(
+                "app.api.v1.routers.telegram.mark_update_delivered", AsyncMock()
+            ) as mock_delivered,
         ):
             session1 = AsyncMock()
             session1.execute = AsyncMock(
                 side_effect=[
                     await bot_config_result(),
-                    await insert_result(1),
+                    await bot_config_result(),
                 ]
             )
 
@@ -248,17 +272,14 @@ class TestTelegramWebhookRouter:
             assert isinstance(result1, TelegramWebhookResponse)
             assert result1.status == "ok"
             mock_svc_instance.handle_webhook.assert_awaited_once()
-            session1.commit.assert_awaited_once()
+            mock_delivered.assert_awaited_once_with(
+                session1, process_claim.row_id, "claim-1"
+            )
 
             mock_svc_instance.handle_webhook.reset_mock()
 
             session2 = AsyncMock()
-            session2.execute = AsyncMock(
-                side_effect=[
-                    await bot_config_result(),
-                    await insert_result(0),
-                ]
-            )
+            session2.execute = AsyncMock(side_effect=[await bot_config_result()])
 
             result2 = await telegram_webhook(
                 bot_id=bot_config.id,
@@ -268,5 +289,6 @@ class TestTelegramWebhookRouter:
             )
             assert isinstance(result2, TelegramWebhookResponse)
             assert result2.status == "ok"
+            mock_claim.assert_awaited()
             mock_svc_instance.handle_webhook.assert_not_awaited()
-            session2.commit.assert_not_awaited()
+            assert mock_delivered.await_count == 1

@@ -2,16 +2,22 @@ from __future__ import annotations
 
 import json
 import logging
+from collections.abc import Awaitable, Callable
 from decimal import Decimal
 from typing import Dict, List, Optional
 from uuid import UUID
 
 from fastapi import HTTPException, status
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.chat import Dialog
+from app.models.orders import EscalationEvent, PreliminaryOrder
+from app.models.phase2 import ApiKey
 from app.repositories.agent import AgentRepository
 from app.repositories.prompt_template import PromptTemplateRepository
 from app.repositories.llm_provider_config import LlmProviderConfigRepository
+from app.repositories.telegram import get_bot_config_by_agent_global
 from app.schemas.agent import (
     AgentCreate,
     AgentUpdate,
@@ -31,6 +37,16 @@ from app.services.pricing import PriceLookupService
 from app.services.chat import ChatService
 from app.services.orders import OrderService
 from app.services.escalation import EscalationService
+from app.services.telegram_connection import (
+    TelegramWebhookRemovalError,
+    config_known_bot_ids,
+)
+from app.services.telegram_lifecycle import (
+    collect_webhook_restore_targets,
+    remove_webhooks_for_agent,
+    restore_webhooks_after_failed_delete,
+)
+from app.services.telegram_locks import acquire_telegram_locks, collect_lock_names
 
 logger = logging.getLogger(__name__)
 
@@ -158,6 +174,9 @@ class AgentService:
         session: AsyncSession,
         customer_id: UUID,
         chat_service: ChatService | None = None,
+        before_commit_answer: Optional[
+            Callable[[AgentReplyResponse], Awaitable[None]]
+        ] = None,
     ) -> None:
         self._repo = AgentRepository(session, customer_id)
         self._prompt_repo = PromptTemplateRepository(session, customer_id)
@@ -165,6 +184,7 @@ class AgentService:
         self._session = session
         self._customer_id = customer_id
         self._chat = chat_service
+        self._before_commit_answer = before_commit_answer
 
     async def _validate_references(
         self,
@@ -212,11 +232,107 @@ class AgentService:
             await self._session.commit()
         return instance
 
+    async def _agent_has_delete_blockers(self, agent_id: UUID) -> bool:
+        """Есть ли строки с FK на агента без ON DELETE CASCADE.
+
+        Проверка tenant-scoped: чужие агенты не должны влиять на результат
+        (и не должны раскрывать наличие своих зависимостей через 409).
+        """
+        for model in (Dialog, PreliminaryOrder, EscalationEvent, ApiKey):
+            result = await self._session.execute(
+                select(model.id)
+                .where(
+                    model.agent_id == agent_id,
+                    model.customer_id == self._customer_id,
+                )
+                .limit(1)
+            )
+            if result.first() is not None:
+                return True
+        return False
+
     async def delete(self, id: UUID) -> bool:
-        result = await self._repo.delete(id)
-        if result:
-            await self._session.commit()
-        return result
+        # Сначала убеждаемся, что агента вообще можно удалить (иначе внешний
+        # webhook был бы снят, а агент остался). Затем подтверждаем снятие
+        # webhook, и только затем удаляем агента. Locks удерживаются на всю
+        # операцию, чтобы параллельный connect не мог создать webhook после
+        # снятия.
+        for _ in range(4):
+            await self._session.rollback()
+            pre = await get_bot_config_by_agent_global(self._session, id)
+            if pre is not None and pre.customer_id != self._customer_id:
+                pre = None
+            old_ids = config_known_bot_ids(pre)
+            lock_names = collect_lock_names(
+                customer_id=self._customer_id, agent_id=id, bot_ids=old_ids
+            )
+            restart = False
+            await self._session.rollback()
+            async with acquire_telegram_locks(
+                self._session,
+                *lock_names,
+                timeout_error=lambda: TelegramWebhookRemovalError(
+                    503,
+                    "lock_timeout",
+                    "Другая операция с подключением ещё выполняется. "
+                    "Повторите попытку.",
+                ),
+            ):
+                await self._session.rollback()
+                config = await get_bot_config_by_agent_global(self._session, id)
+                if config is not None and config.customer_id != self._customer_id:
+                    config = None
+                if config_known_bot_ids(config) != old_ids:
+                    restart = True
+                else:
+                    if await self._repo.get(id) is None:
+                        # Агент не существует или принадлежит другому tenant:
+                        # не трогаем Telegram и не раскрываем чужие данные.
+                        await self._session.rollback()
+                        return False
+                    if await self._agent_has_delete_blockers(id):
+                        await self._session.rollback()
+                        raise TelegramWebhookRemovalError(
+                            409,
+                            "agent_has_dependents",
+                            "Нельзя удалить агента: есть связанные диалоги, "
+                            "заказы, эскалации или API-ключи. Удаление отменено, "
+                            "Telegram-подключение не изменено.",
+                        )
+                    restore_targets = collect_webhook_restore_targets(
+                        [config] if config is not None else []
+                    )
+                    await remove_webhooks_for_agent(
+                        self._session, self._customer_id, id, config
+                    )
+                    result = await self._repo.delete(id)
+                    if result:
+                        try:
+                            await self._session.commit()
+                        except Exception as exc:  # noqa: BLE001
+                            await self._session.rollback()
+                            logger.error(
+                                "agent_delete_commit_failed agent_id=%s error_type=%s",
+                                id,
+                                type(exc).__name__,
+                            )
+                            if restore_targets:
+                                await restore_webhooks_after_failed_delete(
+                                    self._session, restore_targets
+                                )
+                            raise TelegramWebhookRemovalError(
+                                503,
+                                "storage_error",
+                                "Не удалось удалить агента. Повторите попытку.",
+                            ) from None
+                    return result
+            if not restart:
+                break
+        raise TelegramWebhookRemovalError(
+            409,
+            "connection_changed",
+            "Состояние подключения изменилось во время удаления. Повторите попытку.",
+        )
 
     async def reply(
         self,
@@ -394,6 +510,12 @@ class AgentService:
             message=message,
             dialog_history=dialog_history,
         )
+
+        # Финальный текст ответа (включая замену при эскалации) должен быть
+        # определён ДО записи в историю, чтобы история, сохранённый для retry
+        # ответ и реально отправленное сообщение совпадали.
+        if self._before_commit_answer is not None:
+            await self._before_commit_answer(response)
 
         assistant_metadata = {
             "confidence": response.confidence,

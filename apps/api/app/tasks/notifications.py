@@ -4,13 +4,17 @@ Celery-задачи для отправки уведомлений менедж�
 
 import asyncio
 import logging
+from datetime import datetime, timezone
 from uuid import UUID
 
 from sqlalchemy import select
 
 from app.core.enums import TaskErrorCode, TaskStage, TaskType
 from app.db.session import SessionLocal
-from app.models.orders import NotificationLog
+from app.integrations.telegram.client import TelegramClient
+from app.models.orders import EscalationEvent, NotificationLog
+from app.repositories.telegram import get_bot_config_by_agent_global
+from app.services.telegram_connection import safe_decrypt_token
 from app.tasks.celery_app import app as celery_app
 from app.tasks.tracker import TaskTracker
 
@@ -58,17 +62,32 @@ def send_escalation_notification(self, escalation_id: str, customer_id: str) -> 
             sent = 0
             for log in logs:
                 try:
-                    # TODO: реализовать реальную отправку email/telegram/webhook
-                    logger.info(
-                        f"Sending {log.notification_type} notification "
-                        f"to {log.target_value}: {log.subject}"
-                    )
-
-                    log.status = "completed"
-                    sent += 1
-                except Exception:
+                    if log.notification_type == "telegram":
+                        ok, error_text = await _send_telegram_notification(session, log)
+                        if not ok:
+                            log.status = "failed"
+                            log.error_message = error_text
+                            await tracker.progress(
+                                round(sent / len(logs) * 100), TaskStage.SENDING
+                            )
+                            continue
+                        log.status = "completed"
+                        log.sent_at = datetime.now(timezone.utc)
+                        log.error_message = None
+                        sent += 1
+                    else:
+                        # TODO: реализовать реальную отправку email/webhook
+                        logger.info(
+                            f"Sending {log.notification_type} notification "
+                            f"to {log.target_value}: {log.subject}"
+                        )
+                        log.status = "completed"
+                        log.sent_at = datetime.now(timezone.utc)
+                        sent += 1
+                except Exception as exc:  # noqa: BLE001
                     logger.exception(f"Failed to send notification {log.id}")
                     log.status = "failed"
+                    log.error_message = type(exc).__name__
                 await tracker.progress(round(sent / len(logs) * 100), TaskStage.SENDING)
 
             await tracker.complete(TaskStage.SENDING)
@@ -100,6 +119,59 @@ def send_escalation_notification(self, escalation_id: str, customer_id: str) -> 
     except Exception as exc:
         logger.exception(f"Error processing escalation {escalation_id}")
         raise self.retry(exc=exc, countdown=60 * (2**self.request.retries))
+
+
+async def _send_telegram_notification(
+    session, log: NotificationLog
+) -> tuple[bool, str | None]:
+    """Отправить уведомление менеджеру в Telegram с inline-кнопкой выбора
+    эскалации. Возвращает (успех, безопасный текст ошибки)."""
+    if log.escalation_event_id is None:
+        return False, "notification_without_escalation"
+    escalation = await session.get(EscalationEvent, log.escalation_event_id)
+    if escalation is None or escalation.customer_id != log.customer_id:
+        return False, "escalation_not_found"
+    config = await get_bot_config_by_agent_global(session, escalation.agent_id)
+    if (
+        config is None
+        or config.customer_id != log.customer_id
+        or config.webhook_status == "legacy_unverified"
+    ):
+        return False, "telegram_bot_not_configured"
+    token = safe_decrypt_token(config.bot_token_encrypted)
+    if token is None:
+        return False, "token_unreadable"
+    try:
+        chat_id = int(str(log.target_value))
+    except (TypeError, ValueError):
+        return False, "invalid_telegram_target"
+    reply_markup = {
+        "inline_keyboard": [
+            [
+                {
+                    "text": "Ответить клиенту",
+                    "callback_data": f"esc:{escalation.id}",
+                }
+            ]
+        ]
+    }
+    client = TelegramClient(token)
+    try:
+        sent = await client.send_message(
+            chat_id=chat_id, text=log.body, reply_markup=reply_markup
+        )
+    except Exception as exc:  # noqa: BLE001 - не раскрываем секреты
+        logger.error(
+            "telegram_escalation_notification_error notification_id=%s error_type=%s",
+            log.id,
+            type(exc).__name__,
+        )
+        sent = False
+    finally:
+        await client.close()
+    if not sent:
+        return False, "telegram_send_failed"
+    return True, None
 
 
 async def _mark_notification_terminal_failure(

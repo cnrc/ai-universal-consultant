@@ -71,7 +71,9 @@ async def _create_bot_config(session, cid: UUID, agent_id: UUID) -> UUID:
         customer_id=cid,
         agent_id=agent_id,
         bot_token_encrypted=encrypt_value("123456:ABC-DEF1234ghIkl-zyx57W2v1u123ew11"),
+        bot_telegram_id=123456,
         bot_username="test_bot",
+        webhook_status="configured",
         is_active=True,
     )
     session.add(config)
@@ -233,18 +235,30 @@ class TestTelegramWebhookConcurrency:
             )
             payload = TelegramUpdate(update_id=77777, message=msg)
 
+            from fastapi import HTTPException
+
             async def call_webhook():
                 async with session_factory() as db:
-                    return await telegram_webhook(
-                        bot_id=bot_id,
-                        payload=payload,
-                        db=db,
-                        x_telegram_bot_api_secret_token="test_secret",
-                    )
+                    try:
+                        return await telegram_webhook(
+                            bot_id=bot_id,
+                            payload=payload,
+                            db=db,
+                            x_telegram_bot_api_secret_token="test_secret",
+                        )
+                    except HTTPException as exc:
+                        return exc
 
             results = await asyncio.gather(call_webhook(), call_webhook())
 
-            assert all(r.status == "ok" for r in results)
+            # Дубликат во время активной обработки получает 503 (Telegram
+            # повторит позже), а не подтверждённый 200.
+            assert all(
+                getattr(r, "status", None) == "ok"
+                or getattr(r, "status_code", None) == 503
+                for r in results
+            )
+            assert any(getattr(r, "status", None) == "ok" for r in results)
             mock_reply.assert_called_once()
             mock_tg.send_message.assert_called_once()
 

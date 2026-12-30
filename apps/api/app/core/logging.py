@@ -37,6 +37,10 @@ def setup_logging() -> None:
     logging.getLogger("uvicorn").setLevel(logging.INFO)
     logging.getLogger("uvicorn.access").setLevel(logging.WARNING)
     logging.getLogger("fastapi").setLevel(logging.INFO)
+    # httpx/httpcore на уровне INFO пишут URL запроса целиком. URL Telegram Bot
+    # API содержит Bot Token (/bot<TOKEN>/...), поэтому их INFO-логи отключаем.
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+    logging.getLogger("httpcore").setLevel(logging.WARNING)
 
     # Общие процессоры для всех окружений
     shared_processors: list[Processor] = [
