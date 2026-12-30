@@ -451,7 +451,14 @@ class TestConfigureDurableIntent:
         handled: list[str] = []
 
         async def fake_handle(
-            self, bot_config, chat_id, text, from_id, from_name, bot_token=None
+            self,
+            bot_config,
+            chat_id,
+            text,
+            from_id,
+            from_name,
+            bot_token=None,
+            using_pending=False,
         ):
             handled.append(bot_token or "")
 
@@ -781,7 +788,14 @@ class TestRemovalJobCreationFailure:
         handled: list[str] = []
 
         async def fake_handle(
-            self, bot_config, chat_id, text, from_id, from_name, bot_token=None
+            self,
+            bot_config,
+            chat_id,
+            text,
+            from_id,
+            from_name,
+            bot_token=None,
+            using_pending=False,
         ):
             handled.append(bot_token or "")
 
@@ -837,7 +851,14 @@ class TestVerifyVsReapply:
         handled: list[str] = []
 
         async def fake_handle(
-            self, bot_config, chat_id, text, from_id, from_name, bot_token=None
+            self,
+            bot_config,
+            chat_id,
+            text,
+            from_id,
+            from_name,
+            bot_token=None,
+            using_pending=False,
         ):
             handled.append(bot_token or "")
 

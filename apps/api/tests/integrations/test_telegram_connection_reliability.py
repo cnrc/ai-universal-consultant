@@ -197,6 +197,7 @@ def _patch_webhook_handler(monkeypatch) -> list[dict]:
         from_id,
         from_name,
         bot_token=None,
+        using_pending=False,
     ):
         calls.append(
             {
@@ -1093,8 +1094,8 @@ class TestDisconnectAndLifecycle:
         assert set(FakeTelegram.webhooks) == {BOT_A.bot_id, BOT_B.bot_id}
 
         # Временная ошибка на втором боте: удаление организации не выполнено,
-        # credentials обоих ботов сохранены; первый webhook уже снят и его
-        # состояние зафиксировано, второй можно повторить.
+        # credentials обоих ботов сохранены; уже снятый webhook первого бота
+        # восстановлен, организация не остаётся молча частично отключённой.
         FakeTelegram.delete_errors[TOKEN_B] = TelegramApiError(
             "network_timeout", "Telegram не ответил вовремя."
         )
@@ -1105,12 +1106,13 @@ class TestDisconnectAndLifecycle:
         cfg_a = await _db_config(session_factory, agents[0])
         cfg_b = await _db_config(session_factory, agents[1])
         assert cfg_a is not None and cfg_b is not None
-        assert cfg_a.webhook_status == "not_configured"
-        assert cfg_a.is_active is False
+        assert cfg_a.webhook_status == "configured"
+        assert cfg_a.is_active is True
         assert cfg_b.webhook_status == "configured"
         assert cfg_b.is_active is True
+        assert cfg_a.last_operation_error
         assert cfg_b.last_operation_error
-        assert BOT_A.bot_id not in FakeTelegram.webhooks
+        assert BOT_A.bot_id in FakeTelegram.webhooks
         assert BOT_B.bot_id in FakeTelegram.webhooks
 
         FakeTelegram.delete_errors.pop(TOKEN_B)
