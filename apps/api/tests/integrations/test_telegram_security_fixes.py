@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Optional
+from typing import Optional, cast
 from uuid import uuid4
 
 import pytest
@@ -139,7 +139,7 @@ async def _config(session_factory, agent_id) -> Optional[TelegramBotConfig]:
         result = await session.execute(
             select(TelegramBotConfig).where(TelegramBotConfig.agent_id == agent_id)
         )
-        return result.scalar_one_or_none()
+        return cast(TelegramBotConfig | None, result.scalar_one_or_none())
 
 
 def _payload(update_id: int, text: str = "привет", **kwargs) -> TelegramUpdate:
