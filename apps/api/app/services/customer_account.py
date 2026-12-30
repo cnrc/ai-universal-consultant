@@ -146,8 +146,25 @@ class CustomerAccountService:
                     restart = True
                 else:
                     restore_targets = collect_webhook_restore_targets(configs)
-                    for cfg in configs:
-                        await cleanup_single_config_webhook(self._session, cfg)
+                    try:
+                        for cfg in configs:
+                            await cleanup_single_config_webhook(self._session, cfg)
+                    except TelegramWebhookRemovalError:
+                        # Промежуточные cleanup коммитят снятие webhook по
+                        # одному боту. Если на следующем боте Telegram упал,
+                        # организация остаётся существовать — возвращаем уже
+                        # снятые webhook'и, чтобы не оставить её молча частично
+                        # отключённой. При невозможности восстановить конкретный
+                        # webhook helper фиксирует явное состояние ошибки.
+                        await self._session.rollback()
+                        if restore_targets:
+                            await restore_webhooks_after_failed_delete(
+                                self._session,
+                                restore_targets,
+                                reason="Удаление организации не выполнено: "
+                                "webhook восстановлен после ошибки.",
+                            )
+                        raise
                     result = await self._repo.delete(id)
                     if result:
                         try:

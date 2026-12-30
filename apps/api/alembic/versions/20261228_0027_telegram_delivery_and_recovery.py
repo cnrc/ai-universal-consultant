@@ -137,6 +137,31 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    # До любых DDL: текущая схема допускает legacy + active с одинаковым
+    # bot_telegram_id (индекс игнорирует legacy_unverified), а старый строгий
+    # уникальный индекс — нет. Проверяем конфликт заранее и прерываем откат с
+    # понятной диагностикой, не оставляя схему в промежуточном состоянии.
+    bind = op.get_bind()
+    duplicates = bind.execute(
+        sa.text(
+            "SELECT bot_telegram_id, COUNT(*) AS cnt "
+            "FROM telegram_bot_config "
+            "WHERE bot_telegram_id IS NOT NULL "
+            "GROUP BY bot_telegram_id "
+            "HAVING COUNT(*) > 1 "
+            "ORDER BY bot_telegram_id"
+        )
+    ).fetchall()
+    if duplicates:
+        conflicted_ids = ", ".join(str(row[0]) for row in duplicates)
+        raise RuntimeError(
+            "Нельзя откатить миграцию 0027: найдены дубли bot_telegram_id "
+            f"({conflicted_ids}), которые допустимы текущей схемой (legacy + "
+            "active), но не старым строгим уникальным индексом. Удалите или "
+            "переподключите legacy-подключения с конфликтующими bot_telegram_id "
+            "либо разведите id, затем повторите downgrade."
+        )
+
     op.drop_index(REMOVAL_NEXT_ATTEMPT_INDEX, table_name="telegram_webhook_removal")
     op.drop_column("telegram_webhook_removal", "next_attempt_at")
 

@@ -18,6 +18,7 @@ from sqlalchemy.dialects.postgresql import BYTEA
 from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy.sql import func
 
+from app.core.encrypted_column import EncryptedString
 from app.db.base import BaseModel, BaseModelNoUpdate
 
 
@@ -54,7 +55,7 @@ class TelegramBotConfig(BaseModel):
     # TelegramConnectionState (см. app.schemas.telegram_connection).
     bot_token_encrypted: Mapped[bytes] = mapped_column(BYTEA, nullable=False)
     webhook_secret_token: Mapped[Optional[str]] = mapped_column(
-        String(64), nullable=True
+        EncryptedString(), nullable=True
     )
 
     # --- Публичное состояние подключения --------------------------------
@@ -63,6 +64,15 @@ class TelegramBotConfig(BaseModel):
     bot_first_name: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     verified_at: Mapped[Optional[datetime]] = mapped_column(
         DateTime(timezone=True), nullable=True
+    )
+    # Идентификатор последней подтверждённой операции подключения (генерирует
+    # клиент). Позволяет отличить переподключение того же бота разными
+    # администраторами после timeout.
+    connection_operation_id: Mapped[Optional[str]] = mapped_column(
+        String(64), nullable=True
+    )
+    pending_connection_operation_id: Mapped[Optional[str]] = mapped_column(
+        String(64), nullable=True
     )
     # not_configured | pending | configured | error | legacy_unverified
     webhook_status: Mapped[str] = mapped_column(
@@ -107,7 +117,7 @@ class TelegramBotConfig(BaseModel):
         String(255), nullable=True
     )
     pending_webhook_secret_token: Mapped[Optional[str]] = mapped_column(
-        String(64), nullable=True
+        EncryptedString(), nullable=True
     )
     # replace (другой бот) | reconnect (тот же бот, новый токен)
     pending_operation: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
@@ -238,4 +248,45 @@ class TelegramWebhookRemoval(BaseModel):
         Index("ix_telegram_webhook_removal_bot", "bot_telegram_id"),
         Index("ix_telegram_webhook_removal_source_config", "source_config_id"),
         Index("ix_telegram_webhook_removal_next_attempt", "next_attempt_at"),
+    )
+
+
+class TelegramManagerEscalationSelection(BaseModel):
+    """Выбранная менеджером эскалация для ответа через конкретного бота.
+
+    Менеджер нажимает inline-кнопку в уведомлении об эскалации; следующий
+    текстовый ответ в этом чате с этим ботом отправляется выбранному клиенту.
+    """
+
+    __tablename__ = "telegram_manager_escalation_selection"
+
+    customer_id: Mapped[UUID] = mapped_column(
+        ForeignKey("customer_account.id", ondelete="CASCADE"), nullable=False
+    )
+    bot_config_id: Mapped[UUID] = mapped_column(
+        ForeignKey("telegram_bot_config.id", ondelete="CASCADE"), nullable=False
+    )
+    manager_user_id: Mapped[UUID] = mapped_column(
+        ForeignKey("user.id", ondelete="CASCADE"), nullable=False
+    )
+    chat_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    escalation_id: Mapped[UUID] = mapped_column(
+        ForeignKey("escalation_event.id", ondelete="CASCADE"), nullable=False
+    )
+
+    __table_args__ = (
+        UniqueConstraint(
+            "bot_config_id",
+            "manager_user_id",
+            "chat_id",
+            name="uq_telegram_manager_selection_actor",
+        ),
+        Index(
+            "ix_telegram_manager_selection_customer",
+            "customer_id",
+        ),
+        Index(
+            "ix_telegram_manager_selection_escalation",
+            "escalation_id",
+        ),
     )

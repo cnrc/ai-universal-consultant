@@ -12,7 +12,7 @@ from enum import StrEnum
 from typing import Optional
 from uuid import UUID
 
-from pydantic import BaseModel, SecretStr
+from pydantic import BaseModel, Field, SecretStr
 
 
 class TelegramConnectionStatus(StrEnum):
@@ -33,6 +33,12 @@ class TelegramWebhookStatus(StrEnum):
 
 class TelegramTokenRequest(BaseModel):
     bot_token: SecretStr
+    # Необязательный клиентский идентификатор операции подключения: позволяет
+    # после timeout отличить подтверждение именно этой операции от реконнекта
+    # того же бота другим администратором.
+    operation_id: Optional[str] = Field(
+        default=None, min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_.:-]+$"
+    )
 
 
 class TelegramBotInfoResponse(BaseModel):
@@ -79,6 +85,11 @@ class TelegramConnectionState(BaseModel):
     token_masked: Optional[str] = None
     verified_at: Optional[datetime] = None
     webhook: TelegramWebhookState = TelegramWebhookState()
+    # Идентификатор последней подтверждённой операции подключения. None у
+    # старых записей; заполняется из клиентского operation_id.
+    connection_operation_id: Optional[str] = None
+    # Незавершённое намерение подключения/замены (replace/reconnect), если есть.
+    pending_operation: Optional[str] = None
     # Безопасный текст последней неуспешной операции (например, неудачной
     # замены: прежний бот при этом остался подключён).
     last_error: Optional[str] = None

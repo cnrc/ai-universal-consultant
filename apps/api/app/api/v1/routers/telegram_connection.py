@@ -173,7 +173,9 @@ async def connect_bot(
     return await _run(
         db,
         lambda: TelegramConnectionService(db, customer_id, actor).connect(
-            agent_id, data.bot_token.get_secret_value()
+            agent_id,
+            data.bot_token.get_secret_value(),
+            operation_id=data.operation_id,
         ),
     )
 
@@ -216,6 +218,28 @@ async def verify_webhook(
     return await _run(
         db,
         lambda: TelegramConnectionService(db, customer_id, actor).verify_webhook(
+            agent_id
+        ),
+    )
+
+
+@router.post(
+    "/{agent_id}/connection/pending/cancel",
+    summary="Отменить незавершённую замену Telegram-бота",
+    description="Безопасно отменяет зависшую замену/переподключение: "
+    "прежний рабочий бот сохраняется, webhook отменяемого pending-бота "
+    "ставится в очередь снятия.",
+    response_model=TelegramConnectionState,
+)
+async def cancel_pending_connection(
+    agent_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    customer_id: UUID = Depends(get_effective_customer_id),
+    actor: User = Depends(require_capability(Capability.INTEGRATIONS_MANAGE)),
+) -> TelegramConnectionState:
+    return await _run(
+        db,
+        lambda: TelegramConnectionService(db, customer_id, actor).cancel_pending(
             agent_id
         ),
     )

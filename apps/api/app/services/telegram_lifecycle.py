@@ -31,6 +31,7 @@ from app.services.telegram_connection import (
     derive_bot_id_from_token,
     is_legacy_bot_config,
     safe_decrypt_token,
+    webhook_delete_allowed,
 )
 
 logger = get_logger(__name__)
@@ -96,9 +97,14 @@ async def cleanup_single_config_webhook(
                 "обратитесь к администратору."
             )
         if pending_token is not None:
-            pending_error = await TelegramConnectionService._call_delete_webhook(
-                pending_token
+            allowed, verify_error = await webhook_delete_allowed(
+                session, config, pending_token
             )
+            pending_error = verify_error
+            if pending_error is None and allowed:
+                pending_error = await TelegramConnectionService._call_delete_webhook(
+                    pending_token
+                )
             if pending_error is not None and pending_error.code != "invalid_token":
                 config.last_operation_error = _truncate_error(
                     f"Не удалось снять webhook: {pending_error.user_message}"
@@ -112,15 +118,30 @@ async def cleanup_single_config_webhook(
                     status, pending_error.code, pending_error.user_message
                 )
         if active_token is not None and active_token != pending_token:
-            active_error = await TelegramConnectionService._call_delete_webhook(
-                active_token
+            allowed, verify_error = await webhook_delete_allowed(
+                session, config, active_token
             )
-            if active_error is not None and active_error.code != "invalid_token":
+            if verify_error is not None:
                 logger.warning(
-                    "telegram_legacy_delete_webhook_best_effort_failed",
+                    "telegram_legacy_delete_webhook_verify_failed",
                     bot_config_id=str(config.id),
-                    code=active_error.code,
+                    code=verify_error.code,
                 )
+            elif not allowed:
+                logger.info(
+                    "telegram_legacy_delete_webhook_skipped_foreign",
+                    bot_config_id=str(config.id),
+                )
+            else:
+                active_error = await TelegramConnectionService._call_delete_webhook(
+                    active_token
+                )
+                if active_error is not None and active_error.code != "invalid_token":
+                    logger.warning(
+                        "telegram_legacy_delete_webhook_best_effort_failed",
+                        bot_config_id=str(config.id),
+                        code=active_error.code,
+                    )
         config.webhook_status = TelegramWebhookStatus.NOT_CONFIGURED.value
         config.webhook_configured_at = None
         config.webhook_verified_at = None
@@ -190,6 +211,16 @@ async def cleanup_single_config_webhook(
 
     failed: Optional[TelegramApiError] = None
     for token, _bot_id in tokens:
+        allowed, verify_error = await webhook_delete_allowed(session, config, token)
+        if verify_error is not None:
+            failed = verify_error
+            break
+        if not allowed:
+            logger.info(
+                "telegram_delete_webhook_skipped_foreign",
+                bot_config_id=str(config.id),
+            )
+            continue
         error = await TelegramConnectionService._call_delete_webhook(token)
         if error is None or error.code == "invalid_token":
             continue
