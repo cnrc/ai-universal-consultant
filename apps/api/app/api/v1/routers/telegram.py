@@ -5,7 +5,9 @@ from fastapi import APIRouter, Depends, Header, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies import get_db
+from app.core.config import settings
 from app.core.logging import get_logger
+from app.core.rate_limit import webhook_rate_limiter
 from app.repositories.telegram import get_bot_config_global
 from app.schemas.telegram import (
     TelegramUpdate,
@@ -22,6 +24,7 @@ from app.services.telegram_updates import (
     mark_update_delivered,
     mark_update_failed,
     stage_update_reply_ready,
+    store_manager_notice_plan,
     store_manager_reply_plan,
 )
 
@@ -31,11 +34,15 @@ router = APIRouter(prefix="/telegram", tags=["Telegram"])
 
 
 def _matches(secret: object, provided: str) -> bool:
-    return (
-        isinstance(secret, str)
-        and bool(secret)
-        and secrets.compare_digest(secret, provided)
-    )
+    if not isinstance(secret, str) or not secret:
+        return False
+    try:
+        # Заголовки Starlette декодирует latin-1; сравниваем байты, чтобы
+        # non-ASCII obs-text не приводил к TypeError в compare_digest.
+        provided_bytes = provided.encode("latin-1")
+    except UnicodeEncodeError:
+        return False
+    return secrets.compare_digest(secret.encode("utf-8"), provided_bytes)
 
 
 @router.post(
@@ -140,6 +147,94 @@ async def telegram_webhook(
             status_code=503, detail="Telegram webhook temporarily unavailable"
         )
 
+    if payload.callback_query is not None:
+        callback = payload.callback_query
+        if callback.from_field is None or callback.message is None:
+            return TelegramWebhookResponse(status="ignored (callback)")
+        callback_chat = callback.message.chat
+        if callback_chat.type != "private":
+            return TelegramWebhookResponse(status="ignored (non-private chat)")
+        if not webhook_rate_limiter.allow(
+            f"tg-user:{effective_bot_id}:{callback.from_field.id}",
+            limit=settings.TELEGRAM_USER_MESSAGES_PER_MINUTE,
+            window_seconds=60.0,
+        ):
+            logger.warning(
+                "telegram_callback_rate_limited",
+                bot_id=str(bot_id),
+                from_id=callback.from_field.id,
+            )
+            return TelegramWebhookResponse(status="ignored (rate limited)")
+        claim = await claim_telegram_update(
+            db,
+            bot_config_id=bot_id,
+            telegram_bot_id=effective_bot_id,
+            update_id=payload.update_id,
+            chat_id=callback_chat.id,
+        )
+        if claim.action == "duplicate":
+            return TelegramWebhookResponse(status="ok")
+        if claim.action in ("busy", "unreadable"):
+            raise HTTPException(
+                status_code=503, detail="Telegram webhook temporarily unavailable"
+            )
+        callback_claim_token = claim.claim_token or ""
+        fresh_config = await get_bot_config_global(db, bot_id)
+        if fresh_config is None:
+            await mark_update_failed(db, claim.row_id, callback_claim_token)
+            return TelegramWebhookResponse(status="ignored")
+        bot_config = fresh_config
+
+        async def _on_callback_notice(notice_text: str, notice_chat_id: int) -> bool:
+            return await store_manager_notice_plan(
+                db,
+                claim.row_id,
+                callback_claim_token,
+                notice_text=notice_text,
+                chat_id=notice_chat_id,
+            )
+
+        service = TelegramService(db, on_manager_notice=_on_callback_notice)
+        if claim.action == "redeliver":
+            target_chat_id = (
+                claim.client_chat_id
+                if claim.client_chat_id is not None
+                else (claim.chat_id if claim.chat_id is not None else callback_chat.id)
+            )
+            try:
+                await service.deliver_stored_reply(
+                    bot_config=bot_config,
+                    chat_id=target_chat_id,
+                    text=claim.response_text or "",
+                    bot_token=effective_token,
+                )
+            except Exception:
+                await mark_update_failed(db, claim.row_id, callback_claim_token)
+                raise
+            await mark_update_delivered(db, claim.row_id, callback_claim_token)
+            return TelegramWebhookResponse(status="ok")
+        try:
+            await service.handle_callback_query(
+                bot_config=bot_config,
+                callback_query_id=callback.id,
+                from_id=callback.from_field.id,
+                chat_id=callback_chat.id,
+                data=callback.data,
+                bot_token=effective_token,
+                using_pending=use_pending,
+            )
+        except Exception as exc:
+            answer = getattr(exc, "answer", None)
+            await mark_update_failed(
+                db,
+                claim.row_id,
+                callback_claim_token,
+                response_text=answer if isinstance(answer, str) else None,
+            )
+            raise
+        await mark_update_delivered(db, claim.row_id, callback_claim_token)
+        return TelegramWebhookResponse(status="ok")
+
     if payload.message is None:
         return TelegramWebhookResponse(status="ignored (no message)")
 
@@ -152,6 +247,17 @@ async def telegram_webhook(
     msg = payload.message
     assert msg.text is not None
     assert msg.from_field is not None
+    if not webhook_rate_limiter.allow(
+        f"tg-user:{effective_bot_id}:{msg.from_field.id}",
+        limit=settings.TELEGRAM_USER_MESSAGES_PER_MINUTE,
+        window_seconds=60.0,
+    ):
+        logger.warning(
+            "telegram_webhook_user_rate_limited",
+            bot_id=str(bot_id),
+            from_id=msg.from_field.id,
+        )
+        return TelegramWebhookResponse(status="ignored (rate limited)")
 
     claim = await claim_telegram_update(
         db,
@@ -162,10 +268,10 @@ async def telegram_webhook(
     )
     if claim.action == "duplicate":
         return TelegramWebhookResponse(status="ok")
-    if claim.action == "busy":
-        # Этот update уже обрабатывается/доставляется другим запросом.
-        # Нельзя подтверждать его 200: если та попытка упадёт, Telegram
-        # должен повторить доставку.
+    if claim.action in ("busy", "unreadable"):
+        # busy: update уже обрабатывается другим запросом; unreadable: ответ
+        # сохранён, но временно не расшифровывается. В обоих случаях нельзя
+        # подтверждать 200 — Telegram должен повторить доставку позже.
         raise HTTPException(
             status_code=503, detail="Telegram webhook temporarily unavailable"
         )
@@ -183,7 +289,17 @@ async def telegram_webhook(
     if claim.action == "redeliver":
         # Ответ/план уже сохранён до сбоя отправки: повторяем доставку без
         # повторного запуска агента и без повторного выбора эскалации.
-        service = TelegramService(db)
+        async def _on_redeliver_notice(notice_text: str, notice_chat_id: int) -> bool:
+            stored = await store_manager_notice_plan(
+                db,
+                claim.row_id,
+                claim_token,
+                notice_text=notice_text,
+                chat_id=notice_chat_id,
+            )
+            return stored
+
+        service = TelegramService(db, on_manager_notice=_on_redeliver_notice)
         try:
             if (
                 claim.delivery_kind == "manager"
@@ -204,6 +320,7 @@ async def telegram_webhook(
                     ),
                     client_message=claim.response_text,
                     bot_token=effective_token,
+                    bot_config_id=bot_config.id,
                 )
             else:
                 target_chat_id = (
@@ -248,10 +365,20 @@ async def telegram_webhook(
             manager_id=manager_id,
         )
 
+    async def _on_manager_notice(notice_text: str, chat_id: int) -> bool:
+        return await store_manager_notice_plan(
+            db,
+            claim.row_id,
+            claim_token,
+            notice_text=notice_text,
+            chat_id=chat_id,
+        )
+
     service = TelegramService(
         db,
         on_reply_ready=_on_reply_ready,
         on_manager_plan=_on_manager_plan,
+        on_manager_notice=_on_manager_notice,
     )
     try:
         await service.handle_webhook(
@@ -261,6 +388,7 @@ async def telegram_webhook(
             from_id=msg.from_field.id,
             from_name=msg.from_field.first_name,
             bot_token=effective_token,
+            using_pending=use_pending,
         )
     except Exception as exc:
         answer = getattr(exc, "answer", None)

@@ -413,6 +413,21 @@ class Settings(BaseSettings):
     TELEGRAM_PROCESSED_UPDATE_TTL_DAYS: int = Field(
         default=30, description="Дней хранить записи telegram_processed_update."
     )
+    TELEGRAM_WEBHOOK_BODY_MAX_BYTES: int = Field(
+        default=128 * 1024,
+        ge=1024,
+        description="Максимальный размер тела входящего Telegram webhook (байт).",
+    )
+    TELEGRAM_WEBHOOK_IP_RATE_LIMIT_PER_MINUTE: int = Field(
+        default=300,
+        ge=1,
+        description="Лимит запросов webhook с одного IP в минуту (приложение).",
+    )
+    TELEGRAM_USER_MESSAGES_PER_MINUTE: int = Field(
+        default=20,
+        ge=1,
+        description="Лимит сообщений одного Telegram-пользователя боту в минуту.",
+    )
 
     SUPPORTED_LLM_PROVIDERS: str = Field(
         default="",

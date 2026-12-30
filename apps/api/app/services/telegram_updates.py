@@ -50,8 +50,19 @@ def encode_update_response_text(text: str) -> str:
     return f"{_RESPONSE_CIPHER_PREFIX}{encoded}"
 
 
-def decode_update_response_text(value: Optional[str]) -> Optional[str]:
-    """Расшифровать сохранённый ответ; plaintext-строки старых версий тоже читаются."""
+class TelegramUpdateResponseUnreadableError(RuntimeError):
+    """Сохранённый ответ есть, но временно не расшифровывается (ключ/шифртекст)."""
+
+
+def decode_update_response_text(
+    value: Optional[str], *, strict: bool = False
+) -> Optional[str]:
+    """Расшифровать сохранённый ответ; plaintext-строки старых версий тоже читаются.
+
+    При ``strict=True`` ошибка расшифровки не превращается в «ответа нет»:
+    иначе вызывающий код мог бы принять сохранённый ответ за отсутствующий и
+    повторно запустить бизнес-операции агента.
+    """
     if value is None:
         return None
     if not value.startswith(_RESPONSE_CIPHER_PREFIX):
@@ -66,12 +77,14 @@ def decode_update_response_text(value: Optional[str]) -> Optional[str]:
             "telegram_update_response_decrypt_failed",
             error_type=type(exc).__name__,
         )
+        if strict:
+            raise TelegramUpdateResponseUnreadableError() from None
         return None
 
 
 @dataclass(frozen=True)
 class TelegramUpdateClaim:
-    action: Literal["process", "duplicate", "redeliver", "busy"]
+    action: Literal["process", "duplicate", "redeliver", "busy", "unreadable"]
     row_id: UUID
     claim_token: Optional[str] = None
     response_text: Optional[str] = None
@@ -164,13 +177,26 @@ async def claim_telegram_update(
         # Запоминаем значения до rollback/commit: они истекают ORM-атрибуты.
         row_id = row.id
         last_row_id = row_id
+        if row.bot_id != bot_config_id:
+            # Запись относится к прежнему подключению/владельцу этого же
+            # реального бота (например, после замены бота или переноса бота в
+            # другую организацию). Её сохранённый ответ/чат нельзя отдавать в
+            # redeliver или повторную обработку под новой конфигурацией.
+            await session.rollback()
+            logger.warning(
+                "telegram_update_foreign_config_ignored",
+                row_id=str(row_id),
+                update_id=update_id,
+                telegram_bot_id=telegram_bot_id,
+            )
+            return TelegramUpdateClaim(action="duplicate", row_id=row_id)
         status = row.status or "delivered"
         processed_at = row.processed_at
         stale = (
             processed_at is None
             or (current_time - processed_at) > STALE_PROCESSING_AFTER
         )
-        response_text = decode_update_response_text(row.response_text)
+        raw_response_text = row.response_text
         stored_chat_id = row.chat_id if row.chat_id is not None else chat_id
         delivery_kind = row.delivery_kind or "client"
         client_chat_id = row.client_chat_id
@@ -182,10 +208,27 @@ async def claim_telegram_update(
             await session.rollback()
             return TelegramUpdateClaim(action="duplicate", row_id=row_id)
 
-        if (
-            response_text
-            and status in ("pending_delivery", "failed", "delivering")
-            and (status != "delivering" or stale)
+        # Сохранённый, но нерасшифровываемый ответ нельзя трактовать как
+        # отсутствие ответа: бизнес-операции уже могли быть зафиксированы.
+        # Ничего не меняем в строке и просим Telegram повторить позже.
+        response_text: Optional[str] = None
+        if raw_response_text is not None:
+            try:
+                response_text = decode_update_response_text(
+                    raw_response_text, strict=True
+                )
+            except TelegramUpdateResponseUnreadableError:
+                await session.rollback()
+                logger.warning(
+                    "telegram_update_response_unreadable",
+                    row_id=str(row_id),
+                    status=status,
+                )
+                return TelegramUpdateClaim(action="unreadable", row_id=row_id)
+
+        if response_text is not None and (
+            status in ("pending_delivery", "failed")
+            or (status in ("processing", "delivering") and stale)
         ):
             claim_token = _new_claim_token()
             row.status = "delivering"
@@ -314,6 +357,47 @@ async def store_manager_reply_plan(
             manager_escalation_id=escalation_id,
             manager_dialog_id=dialog_id,
             manager_user_id=manager_id,
+            updated_at=_utcnow(),
+        )
+    )
+    if (result.rowcount or 0) == 0:
+        await session.rollback()
+        return False
+    await session.commit()
+    return True
+
+
+async def store_manager_notice_plan(
+    session: AsyncSession,
+    row_id: UUID,
+    claim_token: str,
+    *,
+    notice_text: str,
+    chat_id: int,
+) -> bool:
+    """Durable-план служебного ответа менеджеру до внешней отправки.
+
+    Заменяет ранее сохранённый план (например, подтверждение доставки после
+    фактической отправки клиенту или «Нет активных эскалаций» после того, как
+    эскалацию успел закрыть другой менеджер). При ошибке отправки повторная
+    доставка отправит сохранённый текст в чат менеджера, не запуская бизнес-
+    логику заново.
+    """
+    result = await session.execute(
+        update(TelegramProcessedUpdate)
+        .where(
+            TelegramProcessedUpdate.id == row_id,
+            TelegramProcessedUpdate.claim_token == claim_token,
+        )
+        .values(
+            status="pending_delivery",
+            delivery_kind="manager_notice",
+            response_text=encode_update_response_text(notice_text),
+            chat_id=chat_id,
+            client_chat_id=None,
+            manager_escalation_id=None,
+            manager_dialog_id=None,
+            manager_user_id=None,
             updated_at=_utcnow(),
         )
     )

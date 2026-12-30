@@ -24,6 +24,7 @@ from app.core.http_client import http_clients
 from app.core.logging import setup_logging, get_logger
 from app.core.provider_errors import ProviderError
 from app.core.request_context import set_request_id
+from app.core.telegram_webhook_guard import TelegramWebhookGuardMiddleware
 
 # Настраиваем логирование при импорте модуля
 setup_logging()
@@ -160,6 +161,7 @@ class RequestContextMiddleware(BaseHTTPMiddleware):
 
 
 app.add_middleware(RequestContextMiddleware)
+app.add_middleware(TelegramWebhookGuardMiddleware)
 
 
 # Exception Handlers

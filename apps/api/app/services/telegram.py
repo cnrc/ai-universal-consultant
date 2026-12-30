@@ -4,12 +4,16 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 
 from app.core.crypto import decrypt_value
 from app.core.enums import UserStatus
 from app.core.logging import get_logger
 from app.integrations.telegram.client import TelegramClient
-from app.models.telegram import TelegramBotConfig
+from app.models.telegram import (
+    TelegramBotConfig,
+    TelegramManagerEscalationSelection,
+)
 from app.models.phase2 import User
 from app.models.orders import EscalationEvent, NotificationTarget
 from app.schemas.agent import AgentReplyResponse
@@ -47,16 +51,39 @@ class TelegramService:
         on_manager_plan: Optional[
             Callable[[str, int, UUID, UUID, UUID], Awaitable[bool]]
         ] = None,
+        on_manager_notice: Optional[Callable[[str, int], Awaitable[bool]]] = None,
     ) -> None:
         self._session = session
         self._on_reply_ready = on_reply_ready
         self._on_manager_plan = on_manager_plan
+        self._on_manager_notice = on_manager_notice
 
     async def _prepare_answer_before_commit(self, response: AgentReplyResponse) -> None:
         if response.need_escalation:
             response.answer = _ESCALATION_HANDOFF_ANSWER
         if self._on_reply_ready is not None:
             await self._on_reply_ready(response.answer)
+
+    def _webhook_processing_allowed(
+        self, bot_config: TelegramBotConfig, using_pending: bool
+    ) -> bool:
+        if using_pending:
+            # Секрет совпал с pending-намерением (router уже проверил, что это
+            # replace/reconnect): обрабатываем обновление pending-токеном даже
+            # если активная/legacy-часть конфигурации неактивна.
+            if bot_config.pending_operation not in ("replace", "reconnect"):
+                logger.warning(
+                    "telegram_pending_webhook_ignored", bot_id=str(bot_config.id)
+                )
+                return False
+            return True
+        if is_legacy_bot_config(bot_config):
+            logger.warning("telegram_legacy_bot_ignored", bot_id=str(bot_config.id))
+            return False
+        if not bot_config.is_active and bot_config.webhook_status != "pending":
+            logger.warning("telegram_bot_disabled", bot_id=str(bot_config.id))
+            return False
+        return True
 
     async def handle_webhook(
         self,
@@ -66,12 +93,10 @@ class TelegramService:
         from_id: int,
         from_name: str | None,
         bot_token: str | None = None,
+        *,
+        using_pending: bool = False,
     ) -> None:
-        if is_legacy_bot_config(bot_config) and not bot_config.pending_operation:
-            logger.warning("telegram_legacy_bot_ignored", bot_id=str(bot_config.id))
-            return
-        if not bot_config.is_active and bot_config.webhook_status != "pending":
-            logger.warning("telegram_bot_disabled", bot_id=str(bot_config.id))
+        if not self._webhook_processing_allowed(bot_config, using_pending):
             return
 
         customer_id = bot_config.customer_id
@@ -96,6 +121,7 @@ class TelegramService:
                 customer_id=customer_id,
                 bot_token=bot_token,
                 agent_id=agent_id,
+                bot_config_id=bot_config.id,
             )
             return
 
@@ -129,6 +155,158 @@ class TelegramService:
             chat_id=chat_id,
             text=response.answer,
             bot_token=bot_token,
+        )
+
+    @staticmethod
+    def _parse_escalation_callback_data(data: str | None) -> Optional[UUID]:
+        if not isinstance(data, str) or not data.startswith("esc:"):
+            return None
+        raw = data[len("esc:") :]
+        try:
+            return UUID(raw)
+        except ValueError:
+            return None
+
+    async def _answer_callback_query(
+        self, bot_token: str, callback_query_id: str
+    ) -> None:
+        client = TelegramClient(bot_token)
+        try:
+            await client.answer_callback_query(callback_query_id)
+        except Exception as exc:  # noqa: BLE001 - не ломаем обработку нажатия
+            logger.warning(
+                "telegram_answer_callback_failed",
+                error_type=type(exc).__name__,
+            )
+        finally:
+            await client.close()
+
+    async def _get_manager_selection(
+        self, *, bot_config_id: UUID, manager_id: UUID, chat_id: int
+    ) -> Optional[TelegramManagerEscalationSelection]:
+        result = await self._session.execute(
+            select(TelegramManagerEscalationSelection).where(
+                TelegramManagerEscalationSelection.bot_config_id == bot_config_id,
+                TelegramManagerEscalationSelection.manager_user_id == manager_id,
+                TelegramManagerEscalationSelection.chat_id == chat_id,
+            )
+        )
+        return result.scalar_one_or_none()
+
+    async def _save_manager_selection(
+        self,
+        *,
+        customer_id: UUID,
+        bot_config_id: UUID,
+        manager_id: UUID,
+        chat_id: int,
+        escalation_id: UUID,
+    ) -> None:
+        for _ in range(2):
+            selection = await self._get_manager_selection(
+                bot_config_id=bot_config_id,
+                manager_id=manager_id,
+                chat_id=chat_id,
+            )
+            if selection is None:
+                selection = TelegramManagerEscalationSelection(
+                    customer_id=customer_id,
+                    bot_config_id=bot_config_id,
+                    manager_user_id=manager_id,
+                    chat_id=chat_id,
+                    escalation_id=escalation_id,
+                )
+                self._session.add(selection)
+            else:
+                selection.customer_id = customer_id
+                selection.escalation_id = escalation_id
+            try:
+                await self._session.commit()
+                return
+            except IntegrityError:
+                await self._session.rollback()
+        logger.warning(
+            "telegram_manager_selection_race_failed",
+            bot_config_id=str(bot_config_id),
+            manager_id=str(manager_id),
+        )
+
+    async def _clear_manager_selection(
+        self, *, bot_config_id: UUID, manager_id: UUID, chat_id: int
+    ) -> None:
+        try:
+            selection = await self._get_manager_selection(
+                bot_config_id=bot_config_id,
+                manager_id=manager_id,
+                chat_id=chat_id,
+            )
+            if selection is None:
+                return
+            await self._session.delete(selection)
+            await self._session.commit()
+        except Exception as exc:  # noqa: BLE001
+            try:
+                await self._session.rollback()
+            except Exception:  # noqa: BLE001
+                pass
+            logger.warning(
+                "telegram_manager_selection_clear_failed",
+                error_type=type(exc).__name__,
+            )
+
+    async def handle_callback_query(
+        self,
+        *,
+        bot_config: TelegramBotConfig,
+        callback_query_id: str,
+        from_id: int,
+        chat_id: int,
+        data: str | None,
+        bot_token: str,
+        using_pending: bool = False,
+    ) -> None:
+        """Нажатие inline-кнопки «Ответить клиенту» под уведомлением."""
+        if not self._webhook_processing_allowed(bot_config, using_pending):
+            return
+        await self._answer_callback_query(bot_token, callback_query_id)
+        customer_id = bot_config.customer_id
+        manager = await self._get_manager_by_telegram_user_id(from_id, customer_id)
+        if not manager:
+            logger.warning("telegram_callback_not_manager", bot_id=str(bot_config.id))
+            return
+        escalation_id = self._parse_escalation_callback_data(data)
+        if escalation_id is None:
+            await self._send_manager_notice(
+                bot_token=bot_token,
+                chat_id=chat_id,
+                text=" Некорректная кнопка выбора эскалации.",
+            )
+            return
+        escalation = await EscalationService(self._session, customer_id).get_escalation(
+            escalation_id
+        )
+        if (
+            escalation is None
+            or escalation.agent_id != bot_config.agent_id
+            or escalation.status != "open"
+        ):
+            await self._send_manager_notice(
+                bot_token=bot_token,
+                chat_id=chat_id,
+                text=" Эскалация не найдена или уже закрыта.",
+            )
+            return
+        await self._save_manager_selection(
+            customer_id=customer_id,
+            bot_config_id=bot_config.id,
+            manager_id=manager.id,
+            chat_id=chat_id,
+            escalation_id=escalation.id,
+        )
+        await self._send_manager_notice(
+            bot_token=bot_token,
+            chat_id=chat_id,
+            text=" Эскалация выбрана. Отправьте ответ клиенту следующим сообщением.",
         )
 
     async def deliver_stored_reply(
@@ -223,40 +401,88 @@ class TelegramService:
         customer_id: UUID,
         bot_token: str,
         agent_id: UUID | None = None,
+        bot_config_id: UUID | None = None,
     ):
         """Обработка ответа менеджера на эскалацию.
 
-        Эскалация выбирается только среди эскалаций агента, чей бот получил
-        сообщение менеджера: при нескольких ботах в организации нельзя
-        ответить клиенту чужого агента или закрыть чужую эскалацию.
+        Эскалация выбирается среди открытых эскалаций агента, чей бот получил
+        сообщение менеджера. Если менеджер выбрал эскалацию inline-кнопкой,
+        ответ идёт выбранному клиенту; при нескольких открытых эскалациях без
+        выбора ответ не отправляется, чтобы не уйти чужому клиенту.
         """
         escalation_service = EscalationService(self._session, customer_id)
         use_plan = self._on_manager_plan is not None
+        escalation: EscalationEvent | None = None
 
-        escalations = await escalation_service.list_escalations(
-            status="open",
-            limit=1,
-            agent_id=agent_id,
-            for_update=not use_plan,
-        )
-        if not escalations:
-            await self._send_message(bot_token, chat_id, " Нет активных эскалаций.")
-            return
+        if bot_config_id is not None:
+            selection = await self._get_manager_selection(
+                bot_config_id=bot_config_id,
+                manager_id=manager.id,
+                chat_id=chat_id,
+            )
+            if selection is not None:
+                selected = await escalation_service.get_escalation(
+                    selection.escalation_id
+                )
+                if (
+                    selected is not None
+                    and selected.status == "open"
+                    and selected.agent_id == agent_id
+                ):
+                    if use_plan:
+                        escalation = selected
+                    else:
+                        escalation = await self._get_open_escalation_for_update(
+                            selected.id, customer_id
+                        )
+                if escalation is None:
+                    await self._clear_manager_selection(
+                        bot_config_id=bot_config_id,
+                        manager_id=manager.id,
+                        chat_id=chat_id,
+                    )
 
-        escalation = escalations[0]
+        if escalation is None:
+            escalations = await escalation_service.list_escalations(
+                status="open",
+                limit=2,
+                agent_id=agent_id,
+                for_update=not use_plan,
+            )
+            if not escalations:
+                await self._send_manager_notice(
+                    bot_token=bot_token,
+                    chat_id=chat_id,
+                    text=" Нет активных эскалаций.",
+                )
+                return
+            if len(escalations) > 1:
+                await self._send_manager_notice(
+                    bot_token=bot_token,
+                    chat_id=chat_id,
+                    text=" Открыто несколько эскалаций. Нажмите кнопку "
+                    "«Ответить клиенту» в уведомлении нужной эскалации.",
+                )
+                return
+            escalation = escalations[0]
+        assert escalation is not None
         lead = await chat_service.get_lead(escalation.lead_id)
         if not lead:
-            await self._send_message(bot_token, chat_id, " Клиент не найден.")
+            await self._send_manager_notice(
+                bot_token=bot_token,
+                chat_id=chat_id,
+                text=" Клиент не найден.",
+            )
             return
 
         if lead.platform != "telegram":
             # Ответ через Telegram возможен только Telegram-клиенту. Нельзя
             # закрывать обращение другого канала и добавлять в его историю
             # сообщение, которое клиент не получал.
-            await self._send_message(
-                bot_token,
-                chat_id,
-                " Ответ не доставлен: клиент обратился через другой канал, "
+            await self._send_manager_notice(
+                bot_token=bot_token,
+                chat_id=chat_id,
+                text=" Ответ не доставлен: клиент обратился через другой канал, "
                 "отправка через Telegram невозможна. Эскалация осталась открытой.",
             )
             return
@@ -264,8 +490,10 @@ class TelegramService:
         try:
             client_chat_id = int(str(lead.external_id).split(":")[1])
         except (IndexError, ValueError):
-            await self._send_message(
-                bot_token, chat_id, " Не удалось определить чат клиента."
+            await self._send_manager_notice(
+                bot_token=bot_token,
+                chat_id=chat_id,
+                text=" Не удалось определить чат клиента.",
             )
             return
         client_message = f"{_MANAGER_REPLY_PREFIX}{text}"
@@ -288,7 +516,17 @@ class TelegramService:
                 escalation.id, customer_id
             )
             if locked is None:
-                await self._send_message(bot_token, chat_id, " Нет активных эскалаций.")
+                if bot_config_id is not None:
+                    await self._clear_manager_selection(
+                        bot_config_id=bot_config_id,
+                        manager_id=manager.id,
+                        chat_id=chat_id,
+                    )
+                await self._send_manager_notice(
+                    bot_token=bot_token,
+                    chat_id=chat_id,
+                    text=" Нет активных эскалаций.",
+                )
                 return
             escalation = locked
 
@@ -305,6 +543,12 @@ class TelegramService:
             raise_on_failure=use_plan,
             notify_manager_on_failure=True,
         )
+        if bot_config_id is not None:
+            await self._clear_manager_selection(
+                bot_config_id=bot_config_id,
+                manager_id=manager.id,
+                chat_id=chat_id,
+            )
 
     async def _get_open_escalation_for_update(
         self, escalation_id: UUID, customer_id: UUID
@@ -338,11 +582,19 @@ class TelegramService:
         delivered = await self._send_message(bot_token, client_chat_id, client_message)
         if not delivered:
             if notify_manager_on_failure:
-                await self._send_message(
+                # Не заменяем durable-план ответа клиенту служебным
+                # уведомлением: повтор должен снова отправить ответ клиенту
+                # (и при необходимости повторить уведомление).
+                notified = await self._send_message(
                     bot_token,
                     manager_chat_id,
                     " Не удалось отправить ответ клиенту. Эскалация осталась открытой.",
                 )
+                if not notified:
+                    logger.warning(
+                        "telegram_manager_failure_notice_failed",
+                        escalation_id=str(escalation.id),
+                    )
             if raise_on_failure:
                 raise TelegramDeliveryError(
                     f"Telegram manager reply delivery failed for escalation "
@@ -370,8 +622,10 @@ class TelegramService:
             await self._session.flush()
 
         await self._session.commit()
-        await self._send_message(
-            bot_token, manager_chat_id, " Ответ отправлен клиенту."
+        await self._send_manager_notice(
+            bot_token=bot_token,
+            chat_id=manager_chat_id,
+            text=" Ответ отправлен клиенту.",
         )
 
     async def complete_manager_reply_plan(
@@ -385,6 +639,7 @@ class TelegramService:
         manager_chat_id: int,
         client_message: str,
         bot_token: str,
+        bot_config_id: UUID | None = None,
     ) -> None:
         """Повторно выполнить сохранённый план ответа менеджера.
 
@@ -420,6 +675,36 @@ class TelegramService:
             raise_on_failure=True,
             notify_manager_on_failure=False,
         )
+        if bot_config_id is not None:
+            await self._clear_manager_selection(
+                bot_config_id=bot_config_id,
+                manager_id=manager_id,
+                chat_id=manager_chat_id,
+            )
+
+    async def _send_manager_notice(
+        self, *, bot_token: str, chat_id: int, text: str
+    ) -> None:
+        """Отправить служебный ответ менеджеру с durable-сохранением текста.
+
+        При неуспехе бросает TelegramDeliveryError(answer=text): router не
+        подтвердит update как delivered, а повторная доставка отправит
+        сохранённый текст менеджеру без повторного запуска бизнес-логики.
+        """
+        if self._on_manager_notice is not None:
+            saved = await self._on_manager_notice(text, chat_id)
+            if not saved:
+                raise RuntimeError("telegram_update_lease_lost")
+        sent = await self._send_message(bot_token, chat_id, text)
+        if not sent:
+            logger.error(
+                "telegram_manager_notice_send_failed",
+                chat_id=chat_id,
+            )
+            raise TelegramDeliveryError(
+                f"Telegram manager notice delivery failed for chat {chat_id}",
+                answer=text,
+            )
 
     async def _send_message(self, bot_token: str, chat_id: int, text: str) -> bool:
         """Отправить сообщение в Telegram; вернуть результат доставки."""

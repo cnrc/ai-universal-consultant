@@ -6,12 +6,20 @@ from celery.signals import worker_process_init, worker_process_shutdown
 from sqlalchemy.pool import NullPool
 
 from app.core.config import settings
+from app.core.logging import setup_logging
 
 logger = logging.getLogger(__name__)
 
 app = Celery("app_worker")
 
 app.config_from_object(settings.celery_config)
+
+
+@worker_process_init.connect
+def _configure_worker_logging(**kwargs):
+    """Настроить логирование и в worker-процессах (httpx не должен писать URL
+    Telegram с Bot Token в INFO-логи Celery)."""
+    setup_logging()
 
 
 @worker_process_init.connect
@@ -35,6 +43,7 @@ def _check_db_pool(**kwargs):
 @worker_process_init.connect
 def _init_http_clients(**kwargs):
     """Инициализировать HTTP connection pools при старте worker-процесса."""
+    setup_logging()
     from app.core.http_client import http_clients
 
     http_clients.start()

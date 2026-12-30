@@ -511,6 +511,12 @@ class AgentService:
             dialog_history=dialog_history,
         )
 
+        # Финальный текст ответа (включая замену при эскалации) должен быть
+        # определён ДО записи в историю, чтобы история, сохранённый для retry
+        # ответ и реально отправленное сообщение совпадали.
+        if self._before_commit_answer is not None:
+            await self._before_commit_answer(response)
+
         assistant_metadata = {
             "confidence": response.confidence,
             "intent": response.intent,
@@ -547,9 +553,6 @@ class AgentService:
                     reason=f"Client requested manager assistance. Intent: {response.intent}",
                 )
                 escalation_id = escalation.id
-
-            if self._before_commit_answer is not None:
-                await self._before_commit_answer(response)
 
             await self._session.commit()
         except Exception:

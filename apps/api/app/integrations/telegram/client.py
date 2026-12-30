@@ -285,14 +285,36 @@ class TelegramClient:
             logger.warning("telegram_delete_webhook_unexpected_result")
             raise _unexpected_response()
 
-    async def send_message(self, chat_id: int, text: str) -> bool:
-        """Отправить сообщение в Telegram чат."""
+    async def send_message(
+        self,
+        chat_id: int,
+        text: str,
+        *,
+        reply_markup: dict[str, Any] | None = None,
+    ) -> bool:
+        """Отправить сообщение в Telegram чат (опционально inline-клавиатура)."""
         payload: dict = {"chat_id": chat_id, "text": text}
+        if reply_markup is not None:
+            payload["reply_markup"] = reply_markup
         try:
             result = await self._call("sendMessage", payload)
             return isinstance(result, dict)
         except TelegramApiError as exc:
             logger.error("telegram_send_message_error", chat_id=chat_id, code=exc.code)
+            return False
+
+    async def answer_callback_query(
+        self, callback_query_id: str, text: str | None = None
+    ) -> bool:
+        """Подтвердить нажатие inline-кнопки (убрать индикатор загрузки)."""
+        payload: dict = {"callback_query_id": callback_query_id}
+        if text:
+            payload["text"] = text
+        try:
+            await self._call("answerCallbackQuery", payload)
+            return True
+        except TelegramApiError as exc:
+            logger.warning("telegram_answer_callback_error", code=exc.code)
             return False
 
     async def set_webhook(self, url: str, secret_token: str | None = None) -> bool:
